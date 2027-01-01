@@ -1,0 +1,1268 @@
+//! 式を記号のまま計算する。`run` の `eval` と同じ順に並べてある。
+
+use super::effect::*;
+use super::solve::{F, *};
+use super::*;
+use crate::run::Value;
+use crate::types::{IntTy, Ty};
+use std::rc::Rc;
+
+const SHIFT: i128 = 126;
+
+impl<'a> Cx<'a> {
+    pub fn eval(&mut self, st: &mut St, h: &'a H) -> V {
+        if st.dead {
+            return UNKNOWN;
+        }
+        match h {
+            H::Const(v) => constant(v),
+            H::Read(p) => self.read(st, p),
+            H::Take(i, ..) => self.slot(st, *i),
+            H::RefMut(p) => {
+                let v = self.read(st, p);
+                // 参照がどこで使われるかは追わない。元の変数は、いつでも変わりうるとみなす
+                if let Root::Slot(i, _) = p.root {
+                    st.env.insert(i, V::Leak(strip(&self.f.tys[i]).clone()));
+                    st.forget(i);
+                }
+                v
+            }
+            H::Len(p) => match self.read(st, p) {
+                V::Arr(n, _) | V::Str(n) => V::Int(n),
+                _ => V::Int(self.fresh_len()),
+            },
+            H::Bin(op @ (Op::And | Op::Or), a, z, _) => {
+                let x = self.cond(st, a);
+                let go = if *op == Op::And { x.clone() } else { x.not() };
+                // 右側は、左側で決まらなかったときだけ動く
+                let (mut s, mut out) = (st.clone(), st.clone());
+                s.assume(go.clone());
+                let y = self.cond(&mut s, z);
+                out.assume(go.not());
+                let fixed = V::Bool(if *op == Op::And { F::False } else { F::True });
+                let v = V::Bool(y.clone());
+                if s.env == st.env && s.clock == st.clock && !s.dead {
+                    // 何も書き換えていなければ、条件の形を残す
+                    for f in s.known.since(&st.known) {
+                        st.assume(F::or(vec![go.not(), f]));
+                    }
+                    st.read = s.read;
+                    return V::Bool(if *op == Op::And { F::and(vec![x, y]) } else { F::or(vec![x, y]) });
+                }
+                // `a is Some(x) && ..` で入れた変数は、条件が成り立つときだけ使われる
+                for (k, v) in &s.env {
+                    st.env.entry(*k).or_insert_with(|| v.clone());
+                    out.env.entry(*k).or_insert_with(|| v.clone());
+                }
+                let (s, v) = self.join(&st.clone(), vec![(s, v), (out, fixed)]);
+                *st = s;
+                v
+            }
+            H::Bin(op, a, z, span) => {
+                let (x, y) = (self.eval(st, a), self.eval(st, z));
+                self.bin(st, *op, x, y, *span, true)
+            }
+            H::Not(a) => V::Bool(self.cond(st, a).not()),
+            H::Neg(a) => match self.eval(st, a) {
+                V::Int(x) => V::Int(self.add(&Lin::n(0), &x, -1)),
+                v => v,
+            },
+            H::Fit(a, t, span) => self.fit(st, a, *t, *span),
+            H::ToF(a) => {
+                self.eval(st, a);
+                V::Any(Ty::F64)
+            }
+            H::Some(a) => V::Opt(F::True, Rc::new(self.eval(st, a))),
+            H::Unwrap(a, span) => {
+                let v = self.eval(st, a);
+                let (c, x) = self.opt(v);
+                self.check(st, Kind::Some, *span, c);
+                x
+            }
+            H::Else(a, e) => {
+                // a の途中で失敗すると、そこまでの書き換えは残る
+                let m = self.mods_of(h, &[&**a]);
+                let (mut ok, mut bad) = (st.clone(), st.clone());
+                let old = std::mem::replace(&mut self.report, false);
+                let v = self.eval(&mut ok, a);
+                self.report = old;
+                self.havoc(&mut bad, &m);
+                let w = self.eval(&mut bad, e);
+                self.merge(st, vec![(ok, v), (bad, w)])
+            }
+            H::Tup(v) => V::Tup(Rc::new(v.iter().map(|h| self.eval(st, h)).collect())),
+            H::Call(_, v, _) | H::Virt(_, v, _) | H::CallV(_, v, _) => {
+                if let H::CallV(f, ..) = h {
+                    self.eval(st, f);
+                }
+                self.call(st, h, v)
+            }
+            H::Range(a, z, incl) => {
+                let a = self.int(st, a);
+                let z = z.as_ref().map(|z| {
+                    let z = self.int(st, z);
+                    self.plus(&z, *incl as i128)
+                });
+                V::Range(a, z, false)
+            }
+            H::MutMethod(m, p, v, span) => {
+                let a: Vec<V> = v.iter().map(|h| self.eval(st, h)).collect();
+                let mut out = unit_v();
+                self.write(st, p, &mut |c, st, x| {
+                    let (x, r) = c.mut_method(st, *m, x, &a, *span);
+                    out = r;
+                    x
+                });
+                out
+            }
+            H::Block(v) => {
+                let mut out = UNKNOWN;
+                for h in v {
+                    out = self.eval(st, h);
+                }
+                out
+            }
+            H::Store(p, v) => {
+                let v = self.eval(st, v);
+                self.write(st, p, &mut |_, _, _| v.clone());
+                unit_v()
+            }
+            H::StoreSame(p, v, span) => {
+                let v = self.eval(st, v);
+                self.write(st, p, &mut |_, _, _| v.clone());
+                let f = self.flag();
+                self.check(st, Kind::Type, *span, f);
+                unit_v()
+            }
+            H::Bind(p, v) => {
+                let v = self.eval(st, v);
+                self.pat(st, p, v);
+                unit_v()
+            }
+            H::Is(a, p) => {
+                let v = self.eval(st, a);
+                V::Bool(self.pat(st, p, v))
+            }
+            H::If(c, t, e) => {
+                let c = self.cond(st, c);
+                let (mut a, mut z) = (st.clone(), st.clone());
+                a.assume(c.clone());
+                z.assume(c.not());
+                let (v, w) = (self.eval(&mut a, t), self.eval(&mut z, e));
+                self.merge(st, vec![(a, v), (z, w)])
+            }
+            H::IfBind(c, opt, p, t, e) => {
+                let v = self.eval(st, c);
+                let (mut a, mut z) = (st.clone(), st.clone());
+                let f = self.pat_opt(&mut a, *opt, p, v);
+                a.assume(f.clone());
+                z.assume(f.not());
+                let (v, w) = (self.eval(&mut a, t), self.eval(&mut z, e));
+                self.merge(st, vec![(a, v), (z, w)])
+            }
+            H::Match(s, arms, _) => {
+                let v = self.eval(st, s);
+                let (mut rest, mut ends) = (st.clone(), vec![]);
+                for (p, g, h) in arms {
+                    let mut a = rest.clone();
+                    let mut f = p.as_ref().map_or(F::True, |p| self.pat(&mut a, p, v.clone()));
+                    a.assume(f.clone());
+                    if let Some(g) = g {
+                        let g = self.cond(&mut a, g);
+                        a.assume(g.clone());
+                        f = F::and(vec![f, g]);
+                    }
+                    rest.assume(f.not());
+                    let x = self.eval(&mut a, h);
+                    ends.push((a, x));
+                }
+                self.merge(st, ends)
+            }
+            H::While(..) | H::WhileBind(..) | H::For(..) => self.cycle(st, h),
+            H::Break(id, v) => {
+                let v = self.eval(st, v);
+                let s = st.clone();
+                if let (Some(l), false) = (self.loops.iter_mut().rev().find(|l| l.id == *id), s.dead) {
+                    l.brk.push((s, v));
+                }
+                st.dead = true;
+                UNKNOWN
+            }
+            H::Continue(id) => {
+                let s = st.clone();
+                if let Some(l) = self.loops.iter_mut().rev().find(|l| l.id == *id) {
+                    l.cont.push(s);
+                }
+                st.dead = true;
+                UNKNOWN
+            }
+            H::Return(v) => {
+                self.eval(st, v);
+                st.dead = true;
+                UNKNOWN
+            }
+            H::Wrap(op, a, z, t) => {
+                let (x, y) = (self.int(st, a), self.int(st, z));
+                let r = self.range(*t);
+                if let (Op::SAdd, true) = (op, self.nonneg(&x) && self.nonneg(&y)) {
+                    let s = self.add(&x, &y, 1);
+                    let c = self.le(&s, &Lin::n(r.hi.min(BIG)));
+                    return V::Int(self.pick(st, &c, &s, &Lin::n(r.hi)));
+                }
+                V::Int(self.ranged(*t))
+            }
+            H::BitCat(a, z, t) => {
+                let (x, y) = (self.int(st, a), self.int(st, z));
+                let k = 1i128.checked_shl(self.range(*t).bits).unwrap_or(i128::MAX);
+                V::Int(match x.scale(k) {
+                    Some(x) => self.add(&x, &y, 1),
+                    None => self.free(),
+                })
+            }
+            H::BitNot(a, t) => {
+                let x = self.int(st, a);
+                let r = self.range(*t);
+                let top = if r.signed { -1 } else { r.hi };
+                V::Int(self.add(&Lin::n(top), &x, -1))
+            }
+            H::InRange(a, lo, hi, incl, span) => {
+                let x = self.int(st, a);
+                let (lo, hi) = (self.int(st, lo), self.int(st, hi));
+                let hi = self.plus(&hi, *incl as i128);
+                let g = self.within(&lo, &x, &hi);
+                self.check(st, Kind::Range, *span, g);
+                V::Int(x)
+            }
+            H::Reinterpret(a, t, span) => {
+                let x = self.int(st, a);
+                let r = self.range(*t);
+                let g = self.fits(&x, r.lo, r.hi);
+                if r.bits >= 127 {
+                    self.check(st, Kind::Over, *span, g.clone());
+                }
+                if self.prove(st, &g) { V::Int(x) } else { V::Int(self.ranged(*t)) }
+            }
+            H::HasLen(a, dims, span) => {
+                let v = self.eval(st, a);
+                let dims: Vec<Lin> = dims.iter().map(|h| self.int(st, h)).collect();
+                let V::Arr(n, sh) = v else {
+                    let f = self.flag();
+                    self.check(st, Kind::Len, *span, f);
+                    return v;
+                };
+                let g = self.eq(&n, &dims[0]);
+                self.check(st, Kind::Len, *span, g);
+                let sh = self.sized(st, &sh, &dims[1..], *span);
+                V::Arr(dims[0].clone(), Rc::new(sh))
+            }
+            H::ToInt(a, _) => {
+                self.eval(st, a);
+                V::Int(self.free())
+            }
+            H::Obj(k, v) => {
+                let mut f = vec![UNKNOWN; v.len()];
+                for (i, h) in v {
+                    f[*i] = self.eval(st, h);
+                }
+                V::Obj(self.p.objs[*k].as_ref().map(|o| o.0.id), Rc::new(f))
+            }
+            H::Case(a, id, span) => match self.eval(st, a) {
+                V::Obj(Some(c), f) if c == *id => f[0].clone(),
+                _ => {
+                    let f = self.flag();
+                    self.check(st, Kind::Type, *span, f);
+                    UNKNOWN
+                }
+            },
+            H::Down(a, ids, span, _) => {
+                let v = self.eval(st, a);
+                if let V::Obj(Some(c), _) = &v
+                    && ids.contains(c)
+                {
+                    return v;
+                }
+                let f = self.flag();
+                self.check(st, Kind::Type, *span, f);
+                UNKNOWN
+            }
+            H::Hof(f, a, p, body, _) => {
+                let xs = self.eval(st, a);
+                let it = self.iter(xs);
+                let n = it.len.clone();
+                let (s, v) = self.each(st, h, &[&**body], &mut |c, s| {
+                    let x = c.nth(s, &it);
+                    c.pat(s, p, x);
+                    c.eval(s, body)
+                });
+                match f {
+                    F_::Map => {
+                        let n = n.unwrap_or_else(|| self.fresh_len());
+                        V::Arr(n, Rc::new(s.unwrap_or(Sh::Any(Ty::Never))))
+                    }
+                    F_::Filter => {
+                        let m = self.fresh_len();
+                        if let Some(n) = &n {
+                            let f = self.le(&m, n);
+                            st.assume(f);
+                        }
+                        V::Arr(m, Rc::new(it.shape()))
+                    }
+                    F_::Position => {
+                        let i = self.fresh_len();
+                        if let Some(n) = &n {
+                            // 見つかったときだけ、長さより小さい
+                            let (f, g) = (self.flag(), self.lt(&i, n));
+                            st.assume(F::or(vec![f.not(), g]));
+                            return V::Opt(f, Rc::new(V::Int(i)));
+                        }
+                        V::Opt(self.flag(), Rc::new(V::Int(i)))
+                    }
+                    _ => {
+                        drop(v);
+                        V::Bool(self.flag())
+                    }
+                }
+            }
+            H::Fold(a, init, pa, px, body, _) => {
+                let xs = self.eval(st, a);
+                let it = self.iter(xs);
+                self.eval(st, init);
+                let (_, v) = self.each(st, h, &[&**body], &mut |c, s| {
+                    c.pat(s, pa, UNKNOWN);
+                    let x = c.nth(s, &it);
+                    c.pat(s, px, x);
+                    c.eval(s, body)
+                });
+                // 型だけがわかる
+                match v {
+                    V::Int(_) => V::Int(self.free()),
+                    _ => UNKNOWN,
+                }
+            }
+            H::SortKey(p, px, body) => {
+                let xs = self.read(st, p);
+                let it = self.iter(xs);
+                self.each(st, h, &[&**body], &mut |c, s| {
+                    let x = c.nth(s, &it);
+                    c.pat(s, px, x);
+                    c.eval(s, body)
+                });
+                if let Root::Slot(i, _) = p.root {
+                    st.forget(i);
+                }
+                unit_v()
+            }
+            H::MapNew(_, v) => {
+                for (k, v) in v {
+                    self.eval(st, k);
+                    if let Some(v) = v {
+                        self.eval(st, v);
+                    }
+                }
+                UNKNOWN
+            }
+            H::FnVal(_) => UNKNOWN,
+            H::Lambda(k) => {
+                // 中身は、いつ何回呼ばれるかわからない。外の値は写しを持つので、書き換えは外に出ない
+                let l: &'a Lambda = &self.p.lambdas[*k];
+                let mut s = st.clone();
+                self.tick(&mut s);
+                for p in &l.params {
+                    self.pat(&mut s, p, UNKNOWN);
+                }
+                let loops = std::mem::take(&mut self.loops);
+                self.eval(&mut s, &l.body);
+                self.loops = loops;
+                UNKNOWN
+            }
+            H::List(v) => {
+                let mut sh = Sh::Bot;
+                for h in v {
+                    let x = self.eval(st, h);
+                    self.store(st, &mut sh, &x);
+                }
+                V::Arr(Lin::n(v.len() as i128), Rc::new(sh))
+            }
+            H::Fill(v, n, span) => {
+                let v = self.eval(st, v);
+                let n = self.int(st, n);
+                let f = self.le(&Lin::n(0), &n);
+                let f = if self.nonneg(&n) { F::True } else { f };
+                self.check(st, Kind::Len, *span, f);
+                let mut sh = Sh::Bot;
+                self.store(st, &mut sh, &v);
+                V::Arr(n, Rc::new(sh))
+            }
+            H::FillFn(i, v, n, span) => {
+                let n = self.int(st, n);
+                let f = if self.nonneg(&n) { F::True } else { self.le(&Lin::n(0), &n) };
+                self.check(st, Kind::Len, *span, f);
+                let (s, _) = self.each(st, h, &[&**v], &mut |c, s| {
+                    let k = c.fresh_len();
+                    let f = c.lt(&k, &n);
+                    s.assume(f);
+                    s.env.insert(*i, V::Int(k));
+                    c.eval(s, v)
+                });
+                V::Arr(n, Rc::new(s.unwrap_or(Sh::Any(Ty::Never))))
+            }
+            H::Fmt(v) => {
+                v.iter().for_each(|h| drop(self.eval(st, h)));
+                V::Str(self.fresh_len())
+            }
+            H::Print(v) => {
+                v.iter().for_each(|h| drop(self.eval(st, h)));
+                unit_v()
+            }
+            H::Method(m, v, span) => {
+                let a: Vec<V> = v.iter().map(|h| self.eval(st, h)).collect();
+                self.method(st, *m, a, *span)
+            }
+            H::Assert(c, _) => {
+                let c = self.cond(st, c);
+                st.assume(c);
+                unit_v()
+            }
+            H::ReadVar(i, t, _) => {
+                let sh = self.input(st, t);
+                let v = self.one(st, &sh);
+                let v = self.typed(v, &self.f.tys[*i].clone());
+                st.env.insert(*i, v);
+                st.forget(*i);
+                unit_v()
+            }
+        }
+    }
+    pub fn merge(&mut self, st: &mut St, ends: Vec<(St, V)>) -> V {
+        let (s, v) = self.join(&st.clone(), ends);
+        *st = s;
+        v
+    }
+    pub fn int(&mut self, st: &mut St, h: &'a H) -> Lin {
+        match self.eval(st, h) {
+            V::Int(x) => x,
+            _ => self.free(),
+        }
+    }
+    pub fn cond(&mut self, st: &mut St, h: &'a H) -> F {
+        match self.eval(st, h) {
+            V::Bool(f) => f,
+            _ => self.flag(),
+        }
+    }
+    fn range(&self, t: TyId) -> IntRange {
+        self.p.ints[t].as_ref().expect("整数の型").0
+    }
+    fn ranged(&mut self, t: TyId) -> Lin {
+        let r = self.range(t);
+        Lin::atom(self.at.free(Some(r.lo), Some(r.hi)))
+    }
+    /// 中身があるための条件と、中身。
+    pub fn opt(&mut self, v: V) -> (F, V) {
+        match v {
+            V::Opt(f, x) => (f, (*x).clone()),
+            _ => (self.flag(), UNKNOWN),
+        }
+    }
+    /// 後のいつかにする。足し算の回数は、減らない
+    pub fn tick(&mut self, st: &mut St) {
+        let c = Lin::atom(self.at.free(Some(0), Some(MAX_STEPS)));
+        let f = self.le(&st.clock, &c);
+        st.assume(f);
+        st.clock = c;
+    }
+    fn sized(&mut self, st: &mut St, sh: &Sh, dims: &[Lin], span: Span) -> Sh {
+        let Some((d, rest)) = dims.split_first() else { return sh.clone() };
+        let (n, e) = match sh {
+            Sh::Arr(n, e) => (n.clone(), e.clone()),
+            Sh::Any(t) => (Len::Any, Rc::new(Sh::Any(Self::elem(t)))),
+            _ => (Len::Any, Rc::new(Sh::Any(Ty::Never))),
+        };
+        let g = match &n {
+            Len::Is(n) => self.eq(n, d),
+            Len::Bot => F::True,
+            Len::Any => self.flag(),
+        };
+        self.check(st, Kind::Len, span, g);
+        Sh::Arr(Len::Is(d.clone()), Rc::new(self.sized(st, &e, rest, span)))
+    }
+    /// 結果が型に収まるか。
+    fn fit(&mut self, st: &mut St, a: &'a H, t: TyId, span: Span) -> V {
+        let r = self.range(t);
+        let v = match a {
+            // 計算の途中が128ビットを超えないことは、ここで収まることに含まれる
+            H::Bin(op @ (Op::Add | Op::Sub | Op::Mul), x, y, s) => {
+                let (x, y) = (self.eval(st, x), self.eval(st, y));
+                self.bin(st, *op, x, y, *s, false)
+            }
+            a => self.eval(st, a),
+        };
+        let V::Int(x) = v else { return v };
+        if let (H::Bin(Op::Add | Op::Sub, ..), true) = (a, r.bits >= 64) {
+            st.clock = self.plus(&st.clock.clone(), 1);
+        }
+        let g = self.fits(&x, r.lo, r.hi);
+        self.check(st, Kind::Over, span, g);
+        V::Int(x)
+    }
+
+    // ---- 場所 ----
+    fn slot(&mut self, st: &mut St, i: usize) -> V {
+        if let Some(V::Leak(t)) = st.env.get(&i) {
+            let t = t.clone();
+            return self.fresh(&t);
+        }
+        if let Some(v) = st.env.get(&i) {
+            return v.clone();
+        }
+        let v = self.fresh(&self.f.tys[i].clone());
+        st.env.insert(i, v.clone());
+        v
+    }
+    /// `s.a.b` の値。struct は、開いたものを変数に戻しておく
+    pub fn cell(&mut self, st: &mut St, i: usize, path: &[usize]) -> V {
+        let mut root = self.slot(st, i);
+        let leak = matches!(st.env.get(&i), Some(V::Leak(_)));
+        let v = self.dig(&mut root, path);
+        if !leak {
+            st.env.insert(i, root);
+        }
+        v
+    }
+    fn dig(&mut self, v: &mut V, path: &[usize]) -> V {
+        let Some((k, rest)) = path.split_first() else { return v.clone() };
+        self.open(v);
+        match v {
+            V::Tup(f) | V::Obj(_, f) if *k < f.len() => self.dig(&mut Rc::make_mut(f)[*k], rest),
+            _ => UNKNOWN,
+        }
+    }
+    pub fn read(&mut self, st: &mut St, p: &'a Place) -> V {
+        let (root, mut v, n) = match &p.root {
+            Root::Temp(h) => (None, self.eval(st, h), 0),
+            Root::Slot(i, _) => {
+                let (path, n) = lead(p);
+                let leak = matches!(st.env.get(i), Some(V::Leak(_)));
+                (if leak { None } else { Some(*i) }, self.cell(st, *i, &path), n)
+            }
+        };
+        let mut key: Vec<Step> = lead(p).0.into_iter().map(Step::Field).collect();
+        for x in &p.proj[n..] {
+            v = match x {
+                Proj::Field(k) => {
+                    key.push(Step::Field(*k));
+                    self.dig(&mut v, &[*k])
+                }
+                Proj::Index(h, span) => {
+                    let (sh, i) = self.at(st, v, h, *span);
+                    key.push(Step::Index(i));
+                    self.element(st, root, &key, &sh)
+                }
+                Proj::Key(h, span) => {
+                    self.eval(st, h);
+                    let f = self.flag();
+                    self.check(st, Kind::Key, *span, f);
+                    self.map_val(v)
+                }
+                Proj::Entry(k, d) => {
+                    self.eval(st, k);
+                    self.eval(st, d);
+                    self.map_val(v)
+                }
+            };
+            if let Proj::Key(..) | Proj::Entry(..) = x {
+                // この先は覚えられない
+                key.push(Step::Index(self.free()));
+            }
+        }
+        v
+    }
+    fn map_val(&mut self, v: V) -> V {
+        if let V::Any(t) = &v { self.fresh(&Self::elem(t)) } else { UNKNOWN }
+    }
+    /// 添字を調べて、要素に言えることと、添字の値を返す。
+    fn at(&mut self, st: &mut St, v: V, h: &'a H, span: Span) -> (Rc<Sh>, Lin) {
+        let i = self.int(st, h);
+        let (n, sh) = match v {
+            V::Arr(n, sh) => (n, sh),
+            V::Any(t) => (self.fresh_len(), Rc::new(Sh::Any(Self::elem(&t)))),
+            _ => (self.fresh_len(), Rc::new(Sh::Any(Ty::Never))),
+        };
+        self.in_len(st, &i, &n, span);
+        (sh, i)
+    }
+    /// 0 <= i < n
+    fn in_len(&mut self, st: &mut St, i: &Lin, n: &Lin, span: Span) {
+        let low = if self.nonneg(i) { F::True } else { self.le(&Lin::n(0), i) };
+        let g = F::and(vec![low, self.lt(i, n)]);
+        self.check(st, Kind::Index, span, g);
+    }
+    fn element(&mut self, st: &mut St, root: Option<usize>, key: &[Step], sh: &Sh) -> V {
+        let Some(r) = root else { return self.one(st, sh) };
+        if let Some(x) = st.read.iter().find(|x| x.0 == r && x.1 == key) {
+            // 前に読んだのが `&&` の右側などなら、要素に言えることは、そこでしか足していない
+            let v = x.2.clone();
+            self.again(st, sh, &v);
+            return v;
+        }
+        let mut v = self.one(st, sh);
+        self.open(&mut v);
+        if !st.dead {
+            st.read.push((r, key.to_vec(), v.clone()));
+        }
+        v
+    }
+    /// 場所を書き換える。`f` は、前の値から新しい値を作る。
+    pub fn write(&mut self, st: &mut St, p: &'a Place, f: &mut dyn FnMut(&mut Self, &mut St, V) -> V) {
+        let Root::Slot(i, _) = p.root else { return };
+        let leak = matches!(st.env.get(&i), Some(V::Leak(_)));
+        let t = self.f.tys[i].clone();
+        let mut v = self.slot(st, i);
+        let mut notes = vec![];
+        self.change(st, i, &mut v, &t, &p.proj, &mut vec![], &mut notes, f);
+        if leak || st.dead {
+            return;
+        }
+        st.env.insert(i, v);
+        st.forget(i);
+        st.read.extend(notes.into_iter().map(|(k, v)| (i, k, v)));
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn change(&mut self, st: &mut St, root: usize, v: &mut V, t: &Ty, proj: &'a [Proj], key: &mut Vec<Step>, notes: &mut Vec<(Vec<Step>, V)>, f: &mut dyn FnMut(&mut Self, &mut St, V) -> V) {
+        let Some((x, rest)) = proj.split_first() else {
+            let new = f(self, st, v.clone());
+            *v = self.typed(new, t);
+            return;
+        };
+        match x {
+            Proj::Field(k) => {
+                self.open(v);
+                key.push(Step::Field(*k));
+                let t = self.field_ty(t, *k);
+                match v {
+                    V::Tup(x) | V::Obj(_, x) if *k < x.len() => self.change(st, root, &mut Rc::make_mut(x)[*k], &t, rest, key, notes, f),
+                    _ => self.change(st, root, &mut UNKNOWN.clone(), &t, rest, key, notes, f),
+                }
+            }
+            Proj::Index(h, span) => {
+                let (sh, i) = self.at(st, v.clone(), h, *span);
+                key.push(Step::Index(i));
+                let mut e = self.element(st, Some(root), key, &sh);
+                let here = key.clone();
+                self.change(st, root, &mut e, &Self::elem(t), rest, key, notes, f);
+                if let V::Arr(_, s) = v {
+                    self.store(st, Rc::make_mut(s), &e);
+                }
+                notes.push((here, e));
+            }
+            Proj::Key(h, span) => {
+                self.eval(st, h);
+                let g = self.flag();
+                self.check(st, Kind::Key, *span, g);
+                key.push(Step::Index(self.free()));
+                let mut e = self.map_val(v.clone());
+                self.change(st, root, &mut e, &Self::elem(t), rest, key, notes, f);
+            }
+            Proj::Entry(k, d) => {
+                self.eval(st, k);
+                self.eval(st, d);
+                key.push(Step::Index(self.free()));
+                let mut e = self.map_val(v.clone());
+                self.change(st, root, &mut e, &Self::elem(t), rest, key, notes, f);
+            }
+        }
+    }
+
+    // ---- 忘れる ----
+    /// 書き換えられるかもしれない所を、型だけがわかる値にする。
+    pub fn havoc(&mut self, st: &mut St, m: &Mods) {
+        for (i, path, how) in m {
+            let Some(mut v) = st.env.get(i).cloned() else { continue };
+            if let V::Leak(_) = v {
+                continue;
+            }
+            let t = self.f.tys[*i].clone();
+            self.blur(&mut v, &t, path, *how);
+            st.env.insert(*i, v);
+            st.forget(*i);
+        }
+        self.tick(st);
+    }
+    pub fn blur(&mut self, v: &mut V, t: &Ty, path: &[usize], how: How) {
+        if let Some((k, rest)) = path.split_first() {
+            self.open(v);
+            let t = self.field_ty(t, *k);
+            match v {
+                V::Tup(f) | V::Obj(_, f) if *k < f.len() => self.blur(&mut Rc::make_mut(f)[*k], &t, rest, how),
+                _ => *v = UNKNOWN,
+            }
+            return;
+        }
+        let t = strip(t);
+        *v = match (&*v, t) {
+            // `[T; n]` の長さは変わらない
+            (V::Arr(n, s), Ty::Arr(e)) => V::Arr(n.clone(), Rc::new(blur_sh(s, e))),
+            (V::Arr(n, s), _) if how == How::Elems => V::Arr(n.clone(), Rc::new(blur_sh(s, &Self::elem(t)))),
+            (V::Tup(f) | V::Obj(None, f), _) if let Some(ts) = self.fields(t) => {
+                let mut g = f.clone();
+                for (v, t) in Rc::make_mut(&mut g).iter_mut().zip(&ts) {
+                    self.blur(v, t, &[], how);
+                }
+                if let V::Tup(_) = v { V::Tup(g) } else { V::Obj(None, g) }
+            }
+            _ => self.fresh(t),
+        };
+    }
+
+    // ---- パターン ----
+    pub fn pat_opt(&mut self, st: &mut St, opt: bool, p: &PatH, v: V) -> F {
+        if !opt {
+            return self.pat(st, p, v);
+        }
+        let (c, x) = self.opt(v);
+        let f = self.pat(st, p, x);
+        F::and(vec![c, f])
+    }
+    /// パターンに合う条件を返す。変数には、合ったときの値を入れる。
+    pub fn pat(&mut self, st: &mut St, p: &PatH, v: V) -> F {
+        match p {
+            PatH::Wild => F::True,
+            PatH::Bind(i) => {
+                let v = self.typed(v, &self.f.tys[*i].clone());
+                st.env.insert(*i, v);
+                st.forget(*i);
+                F::True
+            }
+            PatH::Lit(x) => match (constant(x), v) {
+                (V::Int(a), V::Int(b)) => self.eq(&a, &b),
+                (V::Bool(a), V::Bool(b)) => iff(&a, &b),
+                _ => self.flag(),
+            },
+            PatH::Range(a, z) => match v {
+                V::Int(x) => F::and(vec![self.le(&Lin::n(*a), &x), self.le(&x, &Lin::n(*z))]),
+                _ => self.flag(),
+            },
+            PatH::Or(ps) => F::or(ps.iter().map(|p| self.pat(st, p, v.clone())).collect()),
+            PatH::Tup(ps) => {
+                let f = ps.iter().enumerate().map(|(i, p)| self.pat(st, p, part(&v, i))).collect();
+                F::and(f)
+            }
+            PatH::Some(p) => {
+                let (c, x) = self.opt(v);
+                F::and(vec![c, self.pat(st, p, x)])
+            }
+            PatH::None => self.opt(v).0.not(),
+            PatH::Is(ids, p) => {
+                let c = self.is_a(&v, ids);
+                F::and(vec![c, self.pat(st, p, v)])
+            }
+            PatH::Obj(ids, ps) => {
+                let mut v = v;
+                let c = self.is_a(&v, ids);
+                self.open(&mut v);
+                let mut f = vec![c];
+                for (i, p) in ps {
+                    f.push(self.pat(st, p, part(&v, *i)));
+                }
+                F::and(f)
+            }
+        }
+    }
+    fn is_a(&mut self, v: &V, ids: &[usize]) -> F {
+        match v {
+            V::Obj(Some(c), _) => return if ids.contains(c) { F::True } else { F::False },
+            V::Any(Ty::Adt(i, _)) if !self.p.adts[*i].is_enum && ids.contains(&self.p.adts[*i].con) => return F::True,
+            _ => {}
+        }
+        self.flag()
+    }
+
+    // ---- 計算 ----
+    /// `whole` は、結果が128ビットを超えないかをここで調べるか
+    fn bin(&mut self, st: &mut St, op: Op, x: V, y: V, span: Span, whole: bool) -> V {
+        use Op::*;
+        let (a, z) = match (x, y) {
+            (V::Int(a), V::Int(z)) => (a, z),
+            (V::Bool(a), V::Bool(z)) if let Eq | Ne = op => {
+                let f = iff(&a, &z);
+                return V::Bool(if op == Eq { f } else { f.not() });
+            }
+            (V::Opt(f, _), V::Opt(F::False, _)) | (V::Opt(F::False, _), V::Opt(f, _)) if let Eq | Ne = op => {
+                return V::Bool(if op == Eq { f.not() } else { f });
+            }
+            _ if let Eq | Ne | Lt | Le | Gt | Ge = op => return V::Bool(self.flag()),
+            _ => return V::Any(Ty::F64),
+        };
+        let f = match op {
+            Eq => self.eq(&a, &z),
+            Ne => self.eq(&a, &z).not(),
+            Lt => self.lt(&a, &z),
+            Le => self.le(&a, &z),
+            Gt => self.lt(&z, &a),
+            Ge => self.le(&z, &a),
+            _ => return V::Int(self.arith(st, op, a, z, span, whole)),
+        };
+        V::Bool(f)
+    }
+    fn arith(&mut self, st: &mut St, op: Op, a: Lin, z: Lin, span: Span, whole: bool) -> Lin {
+        use Op::*;
+        match op {
+            Add | Sub | Mul => {
+                let r = match op {
+                    Mul => self.mul(&a, &z),
+                    op => self.add(&a, &z, if op == Add { 1 } else { -1 }),
+                };
+                if whole {
+                    let g = self.fits(&r, -BIG, BIG);
+                    self.check(st, Kind::Over, span, g);
+                }
+                return r;
+            }
+            Div | Rem => {
+                let f = match self.at.bounds(&z) {
+                    (Some(l), _) if l > 0 => F::True,
+                    (Some(0), _) => self.le(&Lin::n(1), &z),
+                    _ => self.eq(&z, &Lin::n(0)).not(),
+                };
+                self.check(st, Kind::Zero, span, f);
+                match z.constant() {
+                    Some(k) if k > 0 => return self.split(&a, k, op == Div),
+                    _ => {}
+                }
+            }
+            BitAnd => {
+                for (x, m) in [(&a, &z), (&z, &a)] {
+                    if let Some(m) = m.constant()
+                        && m > 0
+                        && (m & (m + 1)) == 0
+                    {
+                        return self.split(x, m + 1, false);
+                    }
+                }
+            }
+            Shl => {
+                let g = F::and(vec![if self.nonneg(&z) { F::True } else { self.le(&Lin::n(0), &z) }, self.le(&z, &Lin::n(SHIFT))]);
+                self.check(st, Kind::Over, span, g);
+                let p = self.pow2(&z);
+                let r = self.mul(&a, &p);
+                if whole && a.constant() != Some(1) {
+                    let g = self.fits(&r, -BIG, BIG);
+                    self.check(st, Kind::Over, span, g);
+                }
+                return r;
+            }
+            Shr => {
+                let g = if self.nonneg(&z) { F::True } else { self.le(&Lin::n(0), &z) };
+                self.check(st, Kind::Over, span, g);
+                if let Some(k @ 0..100) = z.constant() {
+                    return self.split(&a, 1 << k, true);
+                }
+            }
+            _ => {}
+        }
+        if let BitOr | BitXor = op
+            && self.nonneg(&a)
+            && self.nonneg(&z)
+        {
+            let (a, z) = if a <= z { (a, z) } else { (z, a) };
+            return Lin::atom(self.at.get(Def::BitOr(a, z, op == BitOr)));
+        }
+        if let Some(r) = self.same.get(&(op, a.clone(), z.clone())) {
+            let r = r.clone();
+            self.about(st, op, &a, &z, &r);
+            return r;
+        }
+        let r = self.free();
+        self.same.insert((op, a.clone(), z.clone()), r.clone());
+        self.about(st, op, &a, &z, &r);
+        r
+    }
+    /// 正確には表せない計算の結果について、言えること。
+    fn about(&mut self, st: &mut St, op: Op, a: &Lin, z: &Lin, r: &Lin) {
+        let zero = Lin::n(0);
+        let (pa, pz) = (self.nonneg(a), self.nonneg(z));
+        let low = self.le(&zero, r);
+        match op {
+            Op::Rem => {
+                // 余りは必ず0以上
+                let (f, g) = (self.le(z, &zero), self.lt(r, z));
+                st.assume(low);
+                st.assume(F::or(vec![f, g]));
+                if pa {
+                    let f = self.le(r, a);
+                    st.assume(f);
+                }
+            }
+            Op::Div | Op::Shr if pa => {
+                let (f, g) = (if op == Op::Div { self.le(z, &zero) } else { F::False }, self.le(r, a));
+                st.assume(F::or(vec![f, F::and(vec![low, g])]));
+            }
+            Op::BitAnd if pa || pz => {
+                st.assume(low);
+                for (p, x) in [(pa, a), (pz, z)] {
+                    if p {
+                        let f = self.le(r, x);
+                        st.assume(f);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    /// 正の数で割った商か余り。
+    fn split(&mut self, a: &Lin, k: i128, quot: bool) -> Lin {
+        let q = match a.constant() {
+            Some(a) => Lin::n(a.div_euclid(k)),
+            None if k == 1 => a.clone(),
+            None => {
+                let b = self.at.bounds(a);
+                let q = self.at.get(Def::Div(a.clone(), k));
+                // 割られる数の範囲から、商の範囲がわかる
+                self.at.lo[q as usize] = b.0.map(|x| x.div_euclid(k));
+                self.at.hi[q as usize] = b.1.map(|x| x.div_euclid(k));
+                Lin::atom(q)
+            }
+        };
+        if quot {
+            return q;
+        }
+        // 余りの範囲は証明器が知っているが、すぐわかるように別の値を置く
+        q.scale(-k).and_then(|q| q.add_mul(a, 1)).unwrap_or_else(|| self.free())
+    }
+    fn pow2(&mut self, e: &Lin) -> Lin {
+        match e.constant() {
+            Some(k @ 0..=126) => Lin::n(1 << k),
+            _ => Lin::atom(self.at.get(Def::Pow2(e.clone()))),
+        }
+    }
+    fn mul(&mut self, a: &Lin, z: &Lin) -> Lin {
+        for (a, z) in [(a, z), (z, a)] {
+            if let Some(k) = a.constant() {
+                return z.scale(k).unwrap_or_else(|| self.free());
+            }
+        }
+        // 展開する
+        let go = |c: &mut Self| -> Option<Lin> {
+            let mut out = Lin::n(a.c.checked_mul(z.c)?).add_mul(&Lin { c: 0, t: a.t.clone() }, z.c)?.add_mul(&Lin { c: 0, t: z.t.clone() }, a.c)?;
+            for (x, k) in &a.t {
+                for (y, m) in &z.t {
+                    let p = c.at.get(Def::Mul(*x.min(y), *x.max(y)));
+                    out = out.add_mul(&Lin::atom(p), k.checked_mul(*m)?)?;
+                }
+            }
+            Some(out)
+        };
+        if a.t.len() * z.t.len() > 12 {
+            return self.free();
+        }
+        go(self).unwrap_or_else(|| self.free())
+    }
+
+    // ---- 呼び出し ----
+    fn call(&mut self, st: &mut St, h: &'a H, args: &'a [H]) -> V {
+        let mut hit: Vec<(&'a H, usize)> = vec![];
+        for (k, a) in args.iter().enumerate() {
+            if let (Some(_), H::RefMut(p)) = (borrowed(a, &self.f.tys), a) {
+                self.read(st, p);
+                hit.push((a, k));
+            } else if borrowed(a, &self.f.tys).is_some() {
+                hit.push((a, k));
+            } else {
+                self.eval(st, a);
+            }
+        }
+        // 書き換えられる引数
+        let mut m = Mods::new();
+        for (a, k) in hit {
+            let (i, proj) = borrowed(a, &self.f.tys).unwrap();
+            let f: Vec<usize> = proj.iter().map_while(|x| if let Proj::Field(i) = x { Some(*i) } else { None }).collect();
+            for (path, how) in on_arg(self.p, self.eff, h, k) {
+                if f.len() < proj.len() {
+                    m.insert((i, f.clone(), How::Elems));
+                } else {
+                    m.insert((i, [f.clone(), path].concat(), how));
+                }
+            }
+        }
+        let ret = targets(self.p, h).and_then(|f| f.first().map(|f| self.p.funcs[*f].ret.clone()));
+        self.havoc(st, &m);
+        match ret {
+            // 型の引数ごとに型が違うことがあるので、仮想呼び出しでは数と真偽だけを信じる
+            Some(t) if matches!(h, H::Call(..)) || matches!(t, Ty::Int(_) | Ty::Bool) => {
+                if t == Ty::Never {
+                    st.dead = true;
+                }
+                self.fresh(&t)
+            }
+            _ => UNKNOWN,
+        }
+    }
+
+    // ---- 入力 ----
+    /// 読み込む値について、どの要素にも言えること。1つの値も、要素が1つの並びと同じに扱う
+    fn input(&mut self, st: &mut St, t: &'a ReadTy) -> Sh {
+        match t {
+            ReadTy::Int(id, r, minus) => {
+                let (range, name) = self.p.ints[*id].as_ref().unwrap();
+                let ty = IntTy::parse(name).unwrap_or(IntTy { signed: range.signed, bits: range.bits as u16, size: false });
+                let minus = minus.as_ref().map(|m| self.int(st, m));
+                let mut facts = vec![];
+                if let Some(r) = r {
+                    let (lo, hi) = (self.int(st, &r.0), self.int(st, &r.1));
+                    let hi = self.plus(&hi, r.2 as i128 - 1);
+                    for (up, l) in [(false, lo), (true, hi)] {
+                        let l = match &minus {
+                            Some(m) => self.add(&l, m, -1),
+                            None => l,
+                        };
+                        facts.push((up, l));
+                    }
+                }
+                Sh::Int { ty, bot: false, facts }
+            }
+            ReadTy::F64 => Sh::Any(Ty::F64),
+            ReadTy::Char => Sh::Any(Ty::Char),
+            ReadTy::Str => Sh::Any(Ty::String),
+            ReadTy::Chars => Sh::Arr(Len::Any, Rc::new(Sh::Any(Ty::Char))),
+            ReadTy::Tup(v) => Sh::Tup(v.iter().map(|t| self.input(st, t)).collect()),
+            ReadTy::Arr(t, n) => {
+                let n = self.int(st, n);
+                let f = self.le(&Lin::n(0), &n);
+                st.assume(f);
+                let e = self.input(st, t);
+                Sh::Arr(Len::Is(n), Rc::new(e))
+            }
+        }
+    }
+
+    // ---- メソッド ----
+    pub fn some(&mut self, st: &mut St, c: F, sh: &Sh) -> V {
+        // 空なら中身は無い。中身に言えることは、あるときだけ成り立てばよい
+        let mut s = st.clone();
+        s.assume(c.clone());
+        let v = self.one(&mut s, sh);
+        for f in s.known.since(&st.known).into_iter().filter(|f| *f != c) {
+            st.assume(F::or(vec![c.not(), f]));
+        }
+        V::Opt(c, Rc::new(v))
+    }
+    fn method(&mut self, st: &mut St, m: M, mut a: Vec<V>, span: Span) -> V {
+        let x = a.remove(0);
+        match (m, x) {
+            (M::Abs, V::Int(x)) => {
+                let c = self.le(&Lin::n(0), &x);
+                let n = self.add(&Lin::n(0), &x, -1);
+                let r = self.pick(st, &c, &x, &n);
+                let f = self.le(&Lin::n(0), &r);
+                st.assume(f);
+                V::Int(r)
+            }
+            (M::Abs | M::Sqrt | M::Floor | M::Ceil | M::Round, _) => V::Any(Ty::F64),
+            (M::Pow, x) => {
+                let (V::Int(x), Some(V::Int(k))) = (x, a.first()) else { return V::Any(Ty::F64) };
+                let r = match (x.constant(), k.constant()) {
+                    (Some(2), _) => self.pow2(k),
+                    (_, Some(k @ 0..=4)) => (0..k).fold(Lin::n(1), |r, _| self.mul(&r, &x)),
+                    (Some(x), Some(k)) => u32::try_from(k).ok().and_then(|k| x.checked_pow(k)).map_or_else(|| self.free(), Lin::n),
+                    _ => self.free(),
+                };
+                let g = match (x.constant(), self.nonneg(k)) {
+                    // 2 の何乗かは、指数だけを見ればよい
+                    (Some(2), _) => F::and(vec![self.le(&Lin::n(0), k), self.le(k, &Lin::n(SHIFT))]),
+                    _ => self.fits(&r, -BIG, BIG),
+                };
+                self.check(st, Kind::Over, span, g);
+                V::Int(r)
+            }
+            (M::Min | M::Max, x) => {
+                let Some(y) = a.pop() else {
+                    let V::Arr(n, sh) = x else { return UNKNOWN };
+                    let c = self.le(&Lin::n(1), &n);
+                    return self.some(st, c, &sh);
+                };
+                let (V::Int(x), V::Int(y)) = (&x, &y) else { return if let V::Int(_) = x { V::Int(self.free()) } else { UNKNOWN } };
+                let c = if m == M::Min { self.le(x, y) } else { self.le(y, x) };
+                V::Int(self.pick(st, &c, x, y))
+            }
+            (M::ToString | M::Trim | M::Join, _) => V::Str(self.fresh_len()),
+            (M::ToDigit, _) => V::Opt(self.flag(), Rc::new(V::Int(Lin::atom(self.at.free(Some(0), Some(9)))))),
+            (M::Code, _) => V::Int(Lin::atom(self.at.free(Some(0), Some(0x10ffff)))),
+            (M::Chars, x) => {
+                let n = self.fresh_len();
+                if let V::Str(b) = x {
+                    let f = self.le(&n, &b);
+                    st.assume(f);
+                }
+                V::Arr(n, Rc::new(Sh::Any(Ty::Char)))
+            }
+            (M::Bytes, x) => {
+                let n = if let V::Str(n) = x { n } else { self.fresh_len() };
+                V::Arr(n, Rc::new(Sh::Any(Ty::Int(IntTy { signed: false, bits: 8, size: false }))))
+            }
+            (M::Split, _) => V::Arr(Lin::atom(self.at.free(Some(1), Some(1 << 62))), Rc::new(Sh::Any(Ty::String))),
+            (M::StartsWith | M::Contains, _) => V::Bool(self.flag()),
+            (M::Parse, _) => match a[0] {
+                V::Int(ref t) if t.constant().is_some_and(|t| t >= 0) => {
+                    let x = self.ranged(t.c as usize);
+                    V::Opt(self.flag(), Rc::new(V::Int(x)))
+                }
+                _ => V::Opt(self.flag(), Rc::new(V::Any(Ty::F64))),
+            },
+            (M::Find, V::Arr(n, _)) => {
+                let (i, f) = (self.fresh_len(), self.flag());
+                let g = self.lt(&i, &n);
+                st.assume(F::or(vec![f.not(), g]));
+                V::Opt(f, Rc::new(V::Int(i)))
+            }
+            (M::Keys | M::Values, V::Any(t)) => {
+                let e = match (m, &t) {
+                    (M::Keys, Ty::Map(k, _)) => (**k).clone(),
+                    _ => Self::elem(&t),
+                };
+                V::Arr(self.fresh_len(), Rc::new(Sh::Any(e)))
+            }
+            (M::Get, V::Arr(n, sh)) => {
+                let Some(V::Int(i)) = a.first() else { return V::Opt(self.flag(), Rc::new(UNKNOWN)) };
+                let c = self.within(&Lin::n(0), i, &n);
+                self.some(st, c, &sh)
+            }
+            (M::Get, v) => {
+                let v = self.map_val(v);
+                V::Opt(self.flag(), Rc::new(v))
+            }
+            (M::First | M::Last, V::Arr(n, sh)) => {
+                let c = self.le(&Lin::n(1), &n);
+                self.some(st, c, &sh)
+            }
+            (M::Sum, V::Arr(_, sh)) => match &*sh {
+                Sh::Any(Ty::F64) => V::Any(Ty::F64),
+                Sh::Any(Ty::Int(t)) | Sh::Int { ty: t, .. } => {
+                    let plus = !t.signed || matches!(&*sh, Sh::Int { facts, .. } if facts.iter().any(|(up, l)| !up && l.constant().is_some_and(|c| c >= 0)));
+                    V::Int(Lin::atom(self.at.free(plus.then_some(0), None)))
+                }
+                _ => UNKNOWN,
+            },
+            (M::Rev, V::Range(a, z, r)) => V::Range(a, z, !r),
+            (M::Rev, v) => v,
+            (M::Pad, v) => V::Pad(Rc::new(v)),
+            (M::Slice, V::Arr(n, sh)) => {
+                let (Some(V::Int(lo)), end, V::Bool(incl)) = (a.first().cloned(), a[1].clone(), a[2].clone()) else { return V::Arr(self.fresh_len(), sh) };
+                let hi = match end {
+                    V::Int(z) => self.plus(&z, (incl == F::True) as i128),
+                    _ => n.clone(),
+                };
+                let low = if self.nonneg(&lo) { F::True } else { self.le(&Lin::n(0), &lo) };
+                let g = F::and(vec![low, self.le(&lo, &hi), self.le(&hi, &n)]);
+                self.check(st, Kind::Index, span, g);
+                V::Arr(self.add(&hi, &lo, -1), sh)
+            }
+            (M::Cat, V::Str(n)) => match a.pop() {
+                Some(V::Str(m)) => V::Str(self.add(&n, &m, 1)),
+                _ => V::Str(self.fresh_len()),
+            },
+            (M::Cat, V::Arr(n, mut s)) => match a.pop() {
+                Some(V::Arr(m, t)) => {
+                    self.join_sh(st, Rc::make_mut(&mut s), &t);
+                    V::Arr(self.add(&n, &m, 1), s)
+                }
+                _ => UNKNOWN,
+            },
+            _ => UNKNOWN,
+        }
+    }
+    /// 書き換えた後の値と、メソッドの結果。
+    fn mut_method(&mut self, st: &mut St, m: M, x: V, a: &[V], span: Span) -> (V, V) {
+        let V::Arr(n, mut sh) = x else {
+            return match x {
+                V::Str(n) => {
+                    let k = if let Some(V::Str(k)) = a.first() { k.clone() } else { Lin::atom(self.at.free(Some(1), Some(4))) };
+                    (V::Str(self.add(&n, &k, 1)), unit_v())
+                }
+                x => (x, UNKNOWN),
+            };
+        };
+        let arg = |c: &mut Self, k: usize| if let Some(V::Int(i)) = a.get(k) { i.clone() } else { c.free() };
+        match m {
+            M::Pop | M::PopFront => {
+                let c = self.le(&Lin::n(1), &n);
+                let v = self.some(st, c.clone(), &sh);
+                let less = self.plus(&n, -1);
+                let n = self.pick(st, &c, &less, &Lin::n(0));
+                (V::Arr(n, sh), v)
+            }
+            M::Remove => {
+                let i = arg(self, 0);
+                self.in_len(st, &i, &n, span);
+                let v = self.one(st, &sh);
+                (V::Arr(self.plus(&n, -1), sh), v)
+            }
+            M::Swap => {
+                for k in 0..2 {
+                    let i = arg(self, k);
+                    self.in_len(st, &i, &n, span);
+                }
+                (V::Arr(n, sh), unit_v())
+            }
+            M::Insert => {
+                let i = arg(self, 0);
+                let m = self.plus(&n, 1);
+                self.in_len(st, &i, &m, span);
+                self.store(st, Rc::make_mut(&mut sh), a.last().unwrap_or(&UNKNOWN));
+                (V::Arr(m, sh), unit_v())
+            }
+            M::Push | M::PushFront => {
+                self.store(st, Rc::make_mut(&mut sh), a.last().unwrap_or(&UNKNOWN));
+                (V::Arr(self.plus(&n, 1), sh), unit_v())
+            }
+            // 空になったので、前の要素のことは関係ない。型は、変数から補う
+            M::Clear => (V::Arr(Lin::n(0), Rc::new(Sh::Bot)), unit_v()),
+            M::Truncate => {
+                let k = arg(self, 0);
+                let c = self.le(&n, &k);
+                let low = self.le(&Lin::n(0), &k);
+                let k = self.pick(st, &low, &k, &Lin::n(0));
+                (V::Arr(self.pick(st, &c, &n, &k), sh), unit_v())
+            }
+            M::Cat => match a.first() {
+                Some(V::Arr(m, t)) => {
+                    self.join_sh(st, Rc::make_mut(&mut sh), t);
+                    (V::Arr(self.add(&n, m, 1), sh), unit_v())
+                }
+                _ => {
+                    lose(Rc::make_mut(&mut sh));
+                    (V::Arr(self.fresh_len(), sh), unit_v())
+                }
+            },
+            _ => (V::Arr(n, sh), unit_v()),
+        }
+    }
+}
+use crate::hir::F as F_;
+
+fn part(v: &V, i: usize) -> V {
+    match v {
+        V::Tup(f) | V::Obj(_, f) => f.get(i).cloned().unwrap_or(UNKNOWN),
+        _ => UNKNOWN,
+    }
+}
+/// 固定長の配列の長さだけを残して、忘れる。
+fn blur_sh(s: &Sh, t: &Ty) -> Sh {
+    match (s, strip(t)) {
+        (Sh::Arr(n, e), Ty::Arr(t)) => Sh::Arr(n.clone(), Rc::new(blur_sh(e, t))),
+        (Sh::Tup(v), Ty::Tup(t)) => Sh::Tup(v.iter().zip(t).map(|(s, t)| blur_sh(s, t)).collect()),
+        (_, t) => Sh::Any(t.clone()),
+    }
+}
+fn constant(v: &Value) -> V {
+    match v {
+        Value::Int(n) => int(*n),
+        Value::Bool(b) => V::Bool(if *b { F::True } else { F::False }),
+        Value::F64(_) => V::Any(Ty::F64),
+        Value::Char(_) => V::Any(Ty::Char),
+        Value::Str(s) => V::Str(Lin::n(s.len() as i128)),
+        Value::Tup(v) => V::Tup(Rc::new(v.iter().map(constant).collect())),
+        Value::None => V::Opt(F::False, Rc::new(UNKNOWN)),
+        Value::Some(v) => V::Opt(F::True, Rc::new(constant(v))),
+        _ => UNKNOWN,
+    }
+}

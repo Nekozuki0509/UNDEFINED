@@ -92,7 +92,13 @@ pub fn check(f: &File) -> Res<Program> {
     }
     let i = c.ins;
     let funcs = i.funcs.into_iter().map(|f| f.expect("読み終えた関数")).collect();
-    Ok(Program { funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
+    let adts = (c.ts.adts.iter())
+        .map(|a| {
+            let tys = |f: &[decl::FieldT]| f.iter().map(|f| f.ty.clone()).collect();
+            Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
+        })
+        .collect();
+    Ok(Program { adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
 }
 
 struct Checker {
@@ -142,6 +148,8 @@ struct Checker {
 
 #[derive(Clone)]
 struct Var {
+    /// 見えない変数なら空
+    name: String,
     ty: Ty,
     mutable: bool,
 }
@@ -318,7 +326,7 @@ impl Checker {
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) -> usize {
         // 型が決まったことを、検査の終わりに確かめる
         self.id(&ty, span);
-        self.vars.push(Var { ty, mutable });
+        self.vars.push(Var { name: name.into(), ty, mutable });
         let i = self.vars.len() - 1;
         self.scopes.last_mut().unwrap().insert(name.into(), i);
         i
@@ -2027,7 +2035,7 @@ impl Checker {
             let h = self.to(r, &t)?;
             let base = self.vars.len();
             for (_, t) in &ps {
-                self.vars.push(Var { ty: t.clone(), mutable: false });
+                self.vars.push(Var { name: String::new(), ty: t.clone(), mutable: false });
             }
             let mut out = vec![H::Bind(PatH::Tup((0..ps.len()).map(|i| PatH::Bind(base + i)).collect()), b(h))];
             for (i, (p, _)) in ps.into_iter().enumerate() {
@@ -2080,7 +2088,7 @@ impl Checker {
             let (p, t) = self.place_mut(l)?;
             let t = Ty::Mut(rc(t));
             self.id(&t, l.span);
-            self.vars.push(Var { ty: t, mutable: false });
+            self.vars.push(Var { name: String::new(), ty: t, mutable: false });
             let slot = self.vars.len() - 1;
             return self.scoped(|c| {
                 c.scopes.last_mut().unwrap().insert(" place".into(), slot);

@@ -4,6 +4,7 @@
 use crate::ast::Op;
 use crate::diag::Span;
 use crate::run::Value;
+use crate::types::Ty;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -241,6 +242,22 @@ pub struct FuncH {
     pub slots: usize,
     pub params: usize,
     pub body: H,
+    /// 変数ごとの型と名前、戻り値の型。証明に使う
+    pub tys: Vec<Ty>,
+    pub names: Vec<String>,
+    pub ret: Ty,
+    /// 本体の初めにある、引数の条件を調べる所の数
+    pub pre: usize,
+}
+
+/// 型の中身。証明に使う
+#[derive(Debug)]
+pub struct Layout {
+    pub is_enum: bool,
+    pub con: usize,
+    pub fields: Vec<Ty>,
+    /// 値の番号と、中身の型
+    pub variants: Vec<(usize, Vec<Ty>)>,
 }
 
 /// クロージャ。本体は、作った関数と同じ変数の番号を使う。
@@ -278,4 +295,122 @@ pub struct Program {
     pub lambdas: Vec<Lambda>,
     /// 型ごとの、メソッドの番号から関数の番号。`Nums` は、値の中に持っている数のうちどれを渡すか
     pub vts: Vec<HashMap<usize, (usize, Nums)>>,
+    pub adts: Vec<Layout>,
+}
+
+impl H {
+    /// すぐ下にある式を、順に渡す。
+    pub fn kids<'a>(&'a self, f: &mut dyn FnMut(&'a H)) {
+        match self {
+            H::Const(_) | H::Take(..) | H::FnVal(_) | H::Lambda(_) | H::Continue(_) => {}
+            H::Read(p) | H::RefMut(p) | H::Len(p) => p.kids(f),
+            H::Bin(_, a, z, _) | H::Wrap(_, a, z, _) | H::BitCat(a, z, _) | H::Else(a, z) | H::Fill(a, z, _) | H::FillFn(_, a, z, _) => {
+                f(a);
+                f(z);
+            }
+            H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) => f(a),
+            H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
+            H::HasLen(a, v, _) | H::CallV(a, v, _) => {
+                f(a);
+                v.iter().for_each(f);
+            }
+            H::Tup(v) | H::List(v) | H::Fmt(v) | H::Print(v) | H::Block(v) | H::Virt(_, v, _) | H::Call(_, v, _) | H::Method(_, v, _) => v.iter().for_each(f),
+            H::Obj(_, v) => v.iter().for_each(|x| f(&x.1)),
+            H::Hof(_, a, _, z, _) => [a, z].into_iter().for_each(|h| f(h)),
+            H::Fold(a, i, _, _, z, _) => [a, i, z].into_iter().for_each(|h| f(h)),
+            H::SortKey(p, _, h) => {
+                p.kids(f);
+                f(h);
+            }
+            H::Range(a, z, _) => {
+                f(a);
+                z.iter().for_each(|h| f(h));
+            }
+            H::MutMethod(_, p, v, _) => {
+                v.iter().for_each(&mut *f);
+                p.kids(f);
+            }
+            H::MapNew(_, v) => {
+                for (k, v) in v {
+                    f(k);
+                    v.iter().for_each(&mut *f);
+                }
+            }
+            H::Store(p, h) | H::StoreSame(p, h, _) => {
+                f(h);
+                p.kids(f);
+            }
+            H::If(a, t, e) | H::While(a, t, e, _) | H::IfBind(a, _, _, t, e) | H::WhileBind(a, _, _, t, e, _) => [a, t, e].into_iter().for_each(|h| f(h)),
+            H::Match(s, arms, _) => {
+                f(s);
+                for (_, g, h) in arms {
+                    g.iter().for_each(&mut *f);
+                    f(h);
+                }
+            }
+            H::For(v, _, h, _) => {
+                v.iter().for_each(&mut *f);
+                f(h);
+            }
+            H::ReadVar(_, t, _) => t.kids(f),
+        }
+    }
+    /// 自分で束縛するパターン
+    pub fn pats(&self) -> Vec<&PatH> {
+        match self {
+            H::Hof(_, _, p, ..) | H::SortKey(_, p, _) | H::Bind(p, _) | H::Is(_, p) | H::IfBind(_, _, p, ..) | H::WhileBind(_, _, p, ..) | H::For(_, p, ..) => vec![p],
+            H::Fold(_, _, p, q, ..) => vec![p, q],
+            H::Match(_, arms, _) => arms.iter().filter_map(|a| a.0.as_ref()).collect(),
+            _ => vec![],
+        }
+    }
+}
+impl Place {
+    fn kids<'a>(&'a self, f: &mut dyn FnMut(&'a H)) {
+        if let Root::Temp(h) = &self.root {
+            f(h);
+        }
+        for x in &self.proj {
+            match x {
+                Proj::Index(h, _) | Proj::Key(h, _) => f(h),
+                Proj::Entry(k, v) => {
+                    f(k);
+                    f(v);
+                }
+                Proj::Field(_) => {}
+            }
+        }
+    }
+}
+impl ReadTy {
+    fn kids<'a>(&'a self, f: &mut dyn FnMut(&'a H)) {
+        match self {
+            ReadTy::Int(_, r, m) => {
+                if let Some(r) = r {
+                    f(&r.0);
+                    f(&r.1);
+                }
+                m.iter().for_each(|h| f(h));
+            }
+            ReadTy::Tup(v) => v.iter().for_each(|t| t.kids(f)),
+            ReadTy::Arr(t, n) => {
+                f(n);
+                t.kids(f);
+            }
+            _ => {}
+        }
+    }
+}
+impl PatH {
+    /// 束縛する変数
+    pub fn slots(&self, out: &mut Vec<usize>) {
+        match self {
+            PatH::Bind(i) => out.push(*i),
+            PatH::Tup(v) | PatH::Or(v) => v.iter().for_each(|p| p.slots(out)),
+            PatH::Some(p) | PatH::Is(_, p) => p.slots(out),
+            PatH::Obj(_, v) => v.iter().for_each(|p| p.1.slots(out)),
+            _ => {}
+        }
+    }
 }

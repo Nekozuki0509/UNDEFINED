@@ -1,6 +1,6 @@
 //! UNDEFINED 言語。段階2までの、関数・配列・struct・enum・継承・trait を、木のまま実行する。
 //!
-//! 読む順番: `lex` → `ast` → `parse` → `types` → `hir` → `check` (と `check/adt`) → `run`
+//! 読む順番: `lex` → `ast` → `parse` → `types` → `hir` → `check` (と `check/adt`) → `run`。`prove` は、実行せずに失敗しないことを示す(`hir` を読む)
 
 pub mod ast;
 pub mod check;
@@ -8,6 +8,7 @@ pub mod diag;
 pub mod hir;
 pub mod lex;
 pub mod parse;
+pub mod prove;
 pub mod run;
 pub mod types;
 

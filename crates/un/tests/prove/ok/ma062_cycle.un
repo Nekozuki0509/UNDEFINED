@@ -1,0 +1,19 @@
+fn main() {
+    read { n: usize<2..=100000>, k: usize<1..=1000000000000000000>, a: [usize<0..n>; n] };
+    let mut visited = [false; n];
+    let mut vec = Vec::new<usize>();
+    vec.push(0);
+    let mut now = 0usize;
+    visited[0] = true;
+    while true {
+        if vec.len - 1 == k { print(now + 1); return; }
+        now = a[now];
+        if visited[now] {
+            let i = vec.find(now) else { return };
+            print(vec[(k - i) % (vec.len - i) + i] + 1);
+            return;
+        }
+        vec.push(now);
+        visited[now] = true;
+    }
+}

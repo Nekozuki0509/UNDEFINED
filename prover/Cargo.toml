@@ -1,7 +1,0 @@
-[package]
-name = "prover"
-version = "0.0.0"
-edition = "2021"
-
-# 段階1のクレートとは独立に動かす
-[workspace]
