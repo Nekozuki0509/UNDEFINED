@@ -18,6 +18,10 @@ pub enum TyK {
     Arr(Box<TyExpr>, Option<Box<Expr>>),
     Ref(Box<TyExpr>, bool),
     Tup(Vec<TyExpr>),
+    /// `u64 | String`
+    Union(Vec<TyExpr>),
+    /// `dyn Animal`
+    Dyn(Box<TyExpr>),
     /// `read` の中だけで使う `usize - 1`
     Minus(Box<TyExpr>, Box<Expr>),
 }
@@ -72,6 +76,12 @@ pub enum E {
     Char(char),
     Str(Vec<StrPart>),
     Var(String),
+    /// `User { name, age: 20, ..v }`。1つ目は enum の名前(`.Vote { .. }` なら空)
+    New(Option<String>, String, Vec<(String, Span, Expr)>, Option<Box<Expr>>),
+    /// `.Wolf` と `.Meter(1.5)`。enum の名前は、求められた型から決まる
+    Dot(String, Vec<Expr>),
+    /// `|x| x + 1`
+    Closure(Pat, Box<Expr>),
     /// `u64::MAX`
     Path(String, String),
     Tup(Vec<Expr>),
@@ -90,6 +100,7 @@ pub enum E {
     Field(Box<Expr>, usize),
     /// `v.len`
     Member(Box<Expr>, String),
+    /// メソッドの名前は `show` か `Show::show`
     Method(Box<Expr>, String, Vec<TyExpr>, Vec<Expr>),
     /// `f(x)`、`Vec::new<T>()`。前が型の名前(無ければ空)
     Call(String, String, Vec<TyExpr>, Vec<Expr>),
@@ -141,7 +152,19 @@ pub enum P {
     Tup(Vec<Pat>),
     Some(Box<Pat>),
     None,
+    /// `Werewolf w`、`u64 _`。型だけなら中は `Wild`
+    Ty(TyExpr, Box<Pat>),
+    /// `User { name, .. }`、`Length::Meter(x)`、`.Wolf`。1つ目は enum の名前(省いたら空)
+    Con(Option<String>, String, PArgs),
     Or(Vec<Pat>),
+}
+
+#[derive(Clone, Debug)]
+pub enum PArgs {
+    Unit,
+    Tup(Vec<Pat>),
+    /// 最後の値は、`..` で残りを無視しているか
+    Named(Vec<(String, Span, Pat)>, bool),
 }
 
 #[derive(Clone, Debug)]
@@ -175,7 +198,78 @@ pub struct Func {
     /// 名前、`mut` かどうか、型
     pub params: Vec<(String, bool, TyExpr)>,
     pub ret: Option<TyExpr>,
-    pub body: Block,
+    /// 本体の無い関数は、子や実装する側で書く
+    pub body: Option<Block>,
+    pub attrs: Attrs,
+}
+
+/// 宣言の前に付ける印。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Attrs {
+    pub sealed: bool,
+    pub final_: bool,
+    pub override_: bool,
+    pub pri: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Const {
+    pub name: String,
+    pub span: Span,
+    pub ty: TyExpr,
+    /// trait の中では省ける
+    pub val: Option<Expr>,
+    pub attrs: Attrs,
+}
+
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub name: String,
+    pub span: Span,
+    pub ty: TyExpr,
+    pub default: Option<Expr>,
+    pub pri: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Variant {
+    pub name: String,
+    pub span: Span,
+    pub fields: Vec<Field>,
+    /// `{ .. }` で書いたか。`( .. )` なら名前は `0`、`1`
+    pub named: bool,
+}
+
+/// `struct` と `enum`。
+#[derive(Clone, Debug)]
+pub struct TypeDecl {
+    pub name: String,
+    pub span: Span,
+    pub is_enum: bool,
+    pub attrs: Attrs,
+    pub parent: Option<(String, Span)>,
+    pub has: Vec<(String, Span)>,
+    pub fields: Vec<Field>,
+    pub variants: Vec<Variant>,
+    pub consts: Vec<Const>,
+    pub funcs: Vec<Func>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitDecl {
+    pub name: String,
+    pub span: Span,
+    pub consts: Vec<Const>,
+    pub funcs: Vec<Func>,
+}
+
+/// `impl Show for Animal { .. }`
+#[derive(Clone, Debug)]
+pub struct Impl {
+    pub tr: (String, Span),
+    pub target: (String, Span),
+    pub consts: Vec<Const>,
+    pub funcs: Vec<Func>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -183,4 +277,10 @@ pub struct File {
     /// `@file allow(..)` で許可したもの
     pub allow: Vec<(String, Span)>,
     pub funcs: Vec<Func>,
+    pub types: Vec<TypeDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<Impl>,
+    pub consts: Vec<Const>,
+    /// `union Id = u64 | String;`
+    pub unions: Vec<(String, Span, TyExpr)>,
 }

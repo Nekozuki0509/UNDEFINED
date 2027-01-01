@@ -1,0 +1,98 @@
+// enum、union、@sealed
+enum Length { Meter(f64), Feet(f64) }
+enum Skill { Divine, Protect, Attack }
+enum Phase {
+    Day,
+    Vote { votes: Vec<u64>, limit: u64 },
+    Ended(Winner),
+
+    fn name(&self) -> &str match {
+        .Day => "昼",
+        .Vote { .. } => "投票",
+        .Ended(_) => "終わり",
+    }
+}
+enum Winner { Village, Wolf }
+
+@sealed struct Role { name: String, @final fn who(&self) -> String { "役職:{self.name}" } }
+struct Villager : Role {}
+struct Werewolf : Role {
+    kills: u64 = 0,
+    fn bite(&mut self) { self.kills += 1; }
+}
+
+union Id = u64 | String;
+fn find(id: Id) -> String match {
+    u64 n => "番号{n}",
+    String s => "名前{s}",
+}
+fn size(x: u8 | u64) -> u64 match { u8 _ => 1, u64 _ => 8 }
+
+fn main() {
+    let l = Length::Feet(10.0);
+    print(l match { .Meter(m) => m, .Feet(f) => f * 0.3048 });  //> 3.048
+    let s = Skill::Divine;
+    let t = s;
+    print(s, s == t, s == .Attack, s is Skill::Divine);  //> Divine true false true
+
+    let mut p = Phase::Vote { votes: Vec[1], limit: 3 };
+    // 中身をその場で書き換える
+    &mut p match { .Vote { votes, .. } => votes.push(2), else => {} }
+    print(p, p.name());  //> Vote { votes: [1, 2], limit: 3 } 投票
+    if &p |Phase::Vote { votes, limit }| { print(votes.len, limit); }  //> 2 3
+    p = .Ended(.Wolf);
+    print(p.name(), p is .Ended(.Wolf), p);  //> 終わり true Ended(Wolf)
+
+    let mut roles: Vec<Role> = Vec[Villager { name: "A" }, Werewolf { name: "B" }];
+    for &mut roles |r| { if r |Werewolf w| { w.bite(); w.kills += 10; } }
+    for &roles |r| {
+        r match {
+            Werewolf w => print(w.kills, w.who()),
+            Villager _ => print("村人", r.name),
+        }
+    }
+    //> 村人 A
+    //> 11 役職:B
+    print(roles.filter(|r| r is Werewolf).count(), roles.any(|r| r.name == "A"));  //> 1 true
+    print(roles.map(|r| match { Werewolf w => w.kills, else => 0 }));  //> [0, 11]
+    print(roles.position(|r| r.name == "B"), (1..=4).filter(|x| x % 2 == 0));  //> Some(1) [2, 4]
+
+    print(find(5), find("taro"), size(3u8), size(3u64));  //> 番号5 名前taro 1 8
+    let id: Id = 7;
+    print(id is u64, id as u64 else { 0 }, id);  //> true 7 7
+    let n = (&roles[1]) as Werewolf else { return };
+    print(n.kills);  //> 11
+    let more: u64 | String | bool = id;
+    print(more);  //> 7
+    let Werewolf w = &roles[0] else { print("人狼ではない"); return more_checks(); };
+    print(w.kills);
+}
+
+struct Counter { n: usize = 0, fn next(&mut self) -> usize { self.n += 1; self.n } }
+
+// 親として受けたときは、実際の型が同じときだけ丸ごと入れ替わる
+fn reset(r: &mut dyn Role) { r = Werewolf { name: "新しい狼" } else { print("{r.name}は人狼ではない"); }; }
+
+fn more_checks() {
+    let mut w = Werewolf { name: "B", kills: 3 };
+    let mut v = Villager { name: "A" };
+    reset(&mut w);
+    reset(&mut v);
+    print(w, v);
+    // `+=` の左で関数を呼んでも、1回だけ
+    let mut c = Counter { };
+    let mut a = [0; 3];
+    a[c.next()] += 5;
+    print(a, c.n);
+    //> 人狼ではない
+    //> Aは人狼ではない
+    //> Werewolf { name: 新しい狼, kills: 0 } Villager { name: A }
+    //> [0, 5, 0] 1
+    // Option も、中身を書き換えられる
+    let mut o = Some(1);
+    if &mut o |x| { x += 1; }
+    print(o);  //> Some(2)
+    let mut v = Vec[(1, 2), (3, 4)];
+    for &mut v |(a, b)| { a += b; }
+    print(v);  //> [(3, 2), (7, 4)]
+}

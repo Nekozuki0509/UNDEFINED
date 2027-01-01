@@ -13,17 +13,20 @@ use crate::types::*;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+mod adt;
+
 pub fn check(f: &File) -> Res<Program> {
     let mut allow_clone = false;
     for (a, s) in &f.allow {
         match a.as_str() {
             "clone" => allow_clone = true,
             "panic" => {}
-            _ => return err(*s, format!("{a} は許可できるものの中にありません (段階1は panic と clone)")),
+            _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic と clone)")),
         }
     }
     let mut c = Checker {
         inf: Infer::default(),
+        ts: adt::Types::default(),
         funcs: HashMap::new(),
         sigs: vec![],
         scopes: vec![],
@@ -31,27 +34,29 @@ pub fn check(f: &File) -> Res<Program> {
         loops: vec![],
         uninit: BTreeSet::new(),
         ret: unit(),
+        can_return: true,
+        self_ty: None,
+        owner: None,
         tys: vec![],
         allow_clone,
     };
-    for (i, g) in f.funcs.iter().enumerate() {
-        if c.funcs.insert(g.name.clone(), i).is_some() {
-            return err(g.span, format!("{} は2回定義されています", g.name));
-        }
+    c.declare_types(f)?;
+    for g in &f.funcs {
         if ["print", "min", "max", "read"].contains(&g.name.as_str()) {
             return err(g.span, format!("{} は最初からある関数なので、定義できません", g.name));
         }
-        let ps = g.params.iter().map(|p| c.ty(&p.2)).collect::<Res<_>>()?;
-        let r = g.ret.as_ref().map_or(Ok(unit()), |t| c.ty(t))?;
-        if let (true, Some(t)) = (has_mut(&r), &g.ret) {
-            return err(t.span, "&mut を返すのは、借用の検査ができる段階5からです");
+        if g.params.first().is_some_and(|p| p.0 == "self") {
+            return err(g.span, "self を取れるのは、型の { } の中の関数だけです");
         }
-        c.sigs.push((ps, r));
+        let id = c.add_fn(g, None, None)?;
+        if c.funcs.insert(g.name.clone(), id).is_some() {
+            return err(g.span, format!("{} は2回定義されています", g.name));
+        }
     }
-    let funcs = f.funcs.iter().enumerate().map(|(i, g)| c.func(i, g)).collect::<Res<Vec<_>>>()?;
+    let funcs = (0..c.sigs.len()).map(|i| c.func(i)).collect::<Res<Vec<_>>>()?;
     let Some(&main) = c.funcs.get("main") else { return err(Span::default(), "main 関数がありません") };
-    if !f.funcs[main].params.is_empty() {
-        return err(f.funcs[main].span, "main は引数を取れません");
+    if funcs[main].params > 0 {
+        return err(c.ts.fns[main].decl.span, "main は引数を取れません");
     }
     let (mut ints, mut copy) = (vec![], vec![]);
     for (t, span) in &c.tys {
@@ -60,7 +65,7 @@ pub fn check(f: &File) -> Res<Program> {
             return err_help(*span, "型が決まりません", "let x: 型 = .. のように書いてください");
         }
         if !matches!(t, Ty::Mut(_)) && has_mut(&t) {
-            return err(*span, "&mut を他の型の中に入れるのは、段階1ではできません");
+            return err(*span, "&mut を他の型の中に入れるのは、まだできません");
         }
         copy.push(c.inf.copy(&t).unwrap_or(false));
         ints.push(match t {
@@ -71,11 +76,13 @@ pub fn check(f: &File) -> Res<Program> {
             _ => None,
         });
     }
-    Ok(Program { funcs, main, ints, copy })
+    let vts = c.ts.adts.iter().map(|a| a.vt.clone()).collect();
+    Ok(Program { funcs, main, ints, copy, vts })
 }
 
 struct Checker {
     inf: Infer,
+    ts: adt::Types,
     funcs: HashMap<String, usize>,
     /// 関数ごとの、引数と戻り値の型
     sigs: Vec<(Vec<Ty>, Ty)>,
@@ -86,6 +93,11 @@ struct Checker {
     /// 宣言だけして、まだ値を入れていないかもしれない変数
     uninit: BTreeSet<usize>,
     ret: Ty,
+    /// 定数や `|x| ..` の中では false
+    can_return: bool,
+    /// 今読んでいる関数の `Self` と、どの型の関数か
+    self_ty: Option<Ty>,
+    owner: Option<usize>,
     /// 検査の終わりに確定させる型
     tys: Vec<(Ty, Span)>,
     allow_clone: bool,
@@ -156,9 +168,14 @@ impl Checker {
                     "String" => Ty::String,
                     "str" => Ty::Str,
                     "int" => return err_help(t.span, "int という型はありません", "i64 や usize のように、大きさを書きます"),
-                    _ => match IntTy::parse(n) {
-                        Some(i) => Ty::Int(i),
-                        None => return err(t.span, format!("{n} という型はありません")),
+                    "Self" => match &self.self_ty {
+                        Some(t) => t.clone(),
+                        None => return err(t.span, "Self は、型の { } の中だけで使えます"),
+                    },
+                    _ => match (IntTy::parse(n), self.named(n, t.span)?) {
+                        (Some(i), _) => Ty::Int(i),
+                        (_, Some(t)) => t,
+                        _ => return err(t.span, format!("{n} という型はありません")),
                     },
                 }
             }
@@ -170,11 +187,13 @@ impl Checker {
             TyK::Ref(t, m) => {
                 let t = rc(self.ty(t)?);
                 if has_mut(&t) {
-                    return err(span, "&mut を他の型の中に入れるのは、段階1ではできません");
+                    return err(span, "&mut を他の型の中に入れるのは、まだできません");
                 }
                 if *m { Ty::Mut(t) } else { Ty::Ref(t) }
             }
             TyK::Tup(v) => Ty::Tup(v.iter().map(|t| self.ty(t)).collect::<Res<_>>()?),
+            TyK::Dyn(t) => self.dyn_ty(t)?,
+            TyK::Union(v) => self.union_ty(v, span)?,
             TyK::Minus(..) => return err(t.span, "- は read の中の型だけに書けます"),
         })
     }
@@ -185,8 +204,8 @@ impl Checker {
                 let (lo, hi) = (self.int(lo)?, self.int(hi)?);
                 Ok(H::InRange(b(h), b(lo), b(hi), *incl, t.span))
             }
-            TyK::Tup(v) | TyK::Name(_, v) if v.iter().any(has_range) => err(t.span, "段階1では、入れ子の中の範囲は read だけで使えます"),
-            TyK::Arr(e, _) | TyK::Ref(e, _) if has_range(e) => err(t.span, "段階1では、入れ子の中の範囲は read だけで使えます"),
+            TyK::Tup(v) | TyK::Name(_, v) if v.iter().any(has_range) => err(t.span, "今は、入れ子の中の範囲は read だけで使えます"),
+            TyK::Arr(e, _) | TyK::Ref(e, _) if has_range(e) => err(t.span, "今は、入れ子の中の範囲は read だけで使えます"),
             _ => {
                 let mut dims = vec![];
                 let mut t = if let TyK::Ref(t, _) = &t.k { t } else { t };
@@ -225,7 +244,15 @@ impl Checker {
         r
     }
 
-    fn func(&mut self, i: usize, f: &Func) -> Res<FuncH> {
+    fn func(&mut self, i: usize) -> Res<FuncH> {
+        let info = self.ts.fns[i].clone();
+        let f = &*info.decl;
+        let Some(body) = &f.body else { return Ok(FuncH { name: f.name.clone(), slots: 0, params: f.params.len(), body: unit_h() }) };
+        self.owner = match &info.self_ty {
+            Some(Ty::Adt(i)) => Some(*i),
+            _ => None,
+        };
+        self.self_ty = info.self_ty.clone();
         self.vars.clear();
         self.uninit.clear();
         self.scopes = vec![HashMap::new()];
@@ -234,16 +261,19 @@ impl Checker {
             self.declare(n, t.clone(), *m, f.span);
         }
         let mut pre = vec![];
-        for (k, (_, _, t)) in f.params.iter().enumerate() {
+        for (k, (_, m, t)) in f.params.iter().enumerate() {
+            if *m {
+                self.no_mut_range(t)?;
+            }
             if has_range(t) || has_len(t) {
                 let p = Place { root: Root::Slot(k, t.span), proj: vec![] };
                 pre.push(self.ranged(t, H::Read(p))?);
             }
         }
         self.ret = r.clone();
-        let (mut h, t) = self.block(&f.body, Some(&r))?;
+        let (mut h, t) = self.block(body, Some(&r))?;
         if self.inf.get(&t) != Ty::Never && !self.inf.unify(&t, &r) {
-            let s = f.body.last.as_ref().map_or(f.body.span, |e| e.span);
+            let s = body.last.as_ref().map_or(body.span, |e| e.span);
             return err_help(s, format!("戻り値は {} のはずですが、{} です", self.show(&r), self.show(&t)), "最後の式に ; を付けると、値は返りません");
         }
         if let Some(t) = &f.ret {
@@ -274,6 +304,8 @@ impl Checker {
                     let id = self.id(&ty, span);
                     Ok((H::Take(i, id, span), ty))
                 }
+                // その場で作った値なら、中身だけもらえる
+                p @ Place { root: Root::Temp(_), .. } => Ok((H::Read(p), ty)),
                 _ if copy.is_none() => err_help(span, "型が決まりません", "先に型を書いてください"),
                 _ => err_help(
                     span,
@@ -302,6 +334,7 @@ impl Checker {
         match (self.inf.get(want), self.inf.get(got)) {
             (Ty::String, Ty::Ref(t)) if self.inf.get(&t) == Ty::Str => err_help(span, m, ".to_string() を付けるか、@file allow(clone); を書きます"),
             (w, Ty::Ref(t)) if self.inf.get(&t) == w => err_help(span, m, "複製するなら .clone() を付けます"),
+            (Ty::Adt(p), t @ Ty::Adt(_)) if self.sub(&t, &Ty::Dyn(p)) => err_help(span, m, format!("子の分が切り捨てられてしまいます。dyn {} と書くと入ります", self.show(want))),
             (Ty::Mut(_), _) => err_help(span, m, "書き換えてもらうときは &mut を付けます"),
             (w, Ty::Opt(t)) if self.inf.get(&t) == w => err_help(span, m, "無い場合を else { .. } で書きます"),
             (Ty::Int(_), Ty::F64) => err_help(span, m, "切り捨てるなら as で変換します"),
@@ -332,15 +365,22 @@ impl Checker {
         }
         if let Ty::Mut(inner) = &want {
             return match r {
-                R::Pl { p, ty, via: Via::Mut, .. } if self.view(&ty, inner) => Ok(H::RefMut(p)),
+                R::Pl { p, ty, via: Via::Mut, .. } if self.view_mut(&ty, inner) => Ok(H::RefMut(p)),
                 R::Pl { ty, .. } => self.mismatch(span, &want, &ty),
                 r => {
                     let (h, t) = self.value(r, span)?;
                     match self.inf.get(&t) {
-                        Ty::Mut(t2) if self.view(&t2, inner) => Ok(h),
+                        Ty::Mut(t2) if self.view_mut(&t2, inner) => Ok(h),
                         t => self.mismatch(span, &want, &t),
                     }
                 }
+            };
+        }
+        let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
+        if let (Ty::Union(ms), true) = (&want, self.inf.get(ty) != Ty::Never) {
+            return match self.into_union(r, ms, span)? {
+                Ok(h) => Ok(h),
+                Err(R::Val { ty, .. } | R::Pl { ty, .. }) => self.mismatch(span, &want, &ty),
             };
         }
         let (wild, lit) = match &r {
@@ -376,6 +416,7 @@ impl Checker {
             (Ty::F64, Ty::Int(g)) if g.bits <= 53 => return Ok(H::ToF(b(h))),
             (Ty::F64, Ty::IVar(_)) if matches!(h, H::Const(_)) => return Ok(H::ToF(b(h))),
             (Ty::String, Ty::Ref(t)) if (lit || self.allow_clone) && matches!(self.inf.get(t), Ty::Str | Ty::String) => return Ok(h),
+            (w, g) if self.sub(g, w) => return Ok(h),
             (Ty::Opt(w), g) if !matches!(g, Ty::Opt(_) | Ty::Var(_)) => {
                 let w = w.clone();
                 let h = self.coerce(R::Val { h, ty: got, wild, lit }, &w, span)?;
@@ -388,11 +429,17 @@ impl Checker {
         let (h, got) = self.value(R::Val { h, ty: got, wild, lit }, span)?;
         if self.inf.unify(&got, &want) { Ok(h) } else { self.mismatch(span, &want, &got) }
     }
+    /// `&mut got` を `&mut want` として渡せるか。別の子に入れ替えられると困るので、親の型としては渡せない。
+    fn view_mut(&mut self, got: &Ty, want: &Ty) -> bool {
+        let (g, w) = (self.inf.get(got), self.inf.get(want));
+        !(matches!(w, Ty::Adt(_)) && self.sub(&g, &w)) && self.view(&g, &w)
+    }
     /// `&got` を `&want` として見られるか。
     fn view(&mut self, got: &Ty, want: &Ty) -> bool {
         let (g, w) = (self.inf.get(got), self.inf.get(want));
         match (&g, &w) {
             (Ty::String, Ty::Str) => true,
+            _ if self.sub(&g, &w) => true,
             (Ty::Arr(a) | Ty::Vec(a) | Ty::Deque(a) | Ty::Slice(a), Ty::Slice(c)) => self.inf.unify(a, c),
             (Ty::Ref(a), _) if !matches!(w, Ty::Ref(_) | Ty::Var(_)) => self.view(a, &w),
             _ => self.inf.unify(&g, &w),
@@ -462,7 +509,7 @@ impl Checker {
                 let (h, t) = self.value(r, e.span)?;
                 let (t, via) = match self.inf.get(&t) {
                     Ty::Ref(t) => ((*t).clone(), Via::Shared),
-                    t => (t, Via::Shared),
+                    t => (t, Via::Own),
                 };
                 Ok((Place { root: Root::Temp(b(h)), proj: vec![] }, t, via, false, "この値".into()))
             }
@@ -537,8 +584,11 @@ impl Checker {
                         let t = self.inf.var();
                         return Ok(val(H::Const(Value::None), Ty::Opt(rc(t))));
                     }
+                    if let Some(c) = self.ts.consts.get(x).cloned() {
+                        return self.use_const(&c, span);
+                    }
                     if self.funcs.contains_key(x) {
-                        return err(span, format!("関数 {x} を値として渡すのは、段階1ではできません"));
+                        return err(span, format!("関数 {x} を値として渡すのは、まだできません"));
                     }
                     return err(span, format!("{x} が見つかりません"));
                 };
@@ -548,7 +598,11 @@ impl Checker {
                 let v = self.vars[i].clone();
                 self.peel(Place { root: Root::Slot(i, span), proj: vec![] }, v.ty, Via::Own, v.mutable, x.clone())
             }
+            E::New(q, n, inits, base) => self.new_value(q.as_deref(), n, inits, base.as_deref(), span, want.as_ref())?,
+            E::Dot(n, args) => self.dot(n, args, span, want.as_ref())?,
+            E::Closure(..) => return err_help(span, "|x| .. を値として使うのは、まだできません", "filter、map、any、all、position の中では使えます"),
             E::Path(t, m) => match (IntTy::parse(t), m.as_str()) {
+                (None, _) if let Some(r) = self.path_value(t, m, span)? => r,
                 (Some(i), "MAX") => val(H::Const(Value::Int(i.range().1)), Ty::Int(i)),
                 (Some(i), "MIN") => val(H::Const(Value::Int(i.range().0)), Ty::Int(i)),
                 _ => return err(span, format!("{t}::{m} が見つかりません")),
@@ -609,6 +663,10 @@ impl Checker {
                     return Ok(R::Val { h: H::Const(Value::Int(-n)), ty: t, wild: true, lit: false });
                 }
                 let r = self.expr(a, want.as_ref())?;
+                let r = match self.operator("neg", "Neg", r, &[], span)? {
+                    Ok(r) => return Ok(r),
+                    Err(r) => r,
+                };
                 let (h, t) = self.num(r, a.span)?;
                 R::Val { h: H::Neg(b(h)), ty: t, wild: true, lit: false }
             }
@@ -675,7 +733,12 @@ impl Checker {
                 self.peel(p, t.clone(), via, mutable, name)
             }
             E::Member(a, m) => {
-                let (p, t, ..) = self.place_of(a)?;
+                let (mut p, t, via, mutable, name) = self.place_of(a)?;
+                let t = self.inf.get(&t);
+                if let Some((k, ft)) = self.field(&t, m, span)? {
+                    self.push_proj(&mut p, Proj::Field(k), span)?;
+                    return Ok(self.peel(p, ft, via, mutable, name));
+                }
                 if m == "len" {
                     if self.elem(&t).is_none() && !matches!(self.inf.get(&t), Ty::String | Ty::Str) {
                         return err(span, format!("{} に len はありません", self.show(&t)));
@@ -808,9 +871,20 @@ impl Checker {
             }
             E::As(a, t, wrap) => {
                 let to = self.ty(t)?;
-                let r = self.expr(a, None)?;
-                let (h, from) = self.raw(r, a.span)?;
-                let from = self.unref(&from);
+                let r = match self.expr(a, None)? {
+                    // 読むだけで済むなら、移動しない
+                    R::Pl { p, ty, via, mutable, name } if via == Via::Mut || self.inf.copy(&to) == Some(true) => R::Pl { p, ty, via: Via::Shared, mutable, name },
+                    r => r,
+                };
+                let (h, from0) = self.raw(r, a.span)?;
+                let from = self.unref(&from0);
+                if let (false, Ty::Union(_) | Ty::Adt(_) | Ty::Dyn(_) | Ty::DynT(_)) = (*wrap, &from) {
+                    let Some(h) = self.narrow(h, &from, &to, span) else {
+                        return err(span, format!("{} が {} になることはありません", self.show(&from), self.show(&to)));
+                    };
+                    let borrowed = matches!(self.inf.get(&from0), Ty::Ref(_));
+                    return Ok(val(h, if borrowed { self.lent(to) } else { to }));
+                }
                 match (&from, &to) {
                     (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::Int(_)) if *wrap => {
                         let id = self.id(&to, span);
@@ -869,6 +943,9 @@ impl Checker {
             }
             E::Continue(l) => val(H::Continue(self.find_loop(l.as_deref(), span)?), Ty::Never),
             E::Return(v) => {
+                if !self.can_return {
+                    return err(span, "ここでは return を使えません");
+                }
                 let r = self.ret.clone();
                 let h = match v {
                     Some(v) => self.to(v, &r)?,
@@ -925,9 +1002,10 @@ impl Checker {
                 Ty::Opt(x) => Ty::Opt(rc(self.lent((*x).clone()))),
                 _ => t,
             },
-            Ty::Mut(x) if matches!(self.inf.get(&x), Ty::Opt(_)) => {
-                return err_help(c.span, "&mut のまま Option の中身を取り出すのは、段階1ではできません", "読むだけなら & を付けます");
-            }
+            Ty::Mut(x) => match self.inf.get(&x) {
+                Ty::Opt(x) => Ty::Opt(rc(Ty::Mut(x))),
+                _ => t,
+            },
             t => t,
         };
         Ok(match self.inf.get(&t) {
@@ -996,7 +1074,8 @@ impl Checker {
             r => {
                 let (h, t) = self.value(r, s.span)?;
                 match self.inf.get(&t) {
-                    Ty::Ref(t) | Ty::Mut(t) => (None, Some(h), (*t).clone(), Via::Shared),
+                    Ty::Ref(t) => (None, Some(h), (*t).clone(), Via::Shared),
+                    Ty::Mut(t) => (None, Some(h), (*t).clone(), Via::Mut),
                     t => (None, Some(h), t, Via::Own),
                 }
             }
@@ -1036,44 +1115,12 @@ impl Checker {
             }
         let subj = match (place, temp) {
             (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
+            (Some((p, ..)), _) if via == Via::Mut => H::RefMut(p),
             (Some((p, ..)), _) => H::Read(p),
             (_, h) => h.unwrap(),
         };
         self.merge_all(all, before);
         Ok(val(H::Match(b(subj), out, span), ty.unwrap_or(Ty::Never)))
-    }
-
-    /// 受けきれていない場合があれば、その例を返す。
-    fn missing(&self, t: &Ty, ps: &[&Pat]) -> Option<String> {
-        let mut flat = vec![];
-        for p in ps {
-            match &p.k {
-                P::Or(v) => flat.extend(v.iter()),
-                _ => flat.push(*p),
-            }
-        }
-        if flat.iter().any(|p| matches!(p.k, P::Wild | P::Bind(..))) {
-            return None;
-        }
-        match self.unref(t) {
-            Ty::Bool => ["true", "false"].into_iter().find(|n| !flat.iter().any(|p| matches!(&p.k, P::Lit(e) if matches!(&e.k, E::Bool(x) if x.to_string() == **n)))).map(String::from),
-            Ty::Opt(t) => {
-                if !flat.iter().any(|p| matches!(p.k, P::None)) {
-                    return Some("None".into());
-                }
-                let some: Vec<&Pat> = flat.iter().filter_map(|p| if let P::Some(p) = &p.k { Some(&**p) } else { None }).collect();
-                if some.is_empty() {
-                    return Some("Some(_)".into());
-                }
-                self.missing(&t, &some).map(|m| format!("Some({m})"))
-            }
-            Ty::Tup(ts) => {
-                // 全部の要素が必ず当てはまる腕があればよい。そうでなければ else を求める
-                let ok = flat.iter().any(|p| matches!(&p.k, P::Tup(v) if v.iter().zip(&ts).all(|(p, t)| self.missing(t, &[p]).is_none())));
-                (!ok).then(|| "残り".into())
-            }
-            _ => Some("残り".into()),
-        }
     }
 
     fn pat(&mut self, p: &Pat, t: &Ty, refutable: bool) -> Res<PatH> {
@@ -1084,13 +1131,18 @@ impl Checker {
         let t0 = self.inf.get(t);
         let (t, via) = match &t0 {
             Ty::Ref(x) if !matches!(p.k, P::Bind(..) | P::Wild) => (self.inf.get(x), Via::Shared),
+            Ty::Mut(x) if !matches!(p.k, P::Bind(..) | P::Wild) => (self.inf.get(x), Via::Mut),
             _ => (t0.clone(), via),
         };
-        let only = |ok: bool| if ok { Ok(()) } else { err_help(p.span, "ここには、必ず当てはまるパターンだけを書けます", "分けるときは match か if を使います") };
+        let only = |ok: bool| if ok { Ok(()) } else { err_help(p.span, "ここには、必ず当てはまるパターンだけを書けます", "分けるときは match、if、let .. else を使います") };
         Ok(match &p.k {
             P::Wild => PatH::Wild,
             P::Bind(x, m) => {
-                let t = if via == Via::Own { t } else { self.lent(t) };
+                let t = match (via, &t) {
+                    (Via::Own, _) | (Via::Mut, Ty::Ref(_) | Ty::Mut(_)) => t,
+                    (Via::Shared, _) => self.lent(t),
+                    (Via::Mut, _) => Ty::Mut(rc(t)),
+                };
                 PatH::Bind(self.declare(x, t, *m, p.span))
             }
             P::Tup(ps) => {
@@ -1103,6 +1155,8 @@ impl Checker {
                     t => return err(p.span, format!("{} 個の組で受けていますが、値は {} です", ps.len(), self.show(&t))),
                 }
             }
+            P::Ty(te, q) => self.ty_pat(p, te, q, &t, refutable, via)?,
+            P::Con(q, n, a) => self.con_pat(p, q.as_deref(), n, a, &t, refutable, via)?,
             P::Some(q) => {
                 only(refutable)?;
                 let Ty::Opt(t) = &t else { return err(p.span, format!("Some で受けていますが、値は {} です", self.show(&t))) };
@@ -1191,7 +1245,21 @@ impl Checker {
         let num_want = want.filter(|t| matches!(t, Ty::Int(_) | Ty::F64));
         let hint = num_want.cloned();
         let only_lit = |e: &Expr| matches!(e.k, E::Int(_, None) | E::Neg(_) | E::Not(_));
-        let (rx, ry) = (self.expr(x, None)?, self.expr(y, None)?);
+        let mut rx = self.expr(x, None)?;
+        if let Some((n, t)) = match op {
+            Add => Some(("add", "Add")),
+            Sub => Some(("sub", "Sub")),
+            Mul => Some(("mul", "Mul")),
+            Div => Some(("div", "Div")),
+            Rem => Some(("rem", "Rem")),
+            _ => None,
+        } {
+            rx = match self.operator(n, t, rx, std::slice::from_ref(y), span)? {
+                Ok(r) => return Ok(r),
+                Err(r) => r,
+            };
+        }
+        let ry = self.expr(y, None)?;
         let ((a, ta), (c, tc)) = (self.num(rx, x.span)?, self.num(ry, y.span)?);
         if let (Some(w), true, true) = (&hint, only_lit(x), only_lit(y)) {
             self.inf.unify(&ta, w);
@@ -1234,8 +1302,8 @@ impl Checker {
 
     fn compare(&mut self, op: Op, x: &Expr, y: &Expr, span: Span) -> Res<R> {
         // 比べるだけなので、どちらも移動しない
-        let mut side = |e: &Expr| -> Res<(H, Ty)> {
-            match self.expr(e, None)? {
+        let mut side = |e: &Expr, want: Option<&Ty>| -> Res<(H, Ty)> {
+            match self.expr(e, want)? {
                 R::Pl { p, ty, .. } => Ok((H::Read(p), ty)),
                 r => {
                     let (h, t) = self.raw(r, e.span)?;
@@ -1243,8 +1311,9 @@ impl Checker {
                 }
             }
         };
-        let (mut a, ta) = side(x)?;
-        let (mut c, tc) = side(y)?;
+        let (mut a, ta) = side(x, None)?;
+        // `phase == .Day` と書けるように、左の型を伝える
+        let (mut c, tc) = side(y, Some(&ta).filter(|_| matches!(y.k, E::Dot(..) | E::New(..))))?;
         let (ta, tc) = (self.unref(&ta), self.unref(&tc));
         let int = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Math | Ty::IVar(_));
         let ok = match (&ta, &tc) {
@@ -1268,6 +1337,7 @@ impl Checker {
                 true
             }
             (Ty::String | Ty::Str, Ty::String | Ty::Str) => true,
+            (Ty::Adt(_) | Ty::Dyn(_) | Ty::DynT(_) | Ty::Union(_), _) if !matches!(op, Op::Eq | Op::Ne) => return err(span, format!("{} の大小は比べられません", self.show(&ta))),
             (p, q) => match (self.elem(p), self.elem(q)) {
                 (Some(p), Some(q)) => self.inf.unify(&p, &q),
                 _ => self.inf.unify(p, q),
@@ -1316,6 +1386,9 @@ impl Checker {
 
     // ---- 呼び出し ----
     fn call(&mut self, q: &str, f: &str, ts: &[TyExpr], args: &[Expr], span: Span, want: Option<&Ty>) -> Res<R> {
+        if let Some(r) = self.path_call(q, f, args, span)? {
+            return Ok(r);
+        }
         if !q.is_empty() {
             let t = match ts {
                 [] => match want.map(|w| (w, self.elem(w))) {
@@ -1380,8 +1453,14 @@ impl Checker {
     fn method(&mut self, a: &Expr, m: &str, ts: &[TyExpr], args: &[Expr], span: Span) -> Res<R> {
         use M::*;
         let argc = |n: usize| if args.len() == n { Ok(()) } else { err(span, format!("{m} の引数は {n} 個です")) };
+        let is_super = matches!(&a.k, E::Var(x) if x == "super");
+        let r = if is_super { self.expr(&Expr { k: E::Var("self".into()), span: a.span }, None)? } else { self.expr(a, None)? };
+        let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
+        let t = self.unref(ty);
+        if Self::has_methods(&t) && !matches!(m, "clone" | "to_string") {
+            return self.user_method(r, &t, m, args, span, is_super);
+        }
         // 計算の途中の値にも使えるもの
-        let r = self.expr(a, None)?;
         if let R::Val { ty, wild, .. } = &r
             && matches!(self.inf.get(ty), Ty::Int(_) | Ty::IVar(_) | Ty::Math) {
                 let wild = *wild;
@@ -1403,6 +1482,9 @@ impl Checker {
         if m == "to_string" {
             argc(0)?;
             return Ok(val(H::Method(ToString, vec![H::Read(p)], span), Ty::String));
+        }
+        if let [Expr { k: E::Closure(pat, body), .. }] = args {
+            return self.hof(p, &t, m, pat, body, span);
         }
         let none = |c: &Self| err(span, format!("{} に {m} というメソッドはありません", c.show(&t)));
         match &t {
@@ -1454,7 +1536,7 @@ impl Checker {
                         let ty = self.ty(t)?;
                         let id = self.id(&ty, span);
                         if !matches!(ty, Ty::Int(_) | Ty::F64) {
-                            return err(t.span, "段階1で読めるのは、整数と f64 だけです");
+                            return err(t.span, "今読めるのは、整数と f64 だけです");
                         }
                         let tag = H::Const(Value::Int(if ty == Ty::F64 { -1 } else { id as i128 }));
                         return Ok(val(H::Method(Parse, vec![H::Read(p), tag], span), Ty::Opt(rc(ty))));
@@ -1494,6 +1576,10 @@ impl Checker {
             return Ok(val(H::Method(k, vec![H::Read(p)], span), r));
         }
         match m {
+            "count" => {
+                argc(0)?;
+                return Ok(val(H::Len(p), USIZE));
+            }
             "sum" => {
                 argc(0)?;
                 let ty = self.unref(&el);
@@ -1548,6 +1634,40 @@ impl Checker {
         argc(params.len())?;
         let hs = args.iter().zip(&params).map(|(a, t)| self.to(a, t)).collect::<Res<_>>()?;
         Ok(val(H::MutMethod(k, p, hs, span), r))
+    }
+    /// `xs.filter(|x| ..)` など。並びは借りるだけ
+    fn hof(&mut self, p: Place, t: &Ty, m: &str, pat: &Pat, body: &Expr, span: Span) -> Res<R> {
+        let f = match m {
+            "filter" => F::Filter,
+            "map" => F::Map,
+            "any" => F::Any,
+            "all" => F::All,
+            "position" => F::Position,
+            _ => return err(span, format!("{} に、|x| .. を渡す {m} はありません", self.show(t))),
+        };
+        let el = match t {
+            Ty::Range(t) => (**t).clone(),
+            t => match self.elem(t) {
+                Some(t) => self.lent(t),
+                None => return err(span, format!("{} に {m} は使えません", self.show(t))),
+            },
+        };
+        let loops = std::mem::take(&mut self.loops);
+        let can_return = std::mem::replace(&mut self.can_return, false);
+        let before = self.uninit.clone();
+        let (ph, bh, bt) = self.scoped(|c| {
+            let ph = c.pat(pat, &el, false)?;
+            let (bh, bt) = c.val(body, Some(&Ty::Bool).filter(|_| f != F::Map))?;
+            Ok((ph, bh, bt))
+        })?;
+        (self.loops, self.can_return, self.uninit) = (loops, can_return, before);
+        let ty = match f {
+            F::Filter => Ty::Vec(rc(el)),
+            F::Map => Ty::Vec(rc(bt)),
+            F::Any | F::All => Ty::Bool,
+            F::Position => Ty::Opt(rc(USIZE)),
+        };
+        Ok(val(H::Hof(f, b(H::Read(p)), ph, b(bh), span), ty))
     }
     fn need_mut(&self, mutable: bool, name: &str, span: Span) -> Res<()> {
         if mutable { Ok(()) } else { err_help(span, format!("{name} は書き換えられません"), "let mut か &mut が要ります") }
@@ -1627,7 +1747,23 @@ impl Checker {
                 self.uninit.insert(i);
                 (unit_h(), unit())
             }
+            // let Werewolf w = role else { return };
+            S::Let(p, None, Some(Expr { k: E::Else(a, bl), .. })) if matches!(p.k, P::Ty(..) | P::Con(..) | P::Some(_) | P::Lit(_) | P::Range(..)) => {
+                let r = self.expr(a, None)?;
+                let r = self.unwrap_r(r, a.span)?;
+                let (h, t) = self.value(r, a.span)?;
+                let (eh, et) = self.block(bl, Some(&unit()))?;
+                if self.inf.get(&et) != Ty::Never {
+                    return err_help(bl.span, "合わなかったときは、この先へ進めません", "return などで抜けます");
+                }
+                let p = self.pat(p, &t, true)?;
+                let ok = H::Else(b(H::Is(b(h), p)), b(H::Const(Value::Bool(false))));
+                (H::If(b(ok), b(unit_h()), b(eh)), unit())
+            }
             S::Let(p, t, Some(e)) => {
+                if let (P::Bind(_, true), Some(t)) = (&p.k, t) {
+                    self.no_mut_range(t)?;
+                }
                 let (h, ty) = match t {
                     Some(t) => {
                         let ty = self.ty(t)?;
@@ -1664,6 +1800,9 @@ impl Checker {
             S::Read(vs, els) => {
                 let mut out = vec![];
                 for (n, mutable, span, t) in vs {
+                    if let (true, TyK::Ranged(..)) = (*mutable, &t.k) {
+                        self.no_mut_range(t)?;
+                    }
                     let ty = self.read_base(t)?;
                     let rt = self.read_ty(t)?;
                     let i = self.declare(n, ty, *mutable, *span);
@@ -1686,6 +1825,10 @@ impl Checker {
     }
 
     /// `read` の型から、変数の型を作る。
+    /// 後から範囲の外の値を入れられないようにする。
+    fn no_mut_range(&self, t: &TyExpr) -> Res<()> {
+        if has_range(t) { err(t.span, "範囲を付けた変数は、まだ mut にできません") } else { Ok(()) }
+    }
     fn read_base(&mut self, t: &TyExpr) -> Res<Ty> {
         Ok(match &t.k {
             TyK::Minus(t, _) => self.read_base(t)?,
@@ -1723,11 +1866,26 @@ impl Checker {
         })
     }
 
+    /// 親の型として見ているだけで、実際の型がわからない所なら、その型。
+    /// 別の子に入れ替えると、元の変数の型と食い違ってしまう。
+    fn hidden(&self, l: &Expr) -> Option<Ty> {
+        let E::Var(x) = &l.k else { return None };
+        let Ty::Mut(t) = self.inf.get(&self.vars[self.lookup(x)?].ty) else { return None };
+        let t = self.inf.get(&t);
+        (matches!(t, Ty::Dyn(_) | Ty::DynT(_)) || (x == "self" && self.may_be_child(&t))).then_some(t)
+    }
+    fn hidden_err<X>(&self, l: &Expr, t: &Ty) -> Res<X> {
+        err_help(l.span, format!("実際の型は {} の子かもしれないので、丸ごと入れ替えられるとは限りません", self.show(t)), "同じ型でなかったときを else { .. } で書きます")
+    }
+
     fn assign(&mut self, l: &Expr, op: Option<Op>, r: &Expr, span: Span) -> Res<H> {
         // (a, b) = (b, a)
         if let (E::Tup(ls), None) = (&l.k, op) {
             let mut ps = vec![];
             for l in ls {
+                if let Some(t) = self.hidden(l) {
+                    return self.hidden_err(l, &t);
+                }
                 ps.push(self.place_mut(l)?);
             }
             let t = Ty::Tup(ps.iter().map(|p| p.1.clone()).collect());
@@ -1753,6 +1911,16 @@ impl Checker {
                     return Ok(H::Bind(PatH::Bind(i), b(h)));
                 }
         let Some(op) = op else {
+            if let Some(t) = self.hidden(l) {
+                let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };
+                // h = Werewolf { .. } else { .. }: 実際の型が同じときだけ入れ替える
+                let (p, t) = self.place_mut(l)?;
+                let h = self.to(v, &t)?;
+                let before = self.uninit.clone();
+                let (eh, _) = self.block(bl, Some(&unit()))?;
+                self.uninit = before;
+                return Ok(H::Else(b(H::StoreSame(p, b(h), v.span)), b(eh)));
+            }
             // 右辺を先に見る。`x = f(x)` で x を移動してから入れ直せる
             let (p, t) = self.place_mut(l)?;
             let h = self.to(r, &t)?;
@@ -1764,7 +1932,20 @@ impl Checker {
             }
             return Ok(H::Store(p, b(h)));
         };
-        // x += y は x = x + y。添字は2回計算されるが、式に副作用がある場合だけ違いが出る
+        // x += y は x = x + y。添字の中で関数を呼ぶときは、2回呼ばないように、場所を先に決めておく
+        if calls(l) {
+            let (p, t) = self.place_mut(l)?;
+            let t = Ty::Mut(rc(t));
+            self.id(&t, l.span);
+            self.vars.push(Var { ty: t, mutable: false });
+            let slot = self.vars.len() - 1;
+            return self.scoped(|c| {
+                c.scopes.last_mut().unwrap().insert(" place".into(), slot);
+                let l = Expr { k: E::Var(" place".into()), span: l.span };
+                let h = c.assign(&l, Some(op), r, span)?;
+                Ok(H::Block(vec![H::Bind(PatH::Bind(slot), b(H::RefMut(p))), h]))
+            });
+        }
         let e = Expr { k: E::Bin(op, Box::new(l.clone()), Box::new(r.clone())), span };
         let (p, t) = self.place_mut(l)?;
         if let (Op::Cat, Some(_) , _) | (Op::Cat, _, true) = (op, self.elem(&t), matches!(self.inf.get(&t), Ty::String)) {
@@ -1791,6 +1972,16 @@ fn if_h(head: H, (p, t): (Option<(bool, PatH)>, H), e: H) -> H {
     }
 }
 
+/// 場所を表す式の中で、関数を呼んでいるか。
+fn calls(e: &Expr) -> bool {
+    match &e.k {
+        E::Int(..) | E::Var(_) | E::Path(..) => false,
+        E::Index(a, i) => calls(a) || calls(i),
+        E::Field(a, _) | E::Member(a, _) | E::Neg(a) | E::Not(a) | E::Ref(a, _) | E::As(a, ..) => calls(a),
+        E::Bin(_, a, c) => calls(a) || calls(c),
+        _ => true,
+    }
+}
 /// 決まらなかった所がある型か。
 fn unknown(t: &Ty) -> bool {
     match t {
@@ -1819,7 +2010,7 @@ fn has_len(t: &TyExpr) -> bool {
 fn has_range(t: &TyExpr) -> bool {
     match &t.k {
         TyK::Ranged(..) => true,
-        TyK::Name(_, v) | TyK::Tup(v) => v.iter().any(has_range),
-        TyK::Arr(t, _) | TyK::Ref(t, _) | TyK::Minus(t, _) => has_range(t),
+        TyK::Name(_, v) | TyK::Tup(v) | TyK::Union(v) => v.iter().any(has_range),
+        TyK::Dyn(t) | TyK::Arr(t, _) | TyK::Ref(t, _) | TyK::Minus(t, _) => has_range(t),
     }
 }

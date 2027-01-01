@@ -1,0 +1,113 @@
+// 人狼の、勝敗判定と夜の処理。Java で書いた jinnrou の Game.java と humans/ を移したもの。
+// Discord とのやりとりの代わりに、対象を入力から読む。
+
+enum Camp { Village, Wolf }
+enum Winner { Village, Wolf }
+
+@sealed struct Human {
+    id: usize,
+    alive: bool = true,
+    guarded: bool = false,
+    targeted: bool = false,
+
+    fn camp(&self) -> Camp { .Village }
+    /// 占いで出る名前。狂人は村人と出る
+    fn looks(&self) -> &str { "村人" }
+    /// 夜にすること。何もしない役なら None
+    fn act(&self, to: &mut Human) -> Option<String> { None }
+}
+
+struct Villager : Human {}
+struct Madman : Human {
+    @override fn camp(&self) -> Camp { .Wolf }
+}
+struct FortuneTeller : Human {
+    @override fn act(&self, to: &mut Human) -> Option<String> { "占い {to.id}は{to.looks()}" }
+}
+struct Hunter : Human {
+    @override fn act(&self, to: &mut Human) -> Option<String> {
+        to.guarded = true;
+        "防衛 {to.id}"
+    }
+}
+struct Werewolf : Human {
+    @override fn camp(&self) -> Camp { .Wolf }
+    @override fn looks(&self) -> &str { "人狼" }
+    @override fn act(&self, to: &mut Human) -> Option<String> {
+        to.targeted = true;
+        "襲撃 {to.id}"
+    }
+}
+
+fn create(role: char, id: usize) -> Human match {
+    ('V', i) => Villager { id: i },
+    ('F', i) => FortuneTeller { id: i },
+    ('H', i) => Hunter { id: i },
+    ('W', i) => Werewolf { id: i },
+    else |(_, i)| => Madman { id: i },
+}
+
+fn judge(humans: &[Human]) -> Option<Winner> {
+    let wolves = humans.filter(|h| h.alive && h.camp() == .Wolf).count();
+    let village = humans.filter(|h| h.alive && h.camp() == .Village).count();
+    if {
+        wolves >= village => Some(.Wolf),
+        wolves == 0 => Some(.Village),
+        else => None,
+    }
+}
+
+/// 襲われて、守られていなかった人が死ぬ。死んだ人の番号を返す
+fn dawn(humans: &mut Vec<Human>) -> Vec<usize> {
+    let mut dead = Vec::new();
+    for &mut humans |h| {
+        if h.alive && h.targeted && !h.guarded {
+            h.alive = false;
+            dead.push(h.id);
+        }
+        h.targeted = false;
+        h.guarded = false;
+    }
+    dead
+}
+
+//< 6
+//< V F H W M V
+//< 3
+//< 9 3 0 0 9 9
+//< 9 4 1 1 9 9
+//< 9 9 5 5 9 9
+fn main() {
+    read { n: usize, roles: [char; n], nights: usize };
+    let mut humans = Vec::new<Human>();
+    for (&roles, 0..) |r, i| { humans.push(create(r, i)); }
+    for 1..=nights |night| {
+        read { targets: [usize; n] };
+        for (&targets, 0..) |t, i| {
+            // 自分は選べない。i と t が違うので、2人を同時に借りてもぶつからない
+            if !humans[i].alive || t >= n || t == i { continue; }
+            if humans[i].act(&mut humans[t]) |s| { print(s); }
+        }
+        let dead = dawn(&mut humans);
+        print("{night}日目の朝", if dead.len == 0 { "犠牲者なし" } else { "{dead.join(", ")}が死亡" });
+        // 元のコードと同じく、誰かが死んだときだけ判定する
+        if dead.len == 0 { continue; }
+        if judge(&humans) |w| {
+            print(w match { .Village => "村人の勝利です", .Wolf => "人狼の勝利です" });
+            return;
+        }
+    }
+    print("続く");
+}
+//> 占い 3は人狼
+//> 防衛 0
+//> 襲撃 0
+//> 1日目の朝 犠牲者なし
+//> 占い 4は村人
+//> 防衛 1
+//> 襲撃 1
+//> 2日目の朝 犠牲者なし
+//> 防衛 5
+//> 襲撃 5
+//> 3日目の朝 犠牲者なし
+//> 続く
