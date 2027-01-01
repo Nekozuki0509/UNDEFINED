@@ -84,10 +84,9 @@ fn main() {
     for 1..=nights |night| {
         read { targets: [usize; n] };
         for (&targets, 0..) |t, i| {
-            if !humans[i].alive || t >= n { continue; }
-            // 行動する人と相手を同時には借りられないので、行動する側を写す
-            let me = humans[i].clone();
-            if me.act(&mut humans[t]) |s| { print(s); }
+            // 自分は選べない。i と t が違うので、2人を同時に借りてもぶつからない
+            if !humans[i].alive || t >= n || t == i { continue; }
+            if humans[i].act(&mut humans[t]) |s| { print(s); }
         }
         let dead = dawn(&mut humans);
         print("{night}日目の朝", if dead.len == 0 { "犠牲者なし" } else { "{dead.join(", ")}が死亡" });

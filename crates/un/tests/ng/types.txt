@@ -26,7 +26,8 @@ struct A { fn f(&self) -> u64 { 1 } } struct B : A { @override fn f(&self) -> u8
 struct A : B { } struct B : A { } fn main() { }  //! 継承が輪になっています
 struct A { } struct B : A { } fn main() { let a: A = B { }; }  //! dyn A と書くと入ります
 @sealed struct A { } struct B : A { } fn main() { A { }; }  //! @sealed なので、直接は作れません
-struct A { } fn f(a: &mut dyn A) { a = A { }; } fn main() { }  //! 丸ごとは入れ替えられません
+struct A { } fn f(a: &mut dyn A) { a = A { }; } fn main() { }  //! 丸ごと入れ替えられるとは限りません
+struct A { } fn f(a: &mut dyn A) { let mut x = 1; (a, x) = (A { }, 2); } fn main() { }  //! 丸ごと入れ替えられるとは限りません
 @sealed struct A { } struct B : A { } fn f(a: &mut A) { } fn main() { let mut b = B { }; f(&mut b); }  //! &mut A が必要ですが、&mut B です
 struct A { fn f(&self) { super.g(); } } fn main() { }  //! super は、継承した struct
 // trait

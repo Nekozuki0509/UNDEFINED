@@ -1866,11 +1866,26 @@ impl Checker {
         })
     }
 
+    /// 親の型として見ているだけで、実際の型がわからない所なら、その型。
+    /// 別の子に入れ替えると、元の変数の型と食い違ってしまう。
+    fn hidden(&self, l: &Expr) -> Option<Ty> {
+        let E::Var(x) = &l.k else { return None };
+        let Ty::Mut(t) = self.inf.get(&self.vars[self.lookup(x)?].ty) else { return None };
+        let t = self.inf.get(&t);
+        (matches!(t, Ty::Dyn(_) | Ty::DynT(_)) || (x == "self" && self.may_be_child(&t))).then_some(t)
+    }
+    fn hidden_err<X>(&self, l: &Expr, t: &Ty) -> Res<X> {
+        err_help(l.span, format!("実際の型は {} の子かもしれないので、丸ごと入れ替えられるとは限りません", self.show(t)), "同じ型でなかったときを else { .. } で書きます")
+    }
+
     fn assign(&mut self, l: &Expr, op: Option<Op>, r: &Expr, span: Span) -> Res<H> {
         // (a, b) = (b, a)
         if let (E::Tup(ls), None) = (&l.k, op) {
             let mut ps = vec![];
             for l in ls {
+                if let Some(t) = self.hidden(l) {
+                    return self.hidden_err(l, &t);
+                }
                 ps.push(self.place_mut(l)?);
             }
             let t = Ty::Tup(ps.iter().map(|p| p.1.clone()).collect());
@@ -1896,13 +1911,15 @@ impl Checker {
                     return Ok(H::Bind(PatH::Bind(i), b(h)));
                 }
         let Some(op) = op else {
-            // 親として見ているだけの所に、別の子を入れることはできない
-            if let E::Var(x) = &l.k
-                && let Some(i) = self.lookup(x)
-                && let Ty::Mut(t) = self.inf.get(&self.vars[i].ty)
-                && (matches!(self.inf.get(&t), Ty::Dyn(_) | Ty::DynT(_)) || (x == "self" && self.may_be_child(&t)))
-            {
-                return err_help(span, format!("{x} の実際の型は {} と違うかもしれないので、丸ごとは入れ替えられません", self.show(&t)), "フィールドごとに書き換えます");
+            if let Some(t) = self.hidden(l) {
+                let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };
+                // h = Werewolf { .. } else { .. }: 実際の型が同じときだけ入れ替える
+                let (p, t) = self.place_mut(l)?;
+                let h = self.to(v, &t)?;
+                let before = self.uninit.clone();
+                let (eh, _) = self.block(bl, Some(&unit()))?;
+                self.uninit = before;
+                return Ok(H::Else(b(H::StoreSame(p, b(h), v.span)), b(eh)));
             }
             // 右辺を先に見る。`x = f(x)` で x を移動してから入れ直せる
             let (p, t) = self.place_mut(l)?;

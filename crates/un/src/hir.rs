@@ -67,6 +67,8 @@ pub enum H {
     Print(Vec<H>),
     Block(Vec<H>),
     Store(Place, Box<H>),
+    /// 今入っている値と同じ型のときだけ書き込む。違えば失敗
+    StoreSame(Place, Box<H>, Span),
     Bind(PatH, Box<H>),
     Is(Box<H>, PatH),
     If(Box<H>, Box<H>, Box<H>),

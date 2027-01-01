@@ -619,6 +619,20 @@ impl Vm<'_> {
                 self.with_mut(p, |x| *x = v)?;
                 Value::unit()
             }
+            H::StoreSame(p, v, span) => {
+                let v = self.eval(v)?;
+                let same = self.with_mut(p, |x| match (&*x, &v) {
+                    (Value::Obj(a, _), Value::Obj(b, _)) if a.id == b.id => {
+                        *x = v;
+                        true
+                    }
+                    _ => false,
+                })?;
+                if !same {
+                    return fail(*span, "今入っている値と、型が違います".into());
+                }
+                Value::unit()
+            }
             H::Bind(p, v) => {
                 let v = self.eval(v)?;
                 let ok = self.bind(p, &v);

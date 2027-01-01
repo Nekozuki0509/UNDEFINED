@@ -70,13 +70,23 @@ fn main() {
 
 struct Counter { n: usize = 0, fn next(&mut self) -> usize { self.n += 1; self.n } }
 
+// 親として受けたときは、実際の型が同じときだけ丸ごと入れ替わる
+fn reset(r: &mut dyn Role) { r = Werewolf { name: "新しい狼" } else { print("{r.name}は人狼ではない"); }; }
+
 fn more_checks() {
+    let mut w = Werewolf { name: "B", kills: 3 };
+    let mut v = Villager { name: "A" };
+    reset(&mut w);
+    reset(&mut v);
+    print(w, v);
     // `+=` の左で関数を呼んでも、1回だけ
     let mut c = Counter { };
     let mut a = [0; 3];
     a[c.next()] += 5;
     print(a, c.n);
     //> 人狼ではない
+    //> Aは人狼ではない
+    //> Werewolf { name: 新しい狼, kills: 0 } Villager { name: A }
     //> [0, 5, 0] 1
     // Option も、中身を書き換えられる
     let mut o = Some(1);
