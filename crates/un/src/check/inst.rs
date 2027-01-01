@@ -29,15 +29,15 @@ pub enum What {
 #[derive(Default)]
 pub struct Insts {
     /// 呼び出しの番号から、作った関数の番号
-    pub calls: Vec<usize>,
-    pub objs: Vec<Option<Rc<Con>>>,
+    pub calls: Vec<(usize, Nums)>,
+    pub objs: Vec<Option<(Rc<Con>, Nums)>>,
     pub later: Vec<Later>,
     pub needs: Vec<Need>,
     /// 作った関数。`None` はまだ読んでいないもの
     pub funcs: Vec<Option<FuncH>>,
     fn_ids: HashMap<(usize, Vec<Ty>), usize>,
     queue: Vec<(usize, usize, Vec<Ty>)>,
-    pub vts: Vec<HashMap<usize, usize>>,
+    pub vts: Vec<HashMap<usize, (usize, Nums)>>,
     adt_ids: HashMap<(usize, Vec<Ty>), usize>,
     cons: HashMap<(usize, Option<usize>), Rc<Con>>,
     pub lambdas: Vec<Lambda>,
@@ -84,6 +84,12 @@ impl Checker {
     fn func(&mut self, id: usize, args: Vec<Ty>, decl: bool) -> Res<FuncH> {
         let info = self.ts.fns[id].clone();
         let f = &*info.decl;
+        // 実行時に決まる数は、普通の引数の後の変数で受ける
+        let first = f.params.len();
+        let nums = count_rts(&args);
+        let args: Vec<Ty> = args.iter().map(|t| move_rts(t, &|i| first + i)).collect();
+        self.rts = (first..first + nums).collect();
+        self.inf.rts.clear();
         self.owner = info.owner;
         self.self_ty = info.self_ty.as_ref().map(|t| t.subst(&args));
         self.tps = info.tps.clone();
@@ -98,6 +104,12 @@ impl Checker {
         let mark = self.tys.len();
         for ((n, m, _), t) in f.params.iter().zip(&ps) {
             self.declare(n, t.clone(), *m, f.span);
+        }
+        for i in first..first + nums {
+            let k = self.targs.iter().position(|t| *t == Ty::Rt(i));
+            let p = k.map(|k| self.tps[k].clone());
+            self.inf.rts.insert(i, p.as_ref().map_or("?".into(), |p| p.name.clone()));
+            self.vars.push(Var { ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false });
         }
         let mut pre = vec![];
         for (k, (_, m, t)) in f.params.iter().enumerate() {
@@ -114,7 +126,7 @@ impl Checker {
         let h = self.body_to(body, &r)?;
         pre.push(if let Some(t) = &f.ret { self.ranged(t, h)? } else { h });
         self.finish(mark, decl)?;
-        Ok(FuncH { name: f.name.clone(), slots: self.vars.len(), params: ps.len(), body: H::Block(pre) })
+        Ok(FuncH { name: f.name.clone(), slots: self.vars.len(), params: ps.len() + nums, body: H::Block(pre) })
     }
     /// 関数の本体を、戻り値の型に合わせて読む。
     fn body_to(&mut self, body: &Block, r: &Ty) -> Res<H> {
@@ -192,7 +204,7 @@ impl Checker {
     /// 型の引数が、条件に合っているか。
     fn check_args(&mut self, tps: &[Tp], bounds: &[Bound], args: &[Ty], span: Span) -> Res<()> {
         for ((p, b), t) in tps.iter().zip(bounds).zip(args) {
-            let is_num = matches!(t, Ty::N(_)) || matches!(t, Ty::Param(k) if self.tps.get(*k).is_some_and(|p| p.num.is_some()));
+            let is_num = matches!(t, Ty::N(_) | Ty::Rt(_)) || matches!(t, Ty::Param(k) if self.tps.get(*k).is_some_and(|p| p.num.is_some()));
             if is_num != p.num.is_some() {
                 return err(span, if is_num { format!("{} には型を書きます。{} は数です", p.name, self.show(t)) } else { format!("{} には数を書きます。{} は型です", p.name, self.show(t)) });
             }
@@ -201,6 +213,12 @@ impl Checker {
                 if *n < lo || *n > hi {
                     return err(span, format!("{} の {n} は {} に収まりません", p.name, i.name()));
                 }
+            }
+            if let (Some(w @ Ty::Int(a)), Ty::Rt(i)) = (&p.num, t)
+                && let g @ Ty::Int(c) = self.inf.get(&self.vars[*i].ty)
+                && !a.contains(c)
+            {
+                return err(span, format!("{} は {} ですが、{} は {} です", p.name, self.show(w), self.show(t), self.show(&g)));
             }
             // 条件の中の型の引数は、同じ並びの実際の型に読み替える
             if let Some(s) = &b.sup {
@@ -273,9 +291,11 @@ impl Checker {
     }
 
     // ---- 作る ----
-    fn intern_fn(&mut self, id: usize, args: Vec<Ty>, span: Span) -> Res<usize> {
+    /// 返すのは、関数の番号と、渡す数の入った変数
+    fn intern_fn(&mut self, id: usize, args: Vec<Ty>, span: Span) -> Res<(usize, Nums)> {
+        let (args, nums) = split_rts(&args);
         if let Some(i) = self.ins.fn_ids.get(&(id, args.clone())) {
-            return Ok(*i);
+            return Ok((*i, nums));
         }
         if self.ins.funcs.len() >= LIMIT || args.iter().any(|t| t.depth() > 50) {
             return err(span, "型の引数の組み合わせが増え続けています");
@@ -284,12 +304,13 @@ impl Checker {
         let i = self.ins.funcs.len() - 1;
         self.ins.fn_ids.insert((id, args.clone()), i);
         self.ins.queue.push((i, id, args));
-        Ok(i)
+        Ok((i, nums))
     }
     /// 型の引数ごとの、メソッドの表。
-    fn intern_adt(&mut self, i: usize, args: Vec<Ty>, span: Span) -> Res<usize> {
+    fn intern_adt(&mut self, i: usize, args: Vec<Ty>, span: Span) -> Res<(usize, Nums)> {
+        let (args, nums) = split_rts(&args);
         if let Some(k) = self.ins.adt_ids.get(&(i, args.clone())) {
-            return Ok(*k);
+            return Ok((*k, nums));
         }
         let k = self.ins.vts.len();
         self.ins.vts.push(HashMap::new());
@@ -305,32 +326,33 @@ impl Checker {
             let f = self.intern_fn(f, fargs, span)?;
             self.ins.vts[k].insert(sel, f);
         }
-        Ok(k)
+        Ok((k, nums))
     }
-    fn intern_con(&mut self, i: usize, v: Option<usize>, args: Vec<Ty>, span: Span) -> Res<Rc<Con>> {
-        let adt = self.intern_adt(i, args, span)?;
+    fn intern_con(&mut self, i: usize, v: Option<usize>, args: Vec<Ty>, span: Span) -> Res<(Rc<Con>, Nums)> {
+        let (adt, slots) = self.intern_adt(i, args, span)?;
+        let nums = slots.len();
         if let Some(c) = self.ins.cons.get(&(adt, v)) {
-            return Ok(c.clone());
+            return Ok((c.clone(), slots));
         }
         let a = &self.ts.adts[i];
         let names = |f: &[FieldT]| Shape::Named(f.iter().map(|f| f.name.clone()).collect());
         let c = Rc::new(match v {
-            None => Con { id: a.con, adt, name: a.name.clone(), shape: names(&a.fields) },
+            None => Con { id: a.con, adt, name: a.name.clone(), shape: names(&a.fields), nums },
             Some(k) => {
                 let v = &a.variants[k];
                 let shape = if v.named { names(&v.fields) } else if v.fields.is_empty() { Shape::Unit } else { Shape::Tuple };
-                Con { id: v.con, adt, name: v.name.clone(), shape }
+                Con { id: v.con, adt, name: v.name.clone(), shape, nums }
             }
         });
         self.ins.cons.insert((adt, v), c.clone());
-        Ok(c)
+        Ok((c, slots))
     }
     /// 関数の呼び出し。型の引数は、後で決まってもよい
     pub fn call_h(&mut self, id: usize, args: Vec<Ty>, hs: Vec<H>, span: Span) -> H {
         H::Call(self.call_id(id, args, span), hs, span)
     }
     pub fn call_id(&mut self, id: usize, args: Vec<Ty>, span: Span) -> usize {
-        self.ins.calls.push(usize::MAX);
+        self.ins.calls.push((usize::MAX, vec![]));
         let k = self.ins.calls.len() - 1;
         self.ins.later.push(Later::Call(k, id, args, span));
         k
@@ -362,6 +384,7 @@ impl Checker {
         } else {
             return err(span, format!("{name} の型の引数は {} 個ですが、{} 個書いています", own.max(owner.len()), ts.len()));
         }
+        self.num_vars(&info.tps, &owner);
         Ok(owner)
     }
     pub fn sig_of(&self, id: usize, args: &[Ty]) -> (Vec<Ty>, Ty) {
@@ -378,4 +401,33 @@ impl Checker {
         }
         Some(args)
     }
+}
+
+/// 実行時に決まる数の変数を、付け替える。
+fn move_rts(t: &Ty, f: &dyn Fn(usize) -> usize) -> Ty {
+    match t {
+        Ty::Rt(i) => Ty::Rt(f(*i)),
+        t => t.map(&mut |t| move_rts(t, f)),
+    }
+}
+fn rts_in(t: &Ty, out: &mut Nums) {
+    if let Ty::Rt(i) = t
+        && !out.contains(i)
+    {
+        out.push(*i);
+    }
+    t.map(&mut |t| {
+        rts_in(t, out);
+        Ty::Never
+    });
+}
+/// 変数の番号を出てきた順の 0、1、.. に直す。呼ぶ側の変数が違っても、同じ関数を使い回せる
+fn split_rts(args: &[Ty]) -> (Vec<Ty>, Nums) {
+    let mut nums = vec![];
+    args.iter().for_each(|t| rts_in(t, &mut nums));
+    let args = args.iter().map(|t| move_rts(t, &|i| nums.iter().position(|x| *x == i).unwrap())).collect();
+    (args, nums)
+}
+fn count_rts(args: &[Ty]) -> usize {
+    split_rts(args).1.len()
 }

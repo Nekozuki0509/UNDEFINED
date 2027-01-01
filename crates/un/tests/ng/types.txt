@@ -95,3 +95,8 @@ fn main() { [1, 2].map(|x| { return; }); }  //! ここでは return を使えま
 fn main() { [1, 2].filter(|x| x); }  //! bool が必要ですが
 enum E { A(u64), B } fn main() { let E::A(x) = E::B; }  //! 必ず当てはまるパターンだけ
 enum E { A(u64), B } fn main() { let E::A(x) = E::B else { print(1); }; }  //! この先へ進めません
+// 実行時に決まる、数の引数
+struct D<const n: usize> { } fn main() { let mut k: usize = 3; let d = D<k> { }; }  //! k は mut なので
+struct D<const n: usize> { } fn f<const n: usize>(a: &D<n>, b: &D<n>) { } fn main() { let (j, k) = (3usize, 3usize); f(&D<j> { }, &D<k> { }); }  //! &D<j> が必要ですが、&D<k> です
+struct D<const n: usize> { } fn main() { let k = "a"; let d = D<k> { }; }  //! k は整数とは限らない
+struct D<const n: u8> { } fn main() { let k: usize = 3; let d = D<k> { }; }  //! n は u8 ですが、k は usize です

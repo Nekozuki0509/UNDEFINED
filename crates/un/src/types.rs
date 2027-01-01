@@ -53,6 +53,8 @@ pub enum Ty {
     Param(usize),
     /// 型の引数に書いた数
     N(i128),
+    /// 型の引数に書いた変数。この番号の変数に数が入っている
+    Rt(usize),
     /// まだ決まっていない型
     Var(usize),
     /// まだ決まっていない整数の型。決まらなければ `i64`
@@ -170,6 +172,8 @@ pub struct Infer {
     pub copy_adt: Vec<bool>,
     /// 今読んでいる宣言の、型の引数の名前
     pub params: Vec<String>,
+    /// 型の引数に使った変数の名前
+    pub rts: std::collections::HashMap<usize, String>,
 }
 
 impl Infer {
@@ -286,6 +290,7 @@ impl Infer {
             Ty::Union(v) => self.list(&v, " | "),
             Ty::Param(i) => self.params.get(i).cloned().unwrap_or("?".into()),
             Ty::N(n) => n.to_string(),
+            Ty::Rt(i) => self.rts.get(&i).cloned().unwrap_or("?".into()),
             Ty::Never => "!".into(),
             Ty::Var(_) => "_".into(),
             Ty::IVar(_) => "整数".into(),

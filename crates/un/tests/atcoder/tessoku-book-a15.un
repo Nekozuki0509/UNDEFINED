@@ -3,6 +3,6 @@ fn main() {
     let mut v = a.clone();
     v.sort();
     let mut rank = Map::new<u64, usize>();
-    for v |x| { if !rank.contains(x) { rank[x] = rank.len + 1; } }
+    for v |x| { if !rank.contains(x) { rank.insert(x, rank.len + 1); } }
     print(a.map(|x| rank[x]).join(" "));
 }

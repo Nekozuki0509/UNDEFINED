@@ -78,8 +78,6 @@ pub enum H {
     Lambda(usize),
     /// キーと値を並べて Map を作る。1つ目が true なら Set で、値は無い
     MapNew(bool, Vec<(H, Option<H>)>),
-    /// `m[k] = v`。無ければ足す
-    MapSet(Place, Box<H>, Box<H>),
     Print(Vec<H>),
     Block(Vec<H>),
     Store(Place, Box<H>),
@@ -143,6 +141,10 @@ pub enum PatH {
     Obj(Vec<usize>, Vec<(usize, PatH)>),
 }
 
+/// 実行時に決まる、型の引数の数。`Dsu<n>` の n など。
+/// 関数には普通の引数の後に、値にはフィールドの後に付ける
+pub type Nums = Vec<usize>;
+
 /// 値の作り方。struct は1つ、enum は値ごと、union は中に入る型ごとに1つ。
 #[derive(Debug)]
 pub struct Con {
@@ -151,6 +153,8 @@ pub struct Con {
     pub adt: usize,
     pub name: String,
     pub shape: Shape,
+    /// フィールドの後に付いている、型の引数の数の個数
+    pub nums: usize,
 }
 #[derive(Debug)]
 pub enum Shape {
@@ -244,6 +248,8 @@ pub struct FuncH {
 pub struct Lambda {
     /// 外から持ってくる変数
     pub caps: Vec<usize>,
+    /// 外の変数のうち、型の引数に使っているもの
+    pub nums: Nums,
     pub params: Vec<PatH>,
     pub slots: usize,
     pub body: H,
@@ -266,9 +272,10 @@ pub struct Program {
     /// `TyId` から、複製できる型かどうか
     pub copy: Vec<bool>,
     /// 呼び出しごとの、関数の番号と、値の作り方
-    pub calls: Vec<usize>,
-    pub objs: Vec<Option<Rc<Con>>>,
+    /// `Nums` は、型の引数として渡す数の入った変数
+    pub calls: Vec<(usize, Nums)>,
+    pub objs: Vec<Option<(Rc<Con>, Nums)>>,
     pub lambdas: Vec<Lambda>,
-    /// 型ごとの、メソッドの番号から関数の番号
-    pub vts: Vec<HashMap<usize, usize>>,
+    /// 型ごとの、メソッドの番号から関数の番号。`Nums` は、値の中に持っている数のうちどれを渡すか
+    pub vts: Vec<HashMap<usize, (usize, Nums)>>,
 }

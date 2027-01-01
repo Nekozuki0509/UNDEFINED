@@ -29,3 +29,5 @@ let m = Map["a": 1]; for m |(k, v)| { } print(m);  //! もう別の所へ移動�
 let v = Vec[1]; let w = v; let f = || v.len; print(f());  //! もう別の所へ移動しています
 fn f<T has Add>(a: T, b: T) -> T { a + b } fn main() { print(f(200u8, 100)); }  //! 結果の 300 が u8 に収まりません
 struct M<const n: usize> { d: [u8; n] } fn main() { let m = M<2> { d: [1, 2, 3] }; }  //! 長さ 2 の配列のはずですが、3 個
+let mut m = Map["a": 1]; m["b"] = 2;  //! キー b がありません
+let mut m = Map["a": 1]; m["b"] += 2;  //! キー b がありません

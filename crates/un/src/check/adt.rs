@@ -46,6 +46,17 @@ impl Checker {
             None => None,
         })
     }
+    /// 数の引数に変数を書いたとき、その変数の型がまだ決まっていなければ、ここで決まる。
+    pub fn num_vars(&mut self, tps: &[Tp], args: &[Ty]) {
+        for (p, a) in tps.iter().zip(args) {
+            if let (Some(n), Ty::Rt(i)) = (&p.num, a) {
+                let t = self.vars[*i].ty.clone();
+                if let Ty::IVar(_) = self.inf.get(&t) {
+                    self.inf.unify(&t, n);
+                }
+            }
+        }
+    }
     fn adt_args(&mut self, i: usize, args: Vec<Ty>, span: Span) -> Res<Vec<Ty>> {
         let a = &self.ts.adts[i];
         let (n, want) = (a.name.clone(), a.tps.len());
@@ -60,6 +71,7 @@ impl Checker {
         } else {
             args
         };
+        self.num_vars(&self.ts.adts[i].tps.clone(), &args);
         if want > 0 {
             self.push_need(inst::What::Args(i, Rc::new(args.clone()), span));
         }
@@ -171,8 +183,8 @@ impl Checker {
         };
         let Some(m) = m else { return Ok(Err(r)) };
         let h = self.coerce(r, &m, span)?;
-        let con = Con { id: self.case(&m), adt: usize::MAX, name: self.show(&m), shape: Shape::Case };
-        self.ins.objs.push(Some(Rc::new(con)));
+        let con = Con { id: self.case(&m), adt: usize::MAX, name: self.show(&m), shape: Shape::Case, nums: 0 };
+        self.ins.objs.push(Some((Rc::new(con), vec![])));
         Ok(Ok(H::Obj(self.ins.objs.len() - 1, vec![(0, h)])))
     }
 
@@ -551,6 +563,11 @@ impl Checker {
         }
         let Ty::Adt(i, a) = t else { return err(span, format!("{}::{f} が見つかりません", self.show(&t))) };
         if self.ts.adts[i].is_enum && self.ts.adts[i].variants.iter().any(|v| v.name == f) {
+            // Length::Meter<u8>(1) のように、型の引数を値の名前に付けたもの
+            let ts = ts.iter().map(|t| self.ty(t)).collect::<Res<Vec<_>>>()?;
+            if !ts.is_empty() && !self.inf.unify_all(&a, &ts) {
+                return err(span, format!("{} の型の引数が合いません", self.ts.adts[i].name));
+            }
             return Ok(Some(self.variant_value((i, a.to_vec()), f, args, span)?));
         }
         let Some(&id) = self.ts.adts[i].statics.get(f) else {

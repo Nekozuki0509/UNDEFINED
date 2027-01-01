@@ -38,6 +38,7 @@ pub fn check(f: &File) -> Res<Program> {
         bounds: Rc::default(),
         infer_args: false,
         outer: 0,
+        rts: vec![],
         caps: BTreeSet::new(),
         funcs: HashMap::new(),
         sigs: vec![],
@@ -95,6 +96,8 @@ struct Checker {
     infer_args: bool,
     /// クロージャの中なら、外の変数の数と、そのうち使ったもの
     outer: usize,
+    /// 型の引数として使っている変数
+    rts: Nums,
     caps: BTreeSet<usize>,
     funcs: HashMap<String, usize>,
     /// 関数ごとの、引数と戻り値の型
@@ -206,6 +209,24 @@ impl Checker {
                     },
                     _ => match (IntTy::parse(n), self.ts.consts.get(n).cloned()) {
                         (Some(i), _) => Ty::Int(i),
+                        // 変数の名前を、数の引数として書いたとき
+                        _ if let Some(i) = self.lookup(n) => {
+                            let v = &self.vars[i];
+                            if !matches!(self.inf.get(&v.ty), Ty::Int(_) | Ty::IVar(_)) {
+                                return err_help(t.span, format!("{n} は整数とは限らないので、型の引数に使えません"), format!("let {n}: usize のように型を書きます"));
+                            }
+                            if v.mutable {
+                                return err_help(t.span, format!("{n} は mut なので、型の引数に使えません"), "後から変わらない変数に入れてから使います");
+                            }
+                            if self.uninit.contains(&i) {
+                                return err(t.span, format!("{n} にまだ値が入っていないかもしれません"));
+                            }
+                            self.inf.rts.insert(i, n.clone());
+                            if !self.rts.contains(&i) {
+                                self.rts.push(i);
+                            }
+                            Ty::Rt(i)
+                        }
                         // 定数の名前を、数の引数として書いたとき
                         (_, Some(c)) => match self.use_const(&c, Default::default(), t.span)? {
                             R::Val { h: H::Const(Value::Int(n)), .. } => Ty::N(n),
@@ -617,6 +638,7 @@ impl Checker {
                         return match self.inf.get(&self.targs[k]) {
                             Ty::N(n) => Ok(val(H::Const(Value::Int(n)), t)),
                             Ty::Param(_) => Ok(val(unit_h(), t)),
+                            Ty::Rt(i) => Ok(val(H::Read(Place { root: Root::Slot(i, span), proj: vec![] }), t)),
                             _ => err_help(span, format!("{x} の値が決まりません"), "型の引数を書きます"),
                         };
                     }
@@ -1991,15 +2013,6 @@ impl Checker {
                     self.uninit.remove(&i);
                     return Ok(H::Bind(PatH::Bind(i), b(h)));
                 }
-        // m[k] = v は、無ければ足す
-        if let (E::Index(a, i), None) = (&l.k, op)
-            && let R::Pl { p, ty, mutable, name, .. } = self.expr(a, None)?
-            && let Ty::Map(k, v) = self.inf.get(&ty)
-        {
-            self.need_mut(mutable, &name, a.span)?;
-            let (k, v) = (self.to(i, &k)?, self.to(r, &v)?);
-            return Ok(H::MapSet(p, b(k), b(v)));
-        }
         let Some(op) = op else {
             if let Some(t) = self.hidden(l) {
                 let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };

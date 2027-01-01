@@ -37,7 +37,8 @@ pub enum Value {
 /// 関数の値。
 #[derive(Debug)]
 pub enum Fun {
-    Named(usize),
+    /// 関数の番号と、型の引数の数
+    Named(usize, Vec<Value>),
     /// `Program::lambdas` の番号と、外から持ってきた値
     Lambda(usize, Vec<Value>),
 }
@@ -237,7 +238,7 @@ impl std::fmt::Display for Value {
                 Shape::Unit => write!(f, "{}", c.name),
                 Shape::Tuple => {
                     write!(f, "{}(", c.name)?;
-                    list(f, &mut a.iter())?;
+                    list(f, &mut a[..a.len() - c.nums].iter())?;
                     write!(f, ")")
                 }
                 Shape::Named(ns) if ns.is_empty() => write!(f, "{} {{}}", c.name),
@@ -325,9 +326,13 @@ impl Vm<'_> {
         }
     }
 
+    /// 型の引数として渡す数。
+    fn nums(&self, v: &[usize]) -> impl Iterator<Item = Value> {
+        v.iter().map(|i| self.stack[self.base + i].clone())
+    }
     fn call_value(&mut self, f: &Fun, args: Vec<Value>, span: Span) -> R {
         let (k, caps) = match f {
-            Fun::Named(i) => return self.call(*i, args, span),
+            Fun::Named(i, nums) => return self.call(*i, args.into_iter().chain(nums.iter().cloned()).collect(), span),
             Fun::Lambda(k, caps) => (*k, caps),
         };
         if self.top.abs_diff(here()) > self.limit {
@@ -336,7 +341,7 @@ impl Vm<'_> {
         let l = &self.p.lambdas[k];
         let old = std::mem::replace(&mut self.base, self.stack.len());
         self.stack.resize(self.base + l.slots, Value::Moved);
-        for (i, v) in l.caps.iter().zip(caps) {
+        for (i, v) in l.caps.iter().chain(&l.nums).zip(caps) {
             let at = self.base + i;
             self.stack[at] = v.clone();
         }
@@ -586,7 +591,13 @@ impl Vm<'_> {
                     a.push(self.eval(h)?);
                 }
                 let f = match self.follow(&a[0], *span)? {
-                    Value::Obj(c, _) => self.p.vts[c.adt][sel],
+                    Value::Obj(c, v) => {
+                        // 型の引数の数は、値の中から渡す
+                        let (f, nums) = &self.p.vts[c.adt][sel];
+                        let nums: Vec<Value> = nums.iter().map(|i| v[v.len() - c.nums + i].clone()).collect();
+                        a.extend(nums);
+                        *f
+                    }
                     Value::Moved => return moved(*span),
                     v => unreachable!("メソッドを持たない値: {v:?}"),
                 };
@@ -621,7 +632,9 @@ impl Vm<'_> {
                 for h in v {
                     a.push(self.eval(h)?);
                 }
-                self.call(self.p.calls[*f], a, *span)?
+                let (f, nums) = &self.p.calls[*f];
+                a.extend(self.nums(nums));
+                self.call(*f, a, *span)?
             }
             H::Block(v) => {
                 let (last, init) = v.split_last().unwrap();
@@ -805,7 +818,9 @@ impl Vm<'_> {
                 for (i, h) in v {
                     f[*i] = self.eval(h)?;
                 }
-                Value::Obj(self.p.objs[*c].clone().expect("作り方の決まった値"), Rc::new(f))
+                let (c, nums) = self.p.objs[*c].as_ref().expect("作り方の決まった値");
+                f.extend(self.nums(nums));
+                Value::Obj(c.clone(), Rc::new(f))
             }
             H::Case(a, id, span) => match self.eval(a)? {
                 Value::Obj(c, f) if c.id == *id => f[0].clone(),
@@ -881,15 +896,10 @@ impl Vm<'_> {
                 }
                 Value::Map(Rc::new(m))
             }
-            H::MapSet(p, k, v) => {
-                let (k, v) = (self.eval(k)?, self.eval(v)?);
-                self.with_mut(p, |m| {
-                    let Value::Map(m) = m else { unreachable!() };
-                    Rc::make_mut(m).insert(k, v);
-                })?;
-                Value::unit()
+            H::FnVal(k) => {
+                let (f, nums) = &self.p.calls[*k];
+                Value::Fn(Rc::new(Fun::Named(*f, self.nums(nums).collect())))
             }
-            H::FnVal(k) => Value::Fn(Rc::new(Fun::Named(self.p.calls[*k]))),
             H::Lambda(k) => {
                 let mut caps = vec![];
                 for i in &self.p.lambdas[*k].caps {
@@ -899,6 +909,7 @@ impl Vm<'_> {
                     }
                     caps.push(self.follow(v, Span::default())?.clone());
                 }
+                caps.extend(self.nums(&self.p.lambdas[*k].nums));
                 Value::Fn(Rc::new(Fun::Lambda(*k, caps)))
             }
             H::List(v) => Value::Arr(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
@@ -1277,7 +1288,7 @@ fn flat(v: Value) -> Value {
     }
 }
 fn no_key<X>(k: &Value, span: Span) -> Result<X, Ctl> {
-    fail(span, format!("キー {k} がありません"))
+    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()) })))
 }
 /// 参照の先の、さらに中の1つへの参照
 fn kid(r: &(usize, Vec<usize>), i: usize) -> Value {

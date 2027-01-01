@@ -4,8 +4,8 @@ struct Pos { x: i64, y: i64 }
 
 fn main() {
     let mut m = Map["b": 1, "a": 2];
-    m["c"] = 3;  // 無ければ足す
-    m["a"] += 10;
+    m.insert("c", 3);
+    m["a"] += 10;  // 無いキーなら、配列の範囲外と同じくエラー
     print(m, m.len, m["a"]);  //> {b: 1, a: 12, c: 3} 3 12
     print(m.get("z") else { 0 }, m["z"] else { -1 }, m.contains("b"));  //> 0 -1 true
     print(m.insert("b", 7), m.remove("a"), m.remove("a"), m);  //> Some(1) Some(12) None {b: 7, c: 3}

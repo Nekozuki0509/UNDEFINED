@@ -15,7 +15,8 @@ impl Checker {
             }
             _ => (ps.iter().map(|_| self.inf.var()).collect(), self.inf.var()),
         };
-        let outer = std::mem::replace(&mut self.outer, self.vars.len());
+        let start = self.vars.len();
+        let outer = std::mem::replace(&mut self.outer, start);
         let caps = std::mem::take(&mut self.caps);
         let loops = std::mem::take(&mut self.loops);
         let can_return = std::mem::replace(&mut self.can_return, true);
@@ -39,7 +40,7 @@ impl Checker {
         self.outer = outer;
         // 入れ子のクロージャが使った、さらに外の変数
         self.caps.extend(used.iter().filter(|i| **i < outer));
-        self.ins.lambdas.push(Lambda { caps: used.into_iter().collect(), params, slots: self.vars.len(), body: h });
+        self.ins.lambdas.push(Lambda { caps: used.into_iter().collect(), nums: self.rts.iter().copied().filter(|i| *i < start).collect(), params, slots: self.vars.len(), body: h });
         let t = Ty::Fn(Rc::new(wp), rc(wr));
         self.id(&t, span);
         Ok(val(H::Lambda(self.ins.lambdas.len() - 1), t))
