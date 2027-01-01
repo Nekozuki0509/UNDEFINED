@@ -1593,7 +1593,7 @@ impl Checker {
         if let (Some(w), false) = (want, targs.is_empty()) {
             self.hint(&r, w);
         }
-        let hs = self.args_for(i, &targs, &ps, args, span)?;
+        let hs = self.args_for(i, &targs, &ps, None, args, span)?;
         Ok(val(self.call_h(i, targs, hs, span), r))
     }
 

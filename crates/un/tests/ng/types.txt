@@ -119,6 +119,8 @@ fn f(xs: ...u8) { } fn main() { f(1, "a"); }  //! u8 が必要ですが
 fn f(x: u8) { } fn main() { f(...[1]); }  //! 可変長引数の所だけです
 fn f(xs: ...String) { } fn g(v: &Vec<String>) { f(...v); } fn main() { }  //! 借りているだけなので、中身を渡せません
 fn f(a: u8 = b, b: u8 = 1) { } fn main() { f(); }  //! b が見つかりません
+fn f(a: u8, b: u8 = a + c) { } fn main() { let c = 1u8; f(1); }  //! c が見つかりません
+fn f(a: u8, b: u8 = a) { } fn main() { f(1); print(a); }  //! a が見つかりません
 struct A { fn f { (&self, x: u8) { } (&self, x: &str) { } } } struct B : A { @override fn f { (&self, x: bool) { } } } fn main() { }  //! 上書きする元の f がありません
 // From
 struct A { x: u8 } struct B { } fn main() { let b: B = A { x: 1 }.into(); }  //! B に From がありません

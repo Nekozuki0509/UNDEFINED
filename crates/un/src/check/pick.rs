@@ -125,7 +125,7 @@ impl Checker {
                     Some(t) if info.owner.is_none() => s.sig_as(c.id, t)?,
                     _ => s.sig_of(c.id, &targs),
                 };
-                s.args_for(c.id, &targs, &ps, args, span)?;
+                s.args_for(c.id, &targs, &ps, (skip > 0).then(unit_h), args, span)?;
                 Ok(ps.iter().map(|t| s.inf.full(t)).collect::<Vec<_>>())
             });
             if let Ok(ps) = r {
@@ -177,12 +177,13 @@ impl Checker {
         }
     }
 
-    /// 引数を、宣言の順に並べる。名前つき、既定値、可変長を扱う。`ps` は `self` も含む型
-    pub fn args_for(&mut self, id: usize, targs: &[Ty], ps: &[Ty], args: &[Expr], span: Span) -> Res<Vec<H>> {
+    /// 引数を、宣言の順に並べる。名前つき、既定値、可変長を扱う。`ps` は `self` も含む型。`me` は `self` に渡すもの
+    pub fn args_for(&mut self, id: usize, targs: &[Ty], ps: &[Ty], me: Option<H>, args: &[Expr], span: Span) -> Res<Vec<H>> {
         let info = self.ts.fns[id].clone();
         let d = &*info.decl;
         let skip = is_method(d) as usize;
         let n = ps.len() - skip;
+        let all = ps;
         let (names, ps, defs) = (&d.params[skip..], &ps[skip..], &d.defs[skip..]);
         let plain = args.iter().take_while(|a| !matches!(a.k, E::Named(..))).count();
         let (pos, named) = args.split_at(plain);
@@ -210,18 +211,45 @@ impl Checker {
             }
             out[k] = Some(self.to(e, &ps[k])?);
         }
+        // 既定値は、self と前の引数を使える。使う既定値までの引数を変数に入れてから、まとめて渡す
+        let last = (0..fixed).rev().find(|k| out[*k].is_none()).filter(|k| k + skip > 0);
+        let (mut binds, mut seen) = (vec![], HashMap::new());
+        let hold = |s: &mut Self, h: &mut Option<H>, name: &str, ty: &Ty| {
+            let (slot, id) = (s.vars.len(), s.id(ty, span));
+            s.vars.push(Var { ty: ty.clone(), mutable: false });
+            let h = h.replace(H::Take(slot, id, span)).unwrap();
+            ((name.to_string(), slot), H::Bind(PatH::Bind(slot), Box::new(h)))
+        };
+        let mut me = me;
+        if last.is_some() && me.is_some() {
+            let (x, b) = hold(self, &mut me, "self", &all[0]);
+            seen.extend([x]);
+            binds.push(b);
+        }
         for k in 0..fixed {
-            if out[k].is_some() {
-                continue;
+            if out[k].is_none() {
+                let Some(e) = &defs[k] else { return err(span, format!("{} の {} がありません", d.name, names[k].0)) };
+                let h = self.outside(span, (info.tps.clone(), targs.to_vec()), |s| {
+                    s.scopes.push(seen.clone());
+                    s.to(e, &ps[k])
+                })?;
+                out[k] = Some(h);
             }
-            let Some(e) = &defs[k] else { return err(span, format!("{} の {} がありません", d.name, names[k].0)) };
-            let h = self.outside(span, (info.tps.clone(), targs.to_vec()), |s| s.to(e, &ps[k]))?;
-            out[k] = Some(h);
+            if last.is_some_and(|l| k <= l) {
+                let (x, b) = hold(self, &mut out[k], &names[k].0, &ps[k]);
+                seen.extend([x]);
+                binds.push(b);
+            }
         }
         if d.many && out[fixed].is_none() {
             out[fixed] = Some(self.many(&pos[fixed.min(pos.len())..], &ps[fixed], span)?);
         }
-        Ok(out.into_iter().map(Option::unwrap).collect())
+        let mut hs: Vec<H> = me.into_iter().chain(out.into_iter().map(Option::unwrap)).collect();
+        if !binds.is_empty() {
+            binds.push(hs.remove(0));
+            hs.insert(0, H::Block(binds));
+        }
+        Ok(hs)
     }
     /// `1, 2, ...list` を1つの `Vec` にする。
     fn many(&mut self, args: &[Expr], t: &Ty, span: Span) -> Res<H> {
@@ -272,7 +300,7 @@ impl Checker {
         let id = v[self.choose(&v, &[], args, "from", span)?].id;
         let targs = self.fn_args(id, a.to_vec(), &[], span)?;
         let (ps, r) = self.sig_of(id, &targs);
-        let hs = self.args_for(id, &targs, &ps, args, span)?;
+        let hs = self.args_for(id, &targs, &ps, None, args, span)?;
         Ok(val(self.call_h(id, targs, hs, span), r))
     }
     /// この型の、`From` の関数。

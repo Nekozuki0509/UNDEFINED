@@ -21,13 +21,17 @@ fn largest(first: i64, rest: ...i64) -> i64 {
     for rest |x| { m = max(m, x); }
     m
 }
+// 既定値には、前にある引数を使える
+fn window(from: u64, len: u64 = from * 2, to: u64 = from + len) -> String { "{from}+{len}={to}" }
+fn title(s: String, width: u64 = s.len, mark: &str = "-") -> String { "{s}{mark}{width}" }
 fn lines(sep: &str, xs: ...String) -> String { xs.join(sep) }
 
 struct Dog {
     log: Vec<String> = Vec[],
     fn new { () -> Self { Self { } } (first: &str) -> Self { Self { log: Vec[first.to_string()] } } }
     fn feed {
-        (&mut self, n: u64, times: u64 = 1) { self.log.push("{n}個を{times}回"); }
+        // 既定値には、self の中身も使える
+        (&mut self, n: u64, times: u64 = self.log.len) { self.log.push("{n}個を{times}回"); }
         (&mut self, name: &str) { self.log.push("{name}を1つ"); }
     }
 }
@@ -44,6 +48,8 @@ fn main() {
     print(power(&Wolf { name: "A" }), power(&Fox { name: "B" }));  //> 9 1
     print(connect("a.com"), connect("a.com", 443), connect("a.com", tls: true));
     //> a.com:80 false a.com:443 false a.com:80 true
+    print(window(3), window(3, 1), window(3, to: 0), title("あい"), title("x", mark: "/"));  //> 3+6=9 3+1=4 3+6=0 あい-6 x/1
+    print(Vec[1, 2].map(|n| window(n)));  //> [1+2=3, 2+4=6]
     print(connect(port: 1, host: "b"));  //> b:1 false
     print(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(1u8, 2u8), 3u8), 4u8), 5u8), 6u8), 7u8), 8u8), 9u8), 9u8), 9u8), 9u8), y: 300u64));  //> 300
     let list = Vec[7, 9, 8];

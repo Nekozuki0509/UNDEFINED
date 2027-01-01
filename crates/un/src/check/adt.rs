@@ -530,8 +530,7 @@ impl Checker {
             _ => self.sig_of(f, &targs),
         };
         let (pre, me) = self.receiver(r, f, name, span)?;
-        let mut hs = vec![me];
-        hs.extend(self.args_for(f, &targs, &ps, args, span)?);
+        let hs = self.args_for(f, &targs, &ps, Some(me), args, span)?;
         let h = match target {
             Target::Virt(s, f) if self.ts.fns[f].own == 0 => H::Virt(s, hs, span),
             _ => self.call_h(f, targs, hs, span),
@@ -602,7 +601,7 @@ impl Checker {
             let id = v[if v.len() == 1 { 0 } else { self.choose_strict(&v, ts, args, f, span)? }].id;
             self.remember(span, id);
             let (ps, r) = self.sig_as(id, &t)?;
-            self.args_for(id, &[], &ps, args, span)?;
+            self.args_for(id, &[], &ps, None, args, span)?;
             return Ok(Some(val(unit_h(), r)));
         }
         let Ty::Adt(i, a) = t else { return err(span, format!("{}::{f} が見つかりません", self.show(&t))) };
@@ -636,7 +635,7 @@ impl Checker {
         let owner = self.ts.fns[id].owner.and_then(|o| self.lift(i, &a, o)).unwrap_or_default();
         let targs = self.fn_args(id, owner, ts, span)?;
         let (ps, r) = self.sig_of(id, &targs);
-        let hs = self.args_for(id, &targs, &ps, args, span)?;
+        let hs = self.args_for(id, &targs, &ps, None, args, span)?;
         Ok(Some(val(self.call_h(id, targs, hs, span), r)))
     }
     /// `Skill::Divine`、`Session::MAX`
