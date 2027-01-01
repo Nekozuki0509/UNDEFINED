@@ -898,10 +898,10 @@ impl Parser<'_> {
         self.bin(&["<<", ">>"], Self::add)
     }
     fn add(&mut self) -> Res<Expr> {
-        self.bin(&["+", "-", "+%", "-%", "+|", "++"], Self::mul)
+        self.bin(&["+", "-", "+%", "-%", "+|", "-|", "++"], Self::mul)
     }
     fn mul(&mut self) -> Res<Expr> {
-        self.bin(&["*", "/", "%", "*%"], Self::cast)
+        self.bin(&["*", "/", "%", "*%", "*|"], Self::cast)
     }
     fn cast(&mut self) -> Res<Expr> {
         let mut e = self.unary()?;
@@ -1313,6 +1313,8 @@ fn op_of(p: &str) -> Option<Op> {
         "-%" => Op::WSub,
         "*%" => Op::WMul,
         "+|" => Op::SAdd,
+        "-|" => Op::SSub,
+        "*|" => Op::SMul,
         "++" => Op::Cat,
         "&" => Op::BitAnd,
         "|" => Op::BitOr,

@@ -22,7 +22,7 @@ pub enum H {
     RefMut(Place),
     Len(Place),
     Bin(Op, Box<H>, Box<H>, Span),
-    /// 一周する計算(`+%` など)と、上限で止まる `+|`
+    /// 一周する計算(`+%` など)と、端で止まる計算(`+|` など)
     Wrap(Op, Box<H>, Box<H>, TyId),
     /// ビットの結合。最後は右側の型
     BitCat(Box<H>, Box<H>, TyId),
@@ -239,10 +239,11 @@ pub enum M {
 #[derive(Debug)]
 pub struct FuncH {
     pub name: String,
+    pub span: Span,
     pub slots: usize,
     pub params: usize,
     pub body: H,
-    /// 変数ごとの型と名前、戻り値の型。証明に使う
+    /// 変数ごとの型と名前、戻り値の型。証明に使う。処理の都合で作った変数は、名前が空か、空白で始まる
     pub tys: Vec<Ty>,
     pub names: Vec<String>,
     pub ret: Ty,
@@ -299,6 +300,10 @@ pub struct Program {
     pub adts: Vec<Layout>,
     /// `@file prove_steps(..)`。証明に使ってよい手数
     pub steps: usize,
+    /// `@file allow(panic)`。示せない所は、実行時に調べる
+    pub allow_panic: bool,
+    /// 人が書いた関数の、名前と場所
+    pub written: Vec<(String, Span)>,
 }
 
 impl H {

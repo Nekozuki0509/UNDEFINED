@@ -9,6 +9,9 @@ fn ok() {
     for f in common::files("ok", "un") {
         let src = std::fs::read_to_string(&f).unwrap();
         let pick = |mark: &str| src.lines().filter_map(|l| l.split_once(mark).map(|x| x.1)).collect::<Vec<_>>().join("\n");
+        if let Err(e) = un::compile(&src) {
+            panic!("{}", e[0].render(&f.display().to_string(), &src));
+        }
         let (got, e) = common::run(&src, &pick("//< "));
         assert!(e.is_none(), "{}\n{}", f.display(), e.unwrap());
         // このファイルの説明に出てくる印は、行の先頭の `// ` で始まる
@@ -17,17 +20,24 @@ fn ok() {
     }
 }
 
-fn ng(file: &str, at_check: bool) {
+/// 1行に1つの例。ソースと、出るはずの文
+fn examples(file: &str) -> Vec<(String, String)> {
     let path = format!("{}/tests/ng/{file}", env!("CARGO_MANIFEST_DIR"));
-    let mut bad = vec![];
-    for l in std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.starts_with("//")) {
-        let (code, want) = l.split_once("  //! ").expect("`//! ` がありません");
+    let one = |l: &str| {
+        let (code, want) = l.split_once("  //!").expect("`//!` がありません");
         // main を書いていない例は、main の中身だけを書いたもの
         let src = if code.contains("fn main()") { code.to_string() } else { format!("fn main() {{\n{code}\n}}\n") };
-        let checked = un::compile(&src).is_err();
+        (src, want.trim_start().to_string())
+    };
+    std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.starts_with("//")).map(one).collect()
+}
+fn ng(file: &str, at_check: bool) {
+    let mut bad = vec![];
+    for (src, want) in examples(file) {
+        let checked = un::load(&src).is_err();
         let e = common::run(&src, "").1.unwrap_or_default();
-        if checked != at_check || !e.contains(want) {
-            bad.push(format!("{code}\n期待: {want}\n結果: {e}"));
+        if checked != at_check || !e.contains(&want) {
+            bad.push(format!("{src}\n期待: {want}\n結果: {e}"));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
@@ -42,6 +52,30 @@ fn ng_check() {
 #[test]
 fn ng_run() {
     ng("run.txt", false);
+}
+
+/// 型は合っているが、失敗しないと示せないもの
+#[test]
+fn ng_prove() {
+    let mut bad = vec![];
+    for (src, want) in examples("prove.txt") {
+        let got = un::compile(&src).err().unwrap_or_default();
+        let got: Vec<String> = got.iter().map(|e| e.render("test.un", &src)).collect();
+        if !got.iter().any(|e| e.contains(&want)) || un::load(&src).is_err() {
+            bad.push(format!("{src}\n期待: {want}\n結果: {}", got.join("\n")));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+}
+
+#[test]
+fn warnings() {
+    for (src, want) in examples("warn.txt") {
+        let got = un::compile(&src).unwrap_or_else(|e| panic!("{}", e[0].render("test.un", &src)));
+        let got: Vec<String> = got.iter().map(|e| e.render("test.un", &src)).collect();
+        // 何も書いていなければ、警告は出ない
+        assert!(if want.is_empty() { got.is_empty() } else { got.iter().any(|e| e.contains(&want)) }, "{src}\n{got:?}");
+    }
 }
 
 #[test]

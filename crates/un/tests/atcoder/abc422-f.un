@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, m: usize, w: [u64; n], e: [(usize, usize); m] };
+    read { n: usize<1..=5000>, m: usize, w: [u64; n], e: [(usize<1..=n>, usize<1..=n>); m] };
     let mut g = [Vec::new<usize>(); n + 1];
     for e |(a, b)| { g[a].push(b); g[b].push(a); }
     let mut dist = [!0u64; n + 1];
@@ -7,9 +7,9 @@ fn main() {
     dist[1] = 0;
     while q.pop_front() |(pos, we)| {
         for &g[pos] |i| {
-            if dist[i] > dist[pos] + we {
-                dist[i] = dist[pos] + we;
-                q.push((i, we + w[i - 1]));
+            if dist[i] > dist[pos] +| we {
+                dist[i] = dist[pos] +| we;
+                q.push((i, we +| w[i - 1]));
             }
         }
     }

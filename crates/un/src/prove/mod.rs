@@ -16,7 +16,7 @@ mod spec;
 mod value;
 
 use crate::ast::Op;
-use crate::diag::Span;
+use crate::diag::{Error, Span};
 use crate::hir::*;
 pub use solve::{Answer, STEPS};
 use spec::{Req, Spec, What};
@@ -38,6 +38,10 @@ pub enum Kind {
     Some,
     Key,
     Type,
+    /// 終わりのある範囲
+    End,
+    /// 小数を整数に変えられる
+    Float,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -50,6 +54,8 @@ impl Kind {
             Kind::Some => "値の有無",
             Kind::Key => "キー",
             Kind::Type => "型",
+            Kind::End => "範囲の終わり",
+            Kind::Float => "小数",
         }
     }
 }
@@ -72,27 +78,82 @@ type Sites = BTreeMap<(u32, u32, Kind), Site>;
 type Specs = Vec<RefCell<Spec>>;
 type Seen = HashMap<*const H, HashSet<cycle::Cand>>;
 
+impl Site {
+    /// 示せなかったことを伝える文。
+    pub fn error(&self, src: &str, steps: usize) -> Error {
+        let (msg, fix) = match self.kind {
+            Kind::Index => ("添字が範囲の中だと示せません", "v[i] else { .. } で受けるか、前に assert(i < v.len); と書きます"),
+            Kind::Zero => ("割る数が 0 でないと示せません", "前に if や assert(x != 0); で確かめます"),
+            Kind::Over => ("結果が型に収まると示せません", "x = x + y else { .. } のように受けるか、止まる計算 +| -| *| か、一周する計算 +% -% *% を使います"),
+            Kind::Range => ("範囲に入ると示せません", "else { .. } で受けるか、前に assert(..); で確かめます"),
+            Kind::Len => ("配列の長さが合うと示せません", "前に assert(v.len == n); のように確かめます"),
+            Kind::Some => ("値があると示せません", "else { .. } で受けます"),
+            Kind::Key => ("このキーがあると示せません", "m[k] else { .. } で受けるか、m.contains(k) で確かめてから使います"),
+            Kind::End => ("終わりの無い範囲なので、止まりません", "0..n のように、終わりを書きます"),
+            Kind::Float => ("この小数を、整数に変えられると示せません", "x as i64 else { .. } のように受けます。大きすぎる数や、数でないもの (NaN) は変えられません"),
+            Kind::Type => ("この型の値だと示せません", "else { .. } で受けるか、match で分けます"),
+        };
+        let mut help = vec![];
+        match self.answer {
+            Answer::Tired => help.push(format!("条件が複雑すぎて、調べきれませんでした。@file prove_steps({}); のように、手数を増やせます", steps * 10)),
+            Answer::Big => help.push("数が大きくなりすぎて、調べきれませんでした。入力などの範囲を書くと、示せることがあります".into()),
+            _ => {}
+        }
+        help.extend(self.need.as_ref().map(|n| format!("足りないこと: {n}")));
+        match &self.from {
+            Some((f, at)) => {
+                let line = src[..at.lo as usize].matches('\n').count() + 1;
+                help.push(format!("{f} の中で使う: {} ({line}行目)", &src[at.lo as usize..at.hi as usize]));
+            }
+            None => help.push(fix.into()),
+        }
+        Error { span: self.span, msg: msg.into(), help: Some(help.join("\n    ")) }
+    }
+}
+
+/// 調べた結果。
+pub struct Report {
+    pub sites: Vec<Site>,
+    /// 一度も呼ばれないので、調べていない関数
+    pub idle: Vec<(String, Span)>,
+}
+impl Report {
+    /// 止めるほどではないが、知らせること
+    pub fn warnings(&self) -> Vec<Error> {
+        let one = |(n, s): &(String, Span)| Error {
+            span: *s,
+            msg: format!("{n} は一度も呼ばれません"),
+            help: Some("中で失敗しないかは、調べていません。わざとなら、名前を _ で始めます".into()),
+        };
+        self.idle.iter().map(one).collect()
+    }
+}
+
+/// 示せなかった所を、エラーにする。
+pub fn errors(src: &str, p: &Program, r: &Report) -> Vec<Error> {
+    if p.allow_panic {
+        return vec![];
+    }
+    r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).collect()
+}
+
 /// プログラム全体を調べる。
-pub fn prove(p: &Program) -> Vec<Site> {
+pub fn prove(p: &Program) -> Report {
     let eff = effect::effects(p);
     let mut all = vec![0, 1];
     p.funcs.iter().for_each(|f| literals(&f.body, &mut all));
     p.lambdas.iter().for_each(|l| literals(&l.body, &mut all));
     let all = pick_consts(all);
     let specs: Specs = p.funcs.iter().map(|_| RefCell::default()).collect();
-    // どこから呼ばれるかわからない関数では、引数のことは何も言えない
-    let mut open = spec::escaped(p);
-    open.push(p.main);
-    for f in &open {
-        specs[*f].borrow_mut().pre = Some(vec![]);
-    }
-    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &all);
+    specs[p.main].borrow_mut().pre = Some(vec![]);
+    let values = spec::escaped(p);
+    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &all, &values);
     let reached = |f: &usize| specs[*f].borrow().pre.is_some();
 
     // 引数と戻り値の条件を、崩れなくなるまで絞る
     let mut order: Vec<usize> = (0..p.funcs.len()).collect();
     order.sort_by_key(|f| *f != p.main);
-    let calls: Vec<Vec<usize>> = p.funcs.iter().map(|f| spec::callees(p, &f.body)).collect();
+    let calls: Vec<Vec<usize>> = p.funcs.iter().map(|f| spec::callees(p, &f.body, &values)).collect();
     // 前に調べたときに使った条件の数。条件は減るだけなので、数が同じなら中身も同じ
     let input = |f: usize| -> Vec<Option<usize>> {
         let post = calls[f].iter().map(|g| specs[*g].borrow().post.as_ref().map(Vec::len));
@@ -142,7 +203,7 @@ pub fn prove(p: &Program) -> Vec<Site> {
                 c.seen = seen[f].clone();
             }
             c.function(&[]);
-            if !open.contains(&f) {
+            if f != p.main {
                 let mut new = std::mem::take(&mut c.wants);
                 let old = specs[f].borrow().req.clone();
                 new.retain(|r| !old.contains(r));
@@ -171,7 +232,13 @@ pub fn prove(p: &Program) -> Vec<Site> {
             *old = s;
         }
     }
-    all.into_values().collect()
+    let idle = idle(p, &|f| reached(&f));
+    Report { sites: all.into_values().collect(), idle }
+}
+/// 一度も呼ばれない関数。
+fn idle(p: &Program, reached: &dyn Fn(usize) -> bool) -> Vec<(String, Span)> {
+    let used: HashSet<Span> = p.funcs.iter().enumerate().filter(|f| reached(f.0)).map(|f| f.1.span).collect();
+    p.written.iter().filter(|(n, s)| !used.contains(s) && !n.starts_with('_')).cloned().collect()
 }
 /// 引数の式としては書けない条件のうち、あれば示せるようになるものを1つずつ試して探す。
 /// 「配列のどの要素も n 未満」など
@@ -238,6 +305,8 @@ struct Cx<'a> {
     /// 関数の中に出てくる数と、プログラム全体に出てくる数。候補の相手に使う
     consts: Vec<i128>,
     all_consts: &'a [i128],
+    /// 値として渡される関数
+    values: &'a [usize],
     loops: Vec<Frame>,
     /// 同じ式の結果は、同じ値にする
     same: HashMap<(Op, solve::Lin, solve::Lin), solve::Lin>,
@@ -256,7 +325,7 @@ struct Frame {
 }
 
 impl<'a> Cx<'a> {
-    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, all_consts: &'a [i128]) -> Self {
+    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, all_consts: &'a [i128], values: &'a [usize]) -> Self {
         let f = &p.funcs[id];
         let mut consts = vec![0, 1];
         literals(&f.body, &mut consts);
@@ -279,6 +348,7 @@ impl<'a> Cx<'a> {
             start: Known::default(),
             consts: pick_consts(consts),
             all_consts,
+            values,
             loops: vec![],
             same: HashMap::new(),
             seen: HashMap::new(),
@@ -337,6 +407,12 @@ impl<'a> Cx<'a> {
             }
         }
         st.assume(goal);
+    }
+    /// 128ビットに収まるか。本当の端より少し厳しい条件で調べるので、通り過ぎても、その条件が成り立つとは言えない
+    fn check_big(&mut self, st: &mut St, span: Span, goal: solve::F) {
+        let (known, dead) = (st.known.clone(), st.dead);
+        self.check(st, Kind::Over, span, goal);
+        (st.known, st.dead) = (known, dead);
     }
     fn prove(&self, st: &St, goal: &solve::F) -> bool {
         self.prove_each(st, std::slice::from_ref(goal))[0]

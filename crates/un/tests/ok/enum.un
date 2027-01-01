@@ -1,4 +1,5 @@
 // enum、union、@sealed
+@file allow(panic);
 enum Length { Meter(f64), Feet(f64) }
 enum Skill { Divine, Protect, Attack }
 enum Phase {

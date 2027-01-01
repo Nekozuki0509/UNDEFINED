@@ -53,8 +53,10 @@ pub enum Op {
     WAdd,
     WSub,
     WMul,
-    /// `+|`: 上限で止まる
+    /// `+|` `-|` `*|`: 上限や下限で止まる
     SAdd,
+    SSub,
+    SMul,
     /// `++`: 結合
     Cat,
     BitAnd,

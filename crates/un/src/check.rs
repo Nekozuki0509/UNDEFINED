@@ -23,12 +23,12 @@ use decl::{Bound, Named, Tp};
 use pick::Cand;
 
 pub fn check(f: &File) -> Res<Program> {
-    let (mut allow_clone, mut allow_into) = (false, false);
+    let (mut allow_clone, mut allow_into, mut allow_panic) = (false, false, false);
     for (a, s) in &f.allow {
         match a.as_str() {
             "clone" => allow_clone = true,
             "into" => allow_into = true,
-            "panic" => {}
+            "panic" => allow_panic = true,
             _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic、clone、into)")),
         }
     }
@@ -90,6 +90,7 @@ pub fn check(f: &File) -> Res<Program> {
             _ => None,
         });
     }
+    let written = c.written();
     let i = c.ins;
     let funcs = i.funcs.into_iter().map(|f| f.expect("読み終えた関数")).collect();
     let adts = (c.ts.adts.iter())
@@ -99,7 +100,7 @@ pub fn check(f: &File) -> Res<Program> {
         })
         .collect();
     let steps = f.steps.unwrap_or(crate::prove::STEPS);
-    Ok(Program { steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
+    Ok(Program { allow_panic, written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
 }
 
 struct Checker {
@@ -1009,7 +1010,10 @@ impl Checker {
                     }
                     _ if *wrap => return err_help(span, format!("as% は整数どうしだけです。これは {} から {} です", self.show(&from), self.show(&to)), "小数との変換は as を使います"),
                     (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::F64) => val(H::ToF(b(h)), Ty::F64),
-                    (Ty::F64, Ty::Int(_)) => R::Val { h: H::ToInt(b(h), a.span), ty: to, wild: true, lit: false },
+                    (Ty::F64, Ty::Int(_)) => {
+                        let id = self.id(&to, span);
+                        val(H::Fit(b(H::ToInt(b(h), a.span)), id, span), to)
+                    }
                     (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::Int(_)) => {
                         let id = self.id(&to, span);
                         val(H::Fit(b(h), id, span), to)
@@ -1413,14 +1417,14 @@ impl Checker {
             return Ok(val(H::Bin(op, b(a), b(c), span), Ty::F64));
         }
         Ok(match op {
-            WAdd | WSub | WMul | SAdd => {
+            WAdd | WSub | WMul | SAdd | SSub | SMul => {
                 // 入れる先の型が分かっていれば、その幅で一周する
                 let t = match (&t, want) {
                     (Ty::IVar(_), Some(w @ Ty::Int(_))) => {
                         self.inf.unify(&t, w);
                         w.clone()
                     }
-                    (Ty::Math, _) => return err(span, "一周する計算は、同じ型どうしで行います"),
+                    (Ty::Math, _) => return err(span, "一周する計算と止まる計算は、同じ型どうしで行います"),
                     _ => t,
                 };
                 let id = self.id(&t, span);

@@ -1,4 +1,5 @@
 // 型の引数に、入力から読んだ数を使う。n は値が自分で持っている
+@file allow(panic);
 struct Dsu<const n: usize> {
     parent: [usize; n],
     size: [usize; n],

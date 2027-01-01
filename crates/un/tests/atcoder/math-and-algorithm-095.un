@@ -1,10 +1,10 @@
 fn main() {
-    read { n: usize, x: [(u8, u64); n], q: usize, qs: [(usize - 1, usize); q] };
+    read { n: usize<1..=100000>, x: [(u8, u64<0..=100>); n], q: usize, qs: [(usize<1..=n> - 1, usize<1..=n>); q] };
     let mut one = Vec[0u64];
     let mut two = Vec[0u64];
     for (x, 0..) |(c, p), i| {
-        one.push(one[i] + (if c == 1 { p } else { 0 }));
-        two.push(two[i] + (if c == 2 { p } else { 0 }));
+        one.push(one[i] +| (if c == 1 { p } else { 0 }));
+        two.push(two[i] +| (if c == 2 { p } else { 0 }));
     }
     for qs |(l, r)| { print(one[r] - one[l], two[r] - two[l]); }
 }

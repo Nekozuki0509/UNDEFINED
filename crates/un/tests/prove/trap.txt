@@ -74,3 +74,20 @@ struct P { a: (usize, usize), v: Vec<u64> } fn f(p: &P) -> u64 { p.v[p.a.1] } fn
 fn f(x: u64) -> u64 { let v = Vec[1u64, 2, 3]; v[x as usize % 4] } fn main() { print(f(2)); print(f(3)); }
 fn f(a: usize, b: usize) -> usize { a * b } fn main() { let v = [0u64; 6]; print(v[f(1, 5)]); print(v[f(2, 3)]); }
 fn f(o: Option<usize>) -> usize { if o |x| { x } else { 0 } } fn main() { let v = [0u64; 2]; print(v[f(None)]); print(v[f(Some(2))]); }
+// 値として渡した関数と、Map
+fn f(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(g: fn(&Vec<u64>, usize) -> u64, v: &Vec<u64>, i: usize) -> u64 { g(v, i) } fn main() { let v = Vec[1u64, 2]; print(ap(f, &v, 1)); print(ap(f, &v, 2)); }
+struct H { g: fn(usize) -> usize } fn a(i: usize) -> usize { let v = [0usize; 2]; v[i] } fn main() { let h = H { g: a }; print((h.g)(1)); print((h.g)(2)); }
+fn main() { let mut m = Map["a": 1, "b": 2]; m.remove("a"); print(m["b"]); print(m["a"]); }
+fn main() { let mut m = Map[1: 1]; let mut k = 1; if m.contains(k) { k = 2; print(m[k]); } }
+fn main() { let mut m = Map["ab": 1]; let s = "ab"; let mut t = s.to_string(); if m.contains(&t) { t.push('c'); print(m[&t]); } }
+fn cut(m: &mut Map<u64, u64>) { m.remove(1); } fn main() { let mut m = Map[1u64: 1u64]; print(m[1]); cut(&mut m); print(m[1]); }
+fn main() { let mut m = Map[1: 1, 2: 2]; let k = 2; for 0..2 |i| { print(m[k]); m.clear(); } }
+fn main() { let mut m = Map[1: 1, 2: 2]; for m.keys() |k| { m.remove(k); print(m[k]); } }
+fn main() { let mut m = Map[1: Map[1: 1]]; m[1].insert(2, 2); print(m[1][2]); print(m[2]); }
+fn main() { let mut m = Map[1: 250u8]; for 0..3 |_| { m[1] += 3; } print(m[1]); }
+fn main() { let mut m = Map[1: 0usize]; m.insert(1, 9); let v = [0; 3]; print(v[m[1]]); }
+fn main() { let m = Map[1: 9usize]; let v = [0; 3]; for &m |(_, x)| { print(v[x]); } }
+fn main() { let x = (2.0).sqrt() * 10000000000000000000000.0; print(x as i64); }
+fn main() { let mut a = 3u8; a -|= 5; print(a); let mut b = 200u8; b *|= 2; print(b); let v = [0; 3]; print(v[a as usize]); print(v[(b -| 250) as usize]); }
+@sealed struct R { n: u64 } struct W : R { k: u64 = 0, fn b(&mut self) { self.k += 1; } } fn main() { let mut v: Vec<R> = Vec[W { n: 1 }]; for &mut v |r| { if r |W w| { w.b(); w.k -= 10; } } }
+@sealed struct R { n: u64 } struct W : R { k: usize = 5 } fn main() { let v: Vec<R> = Vec[W { n: 1 }]; let a = [0; 3]; for &v |r| { if r |W w| { print(a[w.k]); } } }

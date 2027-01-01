@@ -131,7 +131,7 @@ impl<'a> Cx<'a> {
             ok[i] = r;
         }
         for ((slot, path), ids) in groups {
-            let Some(V::Arr(_, sh)) = now.env.get(&slot).and_then(|v| at_path(v, &path)) else { continue };
+            let Some(sh) = now.env.get(&slot).and_then(|v| at_path(v, &path)?.shape()) else { continue };
             nodes(&mut spread(sh), &mut 0, &mut |k, n| {
                 let mine: Vec<usize> = ids.iter().copied().filter(|i| matches!(&c[*i], Cand::Elem(_, _, j, ..) | Cand::Inner(_, _, j, ..) if *j == k)).collect();
                 match n {
@@ -206,7 +206,7 @@ impl<'a> Cx<'a> {
         }
     }
     fn node(&mut self, st: &mut St, slot: usize, path: &[usize], k: usize, f: &mut dyn FnMut(&mut Sh)) {
-        if let Some(V::Arr(_, sh)) = st.env.get_mut(&slot).and_then(|v| at_path_mut(v, path)) {
+        if let Some(sh) = st.env.get_mut(&slot).and_then(|v| at_path_mut(v, path)?.shape_mut()) {
             let mut s = spread(sh);
             nodes(&mut s, &mut 0, &mut |i, n| {
                 if i == k {
@@ -491,21 +491,24 @@ pub fn nodes(s: &mut Sh, k: &mut usize, f: &mut dyn FnMut(usize, &mut Sh)) {
 }
 
 /// この関数から呼ばれるかもしれない関数
-pub fn callees(p: &Program, h: &H) -> Vec<usize> {
-    fn walk(p: &Program, h: &H, out: &mut Vec<usize>) {
+pub fn callees(p: &Program, h: &H, values: &[usize]) -> Vec<usize> {
+    fn walk(p: &Program, h: &H, values: &[usize], out: &mut Vec<usize>) {
+        if let H::CallV(..) = h {
+            out.extend(values);
+        }
         out.extend(targets(p, h).unwrap_or_default());
         if let H::Lambda(k) = h {
-            walk(p, &p.lambdas[*k].body, out);
+            walk(p, &p.lambdas[*k].body, values, out);
         }
-        h.kids(&mut |h| walk(p, h, out));
+        h.kids(&mut |h| walk(p, h, values, out));
     }
     let mut out = vec![];
-    walk(p, h, &mut out);
+    walk(p, h, values, &mut out);
     out.sort();
     out.dedup();
     out
 }
-/// 値として渡される関数。どこから呼ばれるかわからない
+/// 値として渡される関数。変数に入った関数を呼ぶ所から、呼ばれるかもしれない
 pub fn escaped(p: &Program) -> Vec<usize> {
     fn walk(p: &Program, h: &H, out: &mut Vec<usize>) {
         if let H::FnVal(k) = h {
@@ -517,6 +520,14 @@ pub fn escaped(p: &Program) -> Vec<usize> {
     p.funcs.iter().for_each(|f| walk(p, &f.body, &mut out));
     p.lambdas.iter().for_each(|l| walk(p, &l.body, &mut out));
     out
+}
+/// 変数に入った関数を呼ぶとき、動くかもしれない関数。型が同じものだけ
+pub fn by_value(p: &Program, values: &[usize], t: &Ty) -> Vec<usize> {
+    let fits = |f: &FuncH| match strip(t) {
+        Ty::Fn(ps, r) => f.ret == **r && f.tys.len() >= ps.len() && f.tys.iter().zip(ps.iter()).all(|(a, b)| a == b) && f.tys[ps.len()..f.params.max(ps.len())].iter().all(|t| matches!(t, Ty::Int(_))),
+        _ => true,
+    };
+    values.iter().copied().filter(|f| fits(&p.funcs[*f])).collect()
 }
 /// 書き換えられる引数のうち、後の値を追えるもの
 pub fn outs(hit: &[(&H, usize)], tys: &[Ty]) -> Vec<(usize, usize, Vec<usize>)> {

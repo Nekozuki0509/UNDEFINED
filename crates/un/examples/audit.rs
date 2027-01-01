@@ -9,8 +9,8 @@ fn main() {
     let src = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
-    let Ok(p) = un::compile(&src) else { return println!("compile") };
-    let sites = un::prove::prove(&p);
+    let Ok(p) = un::load(&src) else { return println!("compile") };
+    let sites = un::prove::prove(&p).sites;
     let Err(e) = un::exec(&src, &input, &mut std::io::sink(), 256 << 20) else { return println!("ok") };
     println!("{}", audit::audit(&src, &sites, &e));
 }

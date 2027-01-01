@@ -62,15 +62,21 @@ pub struct Iter {
     /// 回数。終わりが決まっていなければ `None`
     pub len: Option<Lin>,
     kind: It,
+    /// Map か Set の変数を回すなら、その場所
+    map: Option<(usize, Vec<usize>)>,
 }
 enum It {
     Up(Lin),
     /// 終わりの手前から、下へ
     Down(Lin),
     Elem(Rc<Sh>),
-    Pad,
+    Pad(Rc<Sh>),
 }
 impl Iter {
+    /// `0..` のように、終わりが無いとわかっているか
+    pub fn endless(&self) -> bool {
+        self.len.is_none() && matches!(self.kind, It::Up(_))
+    }
     pub fn shape(&self) -> Sh {
         if let It::Elem(s) = &self.kind { (**s).clone() } else { Sh::Any(Ty::Never) }
     }
@@ -91,7 +97,7 @@ impl<'a> Cx<'a> {
         }
         let mut m = Mods::new();
         for b in parts {
-            mods(self.p, self.eff, &self.f.tys, b, &mut m);
+            mods(self.p, self.eff, self.f, b, &mut m);
         }
         let m = Rc::new(m);
         self.mods.insert(h, m.clone());
@@ -114,23 +120,26 @@ impl<'a> Cx<'a> {
         self.havoc(st, &m);
         (Some(sh), v)
     }
-    pub fn iter(&mut self, v: V) -> Iter {
-        match v {
-            V::Range(a, None, _) => Iter { len: None, kind: It::Up(a) },
+    pub fn iter(&mut self, v0: V) -> Iter {
+        match v0.clone() {
+            V::Range(a, None, _) => Iter { len: None, kind: It::Up(a), map: None },
             V::Range(a, Some(z), rev) => {
                 let n = self.add(&z, &a, -1);
-                Iter { len: Some(n), kind: if rev { It::Down(z) } else { It::Up(a) } }
+                Iter { len: Some(n), kind: if rev { It::Down(z) } else { It::Up(a) }, map: None }
             }
-            V::Arr(n, s) => Iter { len: Some(n), kind: It::Elem(s) },
-            V::Pad(_) => Iter { len: None, kind: It::Pad },
-            V::Any(t) => {
+            V::Arr(n, s) => Iter { len: Some(n), kind: It::Elem(s), map: None },
+            V::Pad(x) => Iter { len: None, kind: It::Pad(x.shape().cloned().unwrap_or_else(|| Rc::new(Sh::Any(Ty::Never)))), map: None },
+            V::Any(t) | V::Map(t, ..) => {
                 let e = match &t {
-                    Ty::Map(k, v) => Ty::Tup(vec![(**k).clone(), (**v).clone()]),
-                    t => Self::elem(t),
+                    Ty::Map(k, v) => {
+                        let sh = if let V::Map(_, _, s) = &v0 { (**s).clone() } else { Sh::Any((**v).clone()) };
+                        Sh::Tup(vec![Sh::Any((**k).clone()), sh])
+                    }
+                    t => Sh::Any(Self::elem(t)),
                 };
-                Iter { len: Some(self.fresh_len()), kind: It::Elem(Rc::new(Sh::Any(e))) }
+                Iter { len: Some(self.fresh_len()), kind: It::Elem(Rc::new(e)), map: None }
             }
-            _ => Iter { len: Some(self.fresh_len()), kind: It::Elem(Rc::new(Sh::Any(Ty::Never))) },
+            _ => Iter { len: Some(self.fresh_len()), kind: It::Elem(Rc::new(Sh::Any(Ty::Never))), map: None },
         }
     }
     fn item(&mut self, st: &mut St, it: &Iter, k: &Lin) -> V {
@@ -140,8 +149,7 @@ impl<'a> Cx<'a> {
                 let x = self.add(z, k, -1);
                 V::Int(self.plus(&x, -1))
             }
-            It::Elem(s) => self.one(st, s),
-            It::Pad => UNKNOWN,
+            It::Elem(s) | It::Pad(s) => self.one(st, s),
         }
     }
     /// どれか1つの要素。
@@ -172,7 +180,14 @@ impl<'a> Cx<'a> {
                         }
                         h => self.eval(st, h),
                     };
-                    its.push(self.iter(v));
+                    let mut it = self.iter(v);
+                    if let H::Read(p) | H::RefMut(p) = h
+                        && let Root::Slot(i, _) = p.root
+                        && lead(p).1 == p.proj.len()
+                    {
+                        it.map = Some((i, lead(p).0));
+                    }
+                    its.push(it);
                 }
                 vec![b]
             }
@@ -203,8 +218,8 @@ impl<'a> Cx<'a> {
                 changed |= head.invs.len() != old;
                 for ((i, path), sh) in &mut head.shapes {
                     let old = sh.clone();
-                    match b.env.get(i).and_then(|v| at_path(v, path)) {
-                        Some(V::Arr(_, e)) => self.join_sh(b, sh, e),
+                    match b.env.get(i).and_then(|v| at_path(v, path)?.shape()) {
+                        Some(e) => self.join_sh(b, sh, e),
                         _ => lose(sh),
                     }
                     changed |= old != *sh;
@@ -399,7 +414,7 @@ impl<'a> Cx<'a> {
         self.havoc(&mut st, &h.mods);
         for ((i, path), sh) in &h.shapes {
             if let Some(v) = st.env.get_mut(i)
-                && let Some(V::Arr(_, s)) = at_path_mut(v, path)
+                && let Some(s) = at_path_mut(v, path).and_then(V::shape_mut)
             {
                 *s = Rc::new(sh.clone());
             }
@@ -444,12 +459,27 @@ impl<'a> Cx<'a> {
             H::For(_, p, body, _) => {
                 // 一番短いもので止まる
                 let more: Vec<F> = its.iter().filter_map(|i| i.len.as_ref()).map(|n| self.lt(k, n)).collect();
-                let more = if more.is_empty() && its.iter().any(|i| matches!(i.kind, It::Pad)) { self.flag() } else { F::and(more) };
+                let more = if more.is_empty() && its.iter().any(|i| matches!(i.kind, It::Pad(_))) { self.flag() } else { F::and(more) };
                 let mut out = st.clone();
                 out.assume(more.not());
                 exits.push((out, unit_v()));
                 st.assume(more);
                 let mut v: Vec<V> = its.iter().map(|i| self.item(&mut st, i, k)).collect();
+                let mods = self.mods[&(h as *const H)].clone();
+                for (i, x) in its.iter().zip(&v) {
+                    // 回している間に消さなければ、今のキーは入っている
+                    let Some((slot, path)) = &i.map else { continue };
+                    if mods.iter().any(|m| m.0 == *slot && m.2 >= How::Len) {
+                        continue;
+                    }
+                    if let Some(V::Map(t, keys, _)) = st.env.get_mut(slot).and_then(|v| at_path_mut(v, path)) {
+                        let key = match (x, &*t) {
+                            (V::Tup(x), Ty::Map(..)) => &x[0],
+                            (x, _) => x,
+                        };
+                        Rc::make_mut(keys).extend(key_id(&H::Continue(0), key).map(|k| (k, F::True)));
+                    }
+                }
                 let v = if v.len() == 1 { v.pop().unwrap() } else { V::Tup(Rc::new(v)) };
                 self.pat(&mut st, p, v);
                 body
@@ -483,7 +513,7 @@ pub fn cells(v: &V, at: Cell, deep: usize, f: &mut dyn FnMut(Cell, &Lin)) {
 }
 pub fn arrays(v: &V, path: Vec<usize>, deep: usize, f: &mut dyn FnMut(Vec<usize>, &Sh)) {
     match v {
-        V::Arr(_, s) => f(path, s),
+        V::Arr(_, s) | V::Map(_, _, s) => f(path, s),
         V::Tup(x) | V::Obj(_, x) if deep > 0 => {
             for (i, v) in x.iter().enumerate() {
                 let mut p = path.clone();
