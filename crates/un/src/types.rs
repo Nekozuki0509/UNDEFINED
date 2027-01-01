@@ -35,6 +35,14 @@ pub enum Ty {
     Range(Rc<Ty>),
     /// `xs.pad(0)`。`for` で回すだけの並び
     Pad(Rc<Ty>),
+    /// struct と enum。番号は宣言の順
+    Adt(usize),
+    /// `dyn Animal`。子ならどれでも入る
+    Dyn(usize),
+    /// `dyn Show`。trait を持つ型ならどれでも入る
+    DynT(usize),
+    /// 名前の順に並べてあるので、`A | B` と `B | A` は等しい
+    Union(Rc<Vec<Ty>>),
     /// `return` などの、値が来ないもの
     Never,
     /// まだ決まっていない型
@@ -92,6 +100,10 @@ pub fn str_ref() -> Ty {
 #[derive(Default)]
 pub struct Infer {
     t: Vec<Option<Ty>>,
+    /// 型と trait の名前、そのまま複製できる型か
+    pub names: Vec<String>,
+    pub traits: Vec<String>,
+    pub copy_adt: Vec<bool>,
 }
 
 impl Infer {
@@ -176,6 +188,8 @@ impl Infer {
             Ty::Int(_) | Ty::Math | Ty::IVar(_) | Ty::F64 | Ty::Bool | Ty::Char | Ty::Ref(_) | Ty::Range(_) | Ty::Never => Some(true),
             Ty::Tup(v) => v.iter().try_fold(true, |a, t| Some(a & self.copy(t)?)),
             Ty::Opt(t) => self.copy(&t),
+            Ty::Adt(i) => Some(self.copy_adt[i]),
+            Ty::Union(v) => v.iter().try_fold(true, |a, t| Some(a & self.copy(t)?)),
             Ty::Var(_) => None,
             _ => Some(false),
         }
@@ -200,6 +214,10 @@ impl Infer {
             Ty::Mut(t) => format!("&mut {}", self.show(&t)),
             Ty::Range(t) => format!("{} の範囲", self.show(&t)),
             Ty::Pad(t) => format!("{} の並び", self.show(&t)),
+            Ty::Adt(i) => self.names[i].clone(),
+            Ty::Dyn(i) => format!("dyn {}", self.names[i]),
+            Ty::DynT(i) => format!("dyn {}", self.traits[i]),
+            Ty::Union(v) => v.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(" | "),
             Ty::Never => "!".into(),
             Ty::Var(_) => "_".into(),
             Ty::IVar(_) => "整数".into(),

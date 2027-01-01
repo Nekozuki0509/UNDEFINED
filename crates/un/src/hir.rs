@@ -4,6 +4,8 @@
 use crate::ast::Op;
 use crate::diag::Span;
 use crate::run::Value;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// 検査が終わってから決まる型への参照。`Program::ints` などの番号。
 pub type TyId = usize;
@@ -43,6 +45,16 @@ pub enum H {
     /// 中で失敗したら、代わりを使う
     Else(Box<H>, Box<H>),
     Tup(Vec<H>),
+    /// 値を作る。フィールドの番号と値を、書いた順に並べる
+    Obj(Rc<Con>, Vec<(usize, H)>),
+    /// 実行時の型を見て、呼ぶ関数を選ぶ。1つ目はメソッドの番号
+    Virt(usize, Vec<H>, Span),
+    /// union の中身を取り出す。違う型なら失敗
+    Case(Box<H>, usize, Span),
+    /// 子の型として見る。違えば失敗。最後は型の名前
+    Down(Box<H>, Vec<usize>, Span, String),
+    /// `filter(|x| ..)` など
+    Hof(F, Box<H>, PatH, Box<H>, Span),
     List(Vec<H>),
     Fill(Box<H>, Box<H>, Span),
     FillFn(usize, Box<H>, Box<H>, Span),
@@ -103,6 +115,37 @@ pub enum PatH {
     Some(Box<PatH>),
     None,
     Or(Vec<PatH>),
+    /// この中のどれかの型なら、値を全体として中のパターンに当てる
+    Is(Vec<usize>, Box<PatH>),
+    /// この中のどれかの型なら、フィールドを当てる
+    Obj(Vec<usize>, Vec<(usize, PatH)>),
+}
+
+/// 値の作り方。struct は1つ、enum は値ごと、union は中に入る型ごとに1つ。
+#[derive(Debug)]
+pub struct Con {
+    pub id: usize,
+    /// 型の番号。union なら使わない
+    pub adt: usize,
+    pub name: String,
+    pub shape: Shape,
+}
+#[derive(Debug)]
+pub enum Shape {
+    Named(Vec<String>),
+    Tuple,
+    Unit,
+    /// union の包み。表示や比較では中身だけが見える
+    Case,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum F {
+    Filter,
+    Map,
+    Any,
+    All,
+    Position,
 }
 
 /// `read` の型。
@@ -188,4 +231,6 @@ pub struct Program {
     pub ints: Vec<Option<(IntRange, String)>>,
     /// `TyId` から、複製できる型かどうか
     pub copy: Vec<bool>,
+    /// 型ごとの、メソッドの番号から関数の番号
+    pub vts: Vec<HashMap<usize, usize>>,
 }

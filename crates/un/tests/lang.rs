@@ -22,7 +22,8 @@ fn ng(file: &str, at_check: bool) {
     let mut bad = vec![];
     for l in std::fs::read_to_string(path).unwrap().lines().filter(|l| !l.starts_with("//")) {
         let (code, want) = l.split_once("  //! ").expect("`//! ` がありません");
-        let src = format!("fn main() {{\n{code}\n}}\n");
+        // main を書いていない例は、main の中身だけを書いたもの
+        let src = if code.contains("fn main()") { code.to_string() } else { format!("fn main() {{\n{code}\n}}\n") };
         let checked = un::compile(&src).is_err();
         let e = common::run(&src, "").1.unwrap_or_default();
         if checked != at_check || !e.contains(want) {
@@ -35,6 +36,7 @@ fn ng(file: &str, at_check: bool) {
 #[test]
 fn ng_check() {
     ng("check.txt", true);
+    ng("types.txt", true);
 }
 
 #[test]

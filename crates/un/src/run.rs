@@ -20,6 +20,8 @@ pub enum Value {
     Str(Rc<String>),
     Arr(Rc<VecDeque<Value>>),
     Tup(Rc<Vec<Value>>),
+    /// struct、enum、union の値。どの型かを自分で持っている
+    Obj(Rc<Con>, Rc<Vec<Value>>),
     None,
     Some(Rc<Value>),
     /// 始まり、終わり(無ければ終わらない)、逆順か
@@ -59,6 +61,23 @@ impl Value {
     fn arr_mut(&mut self) -> &mut VecDeque<Value> {
         if let Value::Arr(a) = self { Rc::make_mut(a) } else { unreachable!("配列のはず: {self:?}") }
     }
+    /// 道を1つ進む。組や struct のフィールド、配列の要素、`Some` の中身
+    fn step(&self, i: usize) -> Option<&Value> {
+        match self {
+            Value::Tup(t) | Value::Obj(_, t) => t.get(i),
+            Value::Arr(a) => a.get(i),
+            Value::Some(x) => Some(x),
+            _ => None,
+        }
+    }
+    fn step_mut(&mut self, i: usize) -> Option<&mut Value> {
+        match self {
+            Value::Tup(t) | Value::Obj(_, t) => Rc::make_mut(t).get_mut(i),
+            Value::Arr(a) => Rc::make_mut(a).get_mut(i),
+            Value::Some(x) => Some(Rc::make_mut(x)),
+            _ => None,
+        }
+    }
     fn opt(v: Option<Value>) -> Value {
         v.map_or(Value::None, |v| Value::Some(Rc::new(v)))
     }
@@ -72,6 +91,7 @@ impl Value {
             (Str(a), Str(b)) => a.cmp(b),
             (Arr(a), Arr(b)) => lex_cmp(a.iter(), b.iter()),
             (Tup(a), Tup(b)) => lex_cmp(a.iter(), b.iter()),
+            (Obj(c, a), Obj(d, b)) => c.id.cmp(&d.id).then_with(|| lex_cmp(a.iter(), b.iter())),
             (None, None) => Ordering::Equal,
             (None, Some(_)) => Ordering::Less,
             (Some(_), None) => Ordering::Greater,
@@ -118,6 +138,23 @@ impl std::fmt::Display for Value {
                 list(f, &mut a.iter())?;
                 write!(f, ")")
             }
+            Value::Obj(c, a) => match &c.shape {
+                Shape::Case => write!(f, "{}", a[0]),
+                Shape::Unit => write!(f, "{}", c.name),
+                Shape::Tuple => {
+                    write!(f, "{}(", c.name)?;
+                    list(f, &mut a.iter())?;
+                    write!(f, ")")
+                }
+                Shape::Named(ns) if ns.is_empty() => write!(f, "{} {{}}", c.name),
+                Shape::Named(ns) => {
+                    write!(f, "{} {{ ", c.name)?;
+                    for (i, (n, x)) in ns.iter().zip(a.iter()).enumerate() {
+                        write!(f, "{}{n}: {x}", if i > 0 { ", " } else { "" })?;
+                    }
+                    write!(f, " }}")
+                }
+            },
             Value::None => write!(f, "None"),
             Value::Some(x) => write!(f, "Some({x})"),
             Value::Range(a, b, _) => write!(f, "{a}..{}", b.map_or(String::new(), |b| b.to_string())),
@@ -228,16 +265,10 @@ impl Vm<'_> {
         let (at, path, spans) = self.resolve(p)?;
         let mut v = &mut self.stack[at];
         for (i, s) in path.into_iter().zip(spans) {
-            v = match v {
-                Value::Tup(t) => &mut Rc::make_mut(t)[i],
-                Value::Arr(a) => {
-                    let n = a.len();
-                    match Rc::make_mut(a).get_mut(i) {
-                        Some(v) => v,
-                        None => return out_of_range(i, n, s),
-                    }
-                }
-                _ => unreachable!("場所をたどれない"),
+            let len = if let Value::Arr(a) = v { Some(a.len()) } else { None };
+            v = match v.step_mut(i) {
+                Some(v) => v,
+                None => return lost(i, len, s),
             };
         }
         Ok(f(v))
@@ -248,9 +279,9 @@ impl Vm<'_> {
             let mut v = self.eval(h)?;
             for x in &p.proj {
                 v = match x {
-                    Proj::Field(i) => match &v {
-                        Value::Tup(t) => t[*i].clone(),
-                        _ => unreachable!(),
+                    Proj::Field(i) => match v.step(*i) {
+                        Some(v) => v.clone(),
+                        None => return lost(*i, None, Span::default()),
                     },
                     Proj::Index(h, s) => {
                         let i = self.eval(h)?.int();
@@ -284,9 +315,11 @@ impl Vm<'_> {
         for (x, i) in p.proj.iter().zip(idx) {
             v = self.follow(v, span)?;
             v = match (x, v) {
-                (Proj::Field(i), Value::Tup(t)) => &t[*i],
+                (Proj::Field(i), v) => match v.step(*i) {
+                    Some(v) => v,
+                    None => return lost(*i, None, span),
+                },
                 (Proj::Index(_, s), v) => at(v, i, *s)?,
-                _ => unreachable!("場所をたどれない"),
             };
         }
         Ok(f(self.follow(v, span)?))
@@ -296,9 +329,11 @@ impl Vm<'_> {
         let mut v = &self.stack[r.0];
         for i in &r.1 {
             v = match v {
-                Value::Tup(t) => &t[*i],
                 Value::Arr(_) => at(v, *i as i128, span)?,
-                _ => return moved(span),
+                v => match v.step(*i) {
+                    Some(v) => v,
+                    None => return lost(*i, None, span),
+                },
             };
         }
         Ok(v)
@@ -329,8 +364,11 @@ impl Vm<'_> {
                 let mut v = &self.stack[at];
                 for (i, s) in path.iter().zip(spans) {
                     v = match v {
-                        Value::Tup(t) => &t[*i],
-                        v => self::at(v, *i as i128, s)?,
+                        Value::Arr(_) => self::at(v, *i as i128, s)?,
+                        v => match v.step(*i) {
+                            Some(v) => v,
+                            None => return lost(*i, None, s),
+                        },
                     };
                 }
                 Value::Ref(Rc::new((at, path)))
@@ -401,7 +439,7 @@ impl Vm<'_> {
                 let n = wrap(self.eval(a)?.int(), r);
                 // 128ビットの型の、まだ扱えない部分
                 if n < r.lo || n > r.hi {
-                    return fail(*span, format!("結果が {} に収まりません。段階1の u128 は半分までです", self.p.ints[*t].as_ref().unwrap().1));
+                    return fail(*span, format!("結果が {} に収まりません。今の u128 は半分までです", self.p.ints[*t].as_ref().unwrap().1));
                 }
                 Value::Int(n)
             }
@@ -438,6 +476,65 @@ impl Vm<'_> {
                 r => r?,
             },
             H::Tup(v) => Value::Tup(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
+            H::Obj(c, v) => {
+                let mut f = vec![Value::Moved; v.len()];
+                for (i, h) in v {
+                    f[*i] = self.eval(h)?;
+                }
+                Value::Obj(c.clone(), Rc::new(f))
+            }
+            H::Virt(sel, v, span) => {
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
+                }
+                let f = match self.follow(&a[0], *span)? {
+                    Value::Obj(c, _) => self.p.vts[c.adt][sel],
+                    Value::Moved => return moved(*span),
+                    v => unreachable!("メソッドを持たない値: {v:?}"),
+                };
+                self.call(f, a, *span)?
+            }
+            H::Case(a, id, span) => match self.eval(a)? {
+                Value::Obj(c, f) if c.id == *id => f[0].clone(),
+                v => return fail(*span, format!("別の型の値 {v} が入っています")),
+            },
+            H::Down(a, ids, span, name) => {
+                let v = self.eval(a)?;
+                match self.follow(&v, *span)? {
+                    Value::Obj(c, _) if ids.contains(&c.id) => {}
+                    w => return fail(*span, format!("{w} は {name} ではありません")),
+                }
+                v
+            }
+            H::Hof(f, a, p, body, span) => {
+                let xs = self.eval(a)?;
+                let n = count(&xs);
+                if n.is_none() && matches!(f, F::Filter | F::Map | F::All) {
+                    return fail(*span, "終わりの無い範囲なので、止まりません".into());
+                }
+                let (mut out, mut k) = (VecDeque::new(), 0);
+                while n.is_none_or(|n| k < n) {
+                    let x = nth(&xs, k);
+                    self.bind(p, &x);
+                    let r = self.eval(body)?;
+                    match f {
+                        F::Map => out.push_back(r),
+                        F::Filter if r.bool() => out.push_back(x),
+                        F::Any if r.bool() => return Ok(Value::Bool(true)),
+                        F::All if !r.bool() => return Ok(Value::Bool(false)),
+                        F::Position if r.bool() => return Ok(Value::opt(Some(Value::Int(k)))),
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                match f {
+                    F::Map | F::Filter => Value::Arr(Rc::new(out)),
+                    F::Any => Value::Bool(false),
+                    F::All => Value::Bool(true),
+                    F::Position => Value::None,
+                }
+            }
             H::List(v) => Value::Arr(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
             H::Fill(v, n, span) => {
                 let v = self.eval(v)?;
@@ -638,6 +735,11 @@ impl Vm<'_> {
         match (opt, v) {
             (false, v) => self.bind(p, &v),
             (true, Value::Some(v)) => self.bind(p, &v),
+            // `&mut` の Option なら、中身への参照を渡す
+            (true, Value::Ref(r)) => match self.follow(&Value::Ref(r.clone()), Span::default()) {
+                Ok(Value::Some(_)) => self.bind(p, &kid(&r, 0)),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -650,12 +752,38 @@ impl Vm<'_> {
                 self.stack[at] = v.clone();
                 true
             }
+            (PatH::Or(ps), v) => ps.iter().any(|p| self.bind(p, v)),
+            // `&mut` の先を見て当て、中身も `&mut` として渡す
+            (p, Value::Ref(r)) => match self.follow(v, Span::default()) {
+                Ok(d) => {
+                    let (d, r) = (d.clone(), r.clone());
+                    self.bind_in(p, &d, Some(&r))
+                }
+                Err(_) => false,
+            },
+            (p, v) => self.bind_in(p, v, None),
+        }
+    }
+    /// 中身のあるパターン。`r` があれば、`v` はその参照の先
+    fn bind_in(&mut self, p: &PatH, v: &Value, r: Option<&(usize, Vec<usize>)>) -> bool {
+        let sub = |s: &mut Self, p: &PatH, i: usize, x: &Value| match r {
+            Some(r) => s.bind(p, &kid(r, i)),
+            None => s.bind(p, x),
+        };
+        match (p, v) {
             (PatH::Lit(x), v) => x.cmp(v) == Ordering::Equal,
             (PatH::Range(a, z), Value::Int(n)) => (a..=z).contains(&n),
-            (PatH::Tup(ps), Value::Tup(vs)) => ps.iter().zip(vs.iter()).all(|(p, v)| self.bind(p, v)),
-            (PatH::Some(p), Value::Some(v)) => self.bind(p, v),
+            (PatH::Tup(ps), Value::Tup(vs)) => ps.iter().zip(vs.iter()).enumerate().all(|(i, (p, v))| sub(self, p, i, v)),
+            (PatH::Some(p), Value::Some(v)) => sub(self, p, 0, v),
             (PatH::None, Value::None) => true,
-            (PatH::Or(ps), v) => ps.iter().any(|p| self.bind(p, v)),
+            (PatH::Is(ids, p), Value::Obj(c, _)) => {
+                ids.contains(&c.id)
+                    && match r {
+                        Some(r) => self.bind(p, &Value::Ref(Rc::new(r.clone()))),
+                        None => self.bind(p, v),
+                    }
+            }
+            (PatH::Obj(ids, ps), Value::Obj(c, f)) => ids.contains(&c.id) && ps.iter().all(|(i, p)| sub(self, p, *i, &f[*i])),
             _ => false,
         }
     }
@@ -872,6 +1000,19 @@ impl Vm<'_> {
     }
 }
 
+/// 参照の先の、さらに中の1つへの参照
+fn kid(r: &(usize, Vec<usize>), i: usize) -> Value {
+    let mut path = r.1.clone();
+    path.push(i);
+    Value::Ref(Rc::new((r.0, path)))
+}
+/// 場所をたどれなかったとき。配列なら長さが付く
+fn lost<X>(i: usize, len: Option<usize>, span: Span) -> Result<X, Ctl> {
+    match len {
+        Some(n) => out_of_range(i, n, span),
+        None => fail(span, "参照の先の値が、別のものに変わっています".into()),
+    }
+}
 fn moved<X>(span: Span) -> Result<X, Ctl> {
     Err(Ctl::Panic(Box::new(Error {
         span,
@@ -922,9 +1063,7 @@ fn nth(v: &Value, k: i128) -> Value {
         Value::Arr(a) => a[k as usize].clone(),
         // `&mut xs` は、要素への参照を渡す
         Value::Ref(r) => {
-            let mut path = r.1.clone();
-            path.push(k as usize);
-            Value::Ref(Rc::new((r.0, path)))
+            kid(r, k as usize)
         }
         Value::Range(a, _, false) => Value::Int(a + k),
         Value::Range(_, z, true) => Value::Int(z.expect("終わりの無い範囲の rev") - 1 - k),

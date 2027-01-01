@@ -1,6 +1,6 @@
-//! UNDEFINED 言語の段階1。整数・配列・文字列・分岐・ループ・関数を、木のまま実行する。
+//! UNDEFINED 言語。段階2までの、関数・配列・struct・enum・継承・trait を、木のまま実行する。
 //!
-//! 読む順番: `lex` → `ast` → `parse` → `types` → `hir` → `check` → `run`
+//! 読む順番: `lex` → `ast` → `parse` → `types` → `hir` → `check` (と `check/adt`) → `run`
 
 pub mod ast;
 pub mod check;

@@ -1,0 +1,84 @@
+// struct、継承、trait
+struct User {
+    name: String,
+    age: u8 = 0,
+    const LIMIT: u8 = 120;
+
+    fn new(name: String) -> Self { Self { name } }
+    fn greet(&self) { print("{self.name}です"); }
+    fn rename(&mut self, name: String) { self.name = name; }
+    fn into_name(self) -> String { self.name.clone() }
+}
+
+struct Animal {
+    name: String,
+    fn cry(&self) -> String { "..." }
+    @final fn intro(&self) { print("{self.name}: {self.cry()}"); }
+}
+struct Dog : Animal {
+    breed: String,
+    @override fn cry(&self) -> String { "ワン" }
+}
+struct Puppy : Dog {
+    @override fn cry(&self) -> String { super.cry() ++ "(小)" }
+}
+
+trait Show {
+    fn show(&self) -> String;
+    fn twice(&self) -> String { self.show() ++ self.show() }
+}
+trait Cry { fn cry(&self) -> String; }
+struct Point has Show, Add {
+    x: i64,
+    y: i64,
+    @override fn show(&self) -> String { "({self.x}, {self.y})" }
+    @override fn add(&self, o: &Point) -> Point { Point { x: self.x + o.x, y: self.y + o.y } }
+}
+impl Show for Animal { fn show(&self) -> String { self.name.clone() } }
+impl Show for Puppy { fn show(&self) -> String { "子犬の{self.name}" } }
+impl Cry for Dog { fn cry(&self) -> String { "くーん" } }
+
+// 本体の無いものは、子で書く
+struct Shape {
+    fn area(&self) -> f64;
+    fn show_area(&self) { print("面積 {self.area()}"); }
+}
+struct Rect : Shape {
+    w: f64,
+    h: f64,
+    @override fn area(&self) -> f64 { self.w * self.h }
+}
+
+const GREETING: &str = "やあ";
+
+fn intro(a: &dyn Animal) { a.intro(); }
+fn shown(a: &dyn Show) -> String { a.twice() }
+
+fn main() {
+    let mut u = User::new("太郎");
+    u.rename("次郎");
+    u.greet();  //> 次郎です
+    u.age += 1;
+    let v = User { name: "三郎", age: 20 };
+    let w = User { age: 30, ..v };
+    print(u, w.age, User::LIMIT, GREETING);  //> User { name: 次郎, age: 1 } 30 120 やあ
+    print(w.into_name(), User::new("花").name);  //> 三郎 花
+
+    let d = Dog { name: "ポチ", breed: "柴" };
+    d.intro();  //> ポチ: ワン
+    intro(&d);  //> ポチ: ワン
+    let p = Puppy { ..Animal { name: "コロ" }, breed: "柴" };
+    p.intro();  //> コロ: ワン(小)
+    // 同じ名前なら、本体に書いたものが優先。どちらのものかも書ける
+    print(d.cry(), d.Animal::cry(), d.Cry::cry());  //> ワン ワン くーん
+    print(d.show(), p.show(), p.twice(), shown(&d));  //> ポチ 子犬のコロ 子犬のコロ子犬のコロ ポチポチ
+
+    let a: dyn Animal = Dog { name: "ハチ", breed: "秋田" };
+    let zoo: Vec<dyn Animal> = Vec[a, Animal { name: "?" }];
+    for &zoo |x| { print(x.show(), x.cry(), x is Dog); }
+    //> ハチ ワン true
+    //> ? ... false
+    let q = Point { x: 1, y: 2 } + Point { x: 10, y: 20 };
+    print(q.show(), q == Point { x: 11, y: 22 });  //> (11, 22) true
+    Rect { w: 2.0, h: 1.5 }.show_area();  //> 面積 3
+}

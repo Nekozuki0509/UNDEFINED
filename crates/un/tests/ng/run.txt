@@ -18,3 +18,9 @@ let o = Some(Vec[1]); o match { Some(v) => print(v), None => {} } print(o);  //!
 let mut v = Vec[1, 2]; for &mut v |x| { v.clear(); x += 1; }  //! 長さは 0、添字は 0
 print(!0usize as isize);  //! 結果の 18446744073709551615 が isize に収まりません
 print(-1 as% u128);  //! u128 に収まりません
+fn f(x: u64 | String) -> u64 { x as u64 } fn main() { print(f("a")); }  //! 別の型の値 a が入っています
+@sealed struct R { } struct X : R { } struct Y : R { } fn f(r: &R) -> u64 { let x = r as X; 1 } fn main() { f(&Y { }); }  //! Y {} は X ではありません
+struct A { v: [u8; 2] } fn main() { A { v: [1] }; }  //! 長さ 2 の配列のはずですが
+struct A { x: u8 } fn main() { let mut a = A { x: 255 }; a.x += 1; }  //! 結果の 256 が u8 に収まりません
+struct A { s: String } fn g(a: A) { } fn main() { let a = A { s: "x" }; g(a); print(a.s); }  //! もう別の所へ移動しています
+enum E { A(u64), B } fn main() { let mut e = E::A(1); let mut v = Vec[1]; &mut e match { .A(x) => { e = .B; x += 1; } else => {} } }  //! 別のものに変わっています
