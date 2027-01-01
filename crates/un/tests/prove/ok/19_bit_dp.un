@@ -1,0 +1,11 @@
+fn main() {
+    read { n: usize<1..=16>, c: [u64<0..=1000000>; n] };
+    let mut dp = [!0u64; 1 << n];
+    dp[0] = 0;
+    for 0..1 << n |s| {
+        for 0..n |i| {
+            if s >> i & 1 == 0 { dp[s | 1 << i] = min(dp[s | 1 << i], dp[s] +| c[i]); }
+        }
+    }
+    print(dp[(1 << n) - 1]);
+}

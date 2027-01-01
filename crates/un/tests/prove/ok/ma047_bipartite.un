@@ -1,0 +1,21 @@
+fn main() {
+    read { n: usize<1..=100000>, m: usize<0..=100000>, e: [(usize<1..=n>, usize<1..=n>); m] };
+    let mut g = [Vec::new<usize>(); n + 1];
+    for e |(a, b)| { g[a].push(b); g[b].push(a); }
+    let mut d = [-1i64; n + 1];
+    let mut q = Vec::new<usize>();
+    for 1..=n |s| {
+        if d[s] != -1 { continue; }
+        d[s] = 0;
+        q.push(s);
+        while q.pop_front() |pos| {
+            for &g[pos] |i| {
+                if d[i] == -1 {
+                    d[i] = 1 - d[pos];
+                    q.push(i);
+                } else if d[i] == d[pos] { print(0); return; }
+            }
+        }
+    }
+    print(1);
+}

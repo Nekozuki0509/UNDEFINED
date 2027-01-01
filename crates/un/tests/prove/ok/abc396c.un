@@ -1,0 +1,17 @@
+fn main() {
+    read { n: usize<1..=200000>, m: usize<1..=200000>, mut b: [i64<-1000000000..=1000000000>; n], mut w: [i64<-1000000000..=1000000000>; m] };
+    b.sort(); b.reverse();
+    w.sort(); w.reverse();
+    let mut ans = 0i64;
+    for 0..w.len |i| {
+        if b.len - 1 < i { break; }
+        if b[i] > 0 && w[i] > 0 || b[i] + w[i] > 0 {
+            ans += b[i];
+            ans += w[i];
+        }
+    }
+    for w.len..b.len |i| {
+        if b[i] > 0 { ans += b[i]; } else { break; }
+    }
+    print(ans);
+}

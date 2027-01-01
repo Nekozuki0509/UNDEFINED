@@ -8,6 +8,7 @@
 cargo build --release
 echo "3 1 2 3" | ./target/release/un run crates/un/tests/atcoder/tessoku-book-a24.un
 ./target/release/un check crates/un/tests/ok/flow.un   # 実行せずに型だけ調べる
+./target/release/un prove crates/un/tests/prove/ok/04_lcs.un   # 範囲外や桁あふれが起きないことを、どこまで示せるか (試験中)
 cargo test --release
 ```
 
@@ -37,13 +38,14 @@ cargo test --release
 | `check/inst.rs` | 型の引数ごとに、関数と型を作る |
 | `check/func.rs` | 関数の値、`Map`、`Set` |
 | `run.rs` | その木をたどって実行する |
+| `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを示す。`solve.rs` が自作の証明器 |
 | `diag.rs` | エラーの表示 |
 
 ## 段階
 
 1. 整数・配列・文字列・分岐・ループ・関数
-2. `struct`、enum、union、継承、trait、型の引数 ← 今ここ
-3. 範囲や添字の証明
+2. `struct`、enum、union、継承、trait、型の引数
+3. 範囲や添字の証明 ← 今ここ (関数1つの中まで。まだエラーにはしない)
 4. エラーと副作用の推論
 5. 借用と線形型
 6. 機械語の出力

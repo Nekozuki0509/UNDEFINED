@@ -114,7 +114,8 @@ impl Checker {
             let k = self.targs.iter().position(|t| *t == Ty::Rt(i));
             let p = k.map(|k| self.tps[k].clone());
             self.inf.rts.insert(i, p.as_ref().map_or("?".into(), |p| p.name.clone()));
-            self.vars.push(Var { ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false });
+            let name = p.as_ref().map_or(String::new(), |p| p.name.clone());
+            self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false });
         }
         let mut pre = vec![];
         for (k, (_, m, t)) in f.params.iter().enumerate() {
@@ -131,7 +132,16 @@ impl Checker {
         let h = self.body_to(body, &r)?;
         pre.push(if let Some(t) = &f.ret { self.ranged(t, h)? } else { h });
         self.finish(mark, decl)?;
-        Ok(FuncH { name: f.name.clone(), slots: self.vars.len(), params: ps.len() + nums, body: H::Block(pre) })
+        Ok(FuncH {
+            name: f.name.clone(),
+            slots: self.vars.len(),
+            params: ps.len() + nums,
+            tys: self.vars.iter().map(|v| self.inf.full(&v.ty)).collect(),
+            names: self.vars.iter().map(|v| v.name.clone()).collect(),
+            ret: self.inf.full(&r),
+            pre: pre.len() - 1,
+            body: H::Block(pre),
+        })
     }
     /// 関数の本体を、戻り値の型に合わせて読む。
     fn body_to(&mut self, body: &Block, r: &Ty) -> Res<H> {
