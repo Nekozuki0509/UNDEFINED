@@ -1,0 +1,6 @@
+fn main() {
+    read { n: usize<1..=200000>, a: [usize<0..=1000000>; n] };
+    let mut c = [0u64; 1000001];
+    for a |x| { c[x] += 1; }
+    print(c[0]);
+}

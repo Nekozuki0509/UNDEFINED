@@ -1,0 +1,11 @@
+fn main() {
+    read { n: usize<1..=100000>, m: usize<1..=100000>, a: [u64; n], b: [u64; m] };
+    let mut i = 0usize;
+    let mut j = 0usize;
+    let mut out = Vec::new<u64>();
+    while i < n || j < m {
+        if j == m || i < n && a[i] <= b[j] { out.push(a[i]); i += 1; }
+        else { out.push(b[j]); j += 1; }
+    }
+    print(out[0]);
+}

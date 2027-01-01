@@ -1,0 +1,16 @@
+fn main() {
+    read { n: usize<1..=100>, c: [[u8; n]; n] };
+    for c |row| {
+        let x = row[0];
+        let mut flag = true;
+        for row |v| { if v != x { flag = false; break; } }
+        if flag { print(1); return; }
+    }
+    for 0..n |j| {
+        let x = c[0][j];
+        let mut flag = true;
+        for 0..n |i| { if c[i][j] != x { flag = false; break; } }
+        if flag { print(1); return; }
+    }
+    print(0);
+}

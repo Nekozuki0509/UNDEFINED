@@ -1,0 +1,18 @@
+fn find(parent: &mut [usize], x: usize) -> usize {
+    let mut r = x;
+    while parent[r] != r {
+        parent[r] = parent[parent[r]];
+        r = parent[r];
+    }
+    r
+}
+fn main() {
+    read { n: usize<1..=200000>, m: usize, e: [(usize<0..n>, usize<0..n>); m] };
+    let mut parent = [0usize; n];
+    for 0..n |i| { parent[i] = i + 1; }
+    for e |(a, b)| {
+        let x = find(&mut parent, a);
+        let y = find(&mut parent, b);
+        parent[x] = y;
+    }
+}

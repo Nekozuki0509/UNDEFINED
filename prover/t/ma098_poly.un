@@ -1,0 +1,12 @@
+fn main() {
+    read { n: usize<3..=100000>, v: [(i64<-1000000000..=1000000000>, i64<-1000000000..=1000000000>); n], px: i64<-1000000000..=1000000000>, py: i64<-1000000000..=1000000000> };
+    let mut now = 0usize;
+    for 0..n |i| {
+        let mut f = (v[i].0 - px, v[i].1 - py);
+        let mut s = (v[(i + 1) % n].0 - px, v[(i + 1) % n].1 - py);
+        if s.1 < f.1 { let t = f; f = s; s = t; }
+        if f.1 <= 0 && 0 < s.1 && f.0 * s.1 - s.0 * f.1 < 0 { now = 1 - now; }
+    }
+    let names = [0u8; 2];
+    print(names[now]);
+}

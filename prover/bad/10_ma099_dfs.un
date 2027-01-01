@@ -1,0 +1,21 @@
+fn dfs(pos: usize, visited: &mut [bool], g: &[Vec<usize>], dp: &mut [u64]) {
+    visited[pos] = true;
+    dp[pos] = 1;
+    for g[pos] |i| {
+        if !visited[i] {
+            dfs(i, &mut visited, &g, &mut dp);
+            dp[pos] += dp[i];
+        }
+    }
+}
+fn main() {
+    read { n: usize<2..=100000>, e: [(usize<0..n>, usize<0..n>); n - 1] };
+    let mut g = [Vec::new<usize>(); n];
+    for e |(a, b)| { g[a].push(b); g[b].push(a); }
+    let mut visited = [false; n - 1];
+    let mut dp = [0u64; n];
+    dfs(0, &mut visited, &g, &mut dp);
+    let mut ans = 0u64;
+    for 1..n |i| { ans += dp[i] * (n - dp[i]); }
+    print(ans);
+}

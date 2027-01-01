@@ -1,0 +1,4 @@
+fn main() {
+    read { h: usize<1..=100>, w: usize<1..=100>, a: [[u64; w]; h] };
+    for 0..h |i| { for 0..w |j| { print(a[i][w - 1 - j], a[h - 1 - i][j]); } }
+}
