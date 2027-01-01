@@ -1,0 +1,18 @@
+fn main() {
+    read { a: [[u8<1..=9>; 9]; 9] };
+    let mut column = [Vec::new<u8>(); 9];
+    let mut row = [Vec::new<u8>(); 9];
+    let mut nine = [[Vec::new<u8>(); 3]; 3];
+    for (a, 0..) |v, i| {
+        for (v, 0..) |w, j| {
+            if row[i].contains(w) || column[j].contains(w) || nine[i / 3][j / 3].contains(w) {
+                print(0);
+                return;
+            }
+            row[i].push(w);
+            column[j].push(w);
+            nine[i / 3][j / 3].push(w);
+        }
+    }
+    print(1);
+}

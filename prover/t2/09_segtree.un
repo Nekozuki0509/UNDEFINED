@@ -1,0 +1,13 @@
+fn set(t: &mut [u64], n: usize, i: usize, x: u64) {
+    let mut i = i + n;
+    t[i] = x;
+    while i > 1 {
+        i = i / 2;
+        t[i] = max(t[2 * i], t[2 * i + 1]);
+    }
+}
+fn main() {
+    read { n: usize<1..=200000>, q: usize<1..=200000>, qs: [(usize<0..n>, u64); q] };
+    let mut t = [0u64; 2 * n];
+    for qs |(i, x)| { set(&mut t, n, i, x); }
+}

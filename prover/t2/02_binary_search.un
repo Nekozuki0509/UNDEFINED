@@ -1,0 +1,14 @@
+fn lower(a: &[u64], x: u64) -> usize {
+    let mut l = 0usize;
+    let mut r = a.len;
+    while l < r {
+        let m = (l + r) / 2;
+        if a[m] < x { l = m + 1; } else { r = m; }
+    }
+    l
+}
+fn main() {
+    read { n: usize<1..=200000>, a: [u64<0..=1000000000>; n], x: u64<0..=1000000000> };
+    let i = lower(&a, x);
+    if i < n { print(a[i]); }
+}

@@ -1,0 +1,13 @@
+fn main() {
+    read { n: usize<1..=200000>, m: usize<0..=200000>, e: [(usize<0..n>, usize<0..n>); m] };
+    let mut g = [Vec::new<usize>(); n];
+    let mut deg = [0usize; n];
+    for e |(a, b)| { g[a].push(b); deg[b] += 1; }
+    let mut q = Vec::new<usize>();
+    for 0..n |i| { if deg[i] == 0 { q.push(i); } }
+    let mut order = Vec::new<usize>();
+    while q.pop_front() |v| {
+        order.push(v);
+        for g[v] |u| { deg[u] -= 1; if deg[u] == 0 { q.push(u); } }
+    }
+}
