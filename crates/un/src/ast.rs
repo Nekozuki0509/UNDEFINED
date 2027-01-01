@@ -318,6 +318,8 @@ pub struct Impl {
 pub struct File {
     /// `@file allow(..)` で許可したもの
     pub allow: Vec<(String, Span)>,
+    /// `@file prove_steps(10000)`
+    pub steps: Option<usize>,
     pub funcs: Vec<Func>,
     pub types: Vec<TypeDecl>,
     pub traits: Vec<TraitDecl>,

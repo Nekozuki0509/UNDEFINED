@@ -13,15 +13,17 @@ use std::rc::Rc;
 /// 変数の中の、1つの整数か配列の長さ
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
-    slot: usize,
-    path: Vec<usize>,
-    len: bool,
+    pub slot: usize,
+    pub path: Vec<usize>,
+    pub len: bool,
 }
 /// 候補の相手。ループの間は変わらないもの
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Src {
     Num(i128),
     Cell(Cell),
+    /// 2倍。セグメント木の長さなど
+    Twice(Cell),
     /// 小さな値から、小さな定数を足していっただけ
     Clock,
 }
@@ -37,16 +39,19 @@ pub enum Cand {
     Less(Cell, Cell, i128),
     /// x の増えた量は、y の増えた量以下、または同じ
     Grow(Cell, Cell, bool),
-    /// 配列のどの要素についても
-    Elem(usize, Vec<usize>, bool, Src, i128),
+    /// 配列のどの要素についても。3つ目は、要素の中の何番目の整数か
+    Elem(usize, Vec<usize>, usize, bool, Src, i128),
+    /// 配列の中の配列の長さ。関数をまたぐときだけ使う
+    Inner(usize, Vec<usize>, usize, Src, i128),
 }
 
 impl Cand {
     /// `o` は、これから言えるので要らないか
-    fn covers(&self, o: &Cand) -> bool {
+    pub fn covers(&self, o: &Cand) -> bool {
         match (self, o) {
             (Cand::Step(x, a, n), Cand::Step(y, b, m)) => x == y && a == b && n != m && (n < m) == *a,
             (Cand::Bound(x, a, Src::Num(n), d), Cand::Bound(y, b, Src::Num(m), e)) => x == y && a == b && n + d != m + e && (n + d < m + e) == *a,
+            (Cand::Bound(x, a, Src::Cell(s), d), Cand::Bound(y, b, Src::Cell(t), e)) => x == y && a == b && s == t && d != e && (d < e) == *a,
             _ => false,
         }
     }
@@ -186,6 +191,7 @@ impl<'a> Cx<'a> {
         let mut head = self.guess(&entry, mods, h);
 
         let report = std::mem::replace(&mut self.report, false);
+        let live = std::mem::replace(&mut self.live, false);
         loop {
             let (s, k) = self.head(&entry, &head, &its);
             let (backs, _) = self.once(&s, &k, h, &its);
@@ -211,16 +217,17 @@ impl<'a> Cx<'a> {
         let mut keep: HashSet<Cand> = head.invs.iter().cloned().collect();
         let names = self.sources(&entry, &head.mods);
         for ((i, path), sh) in &head.shapes {
-            leaves(sh, &mut |(up, l)| {
+            spec::nodes(&mut sh.clone(), &mut 0, &mut |k, n| {
+                let Sh::Int { facts, .. } = n else { return };
                 for (x, s, d) in &names {
-                    if x == l {
-                        keep.insert(Cand::Elem(*i, path.clone(), *up, s.clone(), *d));
+                    for (up, _) in facts.iter().filter(|f| f.1 == *x) {
+                        keep.insert(Cand::Elem(*i, path.clone(), k, *up, s.clone(), *d));
                     }
                 }
             });
         }
         self.seen.insert(h, keep);
-        self.report = report;
+        (self.report, self.live) = (report, live);
         let (s, k) = self.head(&entry, &head, &its);
         let (_, exits) = self.once(&s, &k, h, &its);
         let mut base = s;
@@ -240,13 +247,17 @@ impl<'a> Cx<'a> {
                     j == i && a.iter().zip(z).all(|(a, z)| a == z) && !(*how == How::Elems && c.len && a == z)
                 });
                 if !moved {
+                    if !c.len && let Some(l) = l.scale(2) {
+                        v.push((l, Src::Twice(c.clone())));
+                    }
                     v.push((l.clone(), Src::Cell(c)));
                 }
             });
         }
         let mut out: Vec<(Lin, Src, i128)> = vec![];
         for (l, s) in v {
-            for d in [-1, 0, 1] {
+            let near: &[i128] = if let Src::Twice(_) = s { &[-1, 0] } else { &[-1, 0, 1] };
+            for &d in near {
                 if let Some(l) = l.add_mul(&Lin::n(1), d)
                     && !out.iter().any(|o| o.0 == l)
                 {
@@ -303,17 +314,19 @@ impl<'a> Cx<'a> {
         }
         let invs = self.keep(entry, c, &list, entry, &Lin::n(0));
         for ((i, path), sh) in &mut shapes {
-            let f: Vec<Fact> = src
-                .iter()
-                .flat_map(|(l, s, d)| match s {
-                    Src::Clock => vec![((*d > 0, l.clone()), Cand::Elem(*i, path.clone(), *d > 0, s.clone(), *d))],
-                    s => [true, false].map(|up| ((up, l.clone()), Cand::Elem(*i, path.clone(), up, s.clone(), *d))).to_vec(),
-                })
-                .filter(|(_, c)| old.as_ref().is_none_or(|o| o.contains(c)))
-                .map(|x| x.0)
-                .collect();
             *sh = spread(sh);
-            self.strengthen(entry, sh, &f);
+            spec::nodes(sh, &mut 0, &mut |k, n| {
+                let Sh::Int { .. } = n else { return };
+                let f: Vec<Fact> = (src.iter())
+                    .flat_map(|(l, s, d)| {
+                        let ups = if *s == Src::Clock { vec![*d > 0] } else { vec![true, false] };
+                        ups.into_iter().map(|up| ((up, l.clone()), Cand::Elem(*i, path.clone(), k, up, s.clone(), *d)))
+                    })
+                    .filter(|(_, c)| old.as_ref().is_none_or(|o| o.contains(c)))
+                    .map(|x| x.0)
+                    .collect();
+                self.strengthen(entry, n, &f);
+            });
         }
         Head { mods, cells: list, invs, shapes }
     }
@@ -337,9 +350,7 @@ impl<'a> Cx<'a> {
                     }
                 }
             }
-            Sh::Tup(v) | Sh::Obj(v) => v.iter_mut().for_each(|s| self.strengthen(st, s, all)),
-            Sh::Arr(_, e) | Sh::Opt(e) => self.strengthen(st, Rc::make_mut(e), all),
-            Sh::Bot | Sh::Any(_) => {}
+            _ => {}
         }
     }
     fn keep(&mut self, st: &St, c: Vec<Cand>, cells: &[(Cell, Lin)], entry: &St, k: &Lin) -> Vec<Cand> {
@@ -347,18 +358,26 @@ impl<'a> Cx<'a> {
         let ok = self.prove_each(st, &goals);
         c.into_iter().zip(ok).filter(|x| x.1).map(|x| x.0).collect()
     }
+    /// 候補の相手の値。
+    pub fn source(&self, s: &Src, d: i128, up: bool, entry: &St, clock: &Lin) -> Option<Lin> {
+        let l = match s {
+            Src::Num(n) => Lin::n(*n),
+            Src::Cell(c) => value(&entry.env, c)?,
+            Src::Twice(c) => value(&entry.env, c)?.scale(2)?,
+            Src::Clock => {
+                let k = if up { 1 } else { -1 };
+                return Lin::n(k * SMALL.1).add_mul(clock, k * SMALL.0);
+            }
+        };
+        l.add_mul(&Lin::n(1), d)
+    }
     /// 候補を、状態 `st` での式にする。`k` は、回った回数
-    fn say(&mut self, c: &Cand, st: &St, cells: &[(Cell, Lin)], entry: &St, k: &Lin) -> Option<F> {
+    pub fn say(&mut self, c: &Cand, st: &St, cells: &[(Cell, Lin)], entry: &St, k: &Lin) -> Option<F> {
         let now = |c: &Cell| value(&st.env, c);
         let first = |c: &Cell| cells.iter().find(|x| x.0 == *c).map(|x| x.1.clone());
         let (up, x, y) = match c {
             Cand::Bound(x, up, s, d) => {
-                let y = match s {
-                    Src::Num(n) => Lin::n(*n),
-                    Src::Cell(c) => value(&entry.env, c)?,
-                    Src::Clock => st.clock.scale(if *up { SMALL.0 } else { -SMALL.0 })?.add_mul(&Lin::n(if *up { SMALL.1 } else { -SMALL.1 }), 1)?,
-                };
-                (*up, now(x)?, y.add_mul(&Lin::n(1), *d)?)
+                (*up, now(x)?, self.source(s, *d, *up, entry, &st.clock)?)
             }
             Cand::Start(x, up) => (*up, now(x)?, first(x)?),
             Cand::Step(x, up, n) => (*up, now(x)?, first(x)?.add_mul(k, *n)?),
@@ -370,7 +389,7 @@ impl<'a> Cx<'a> {
                 }
                 (true, a, b)
             }
-            Cand::Elem(..) => return None,
+            Cand::Elem(..) | Cand::Inner(..) => return None,
         };
         Some(if up { self.le(&x, &y) } else { self.le(&y, &x) })
     }
@@ -448,7 +467,7 @@ impl<'a> Cx<'a> {
 }
 
 /// 中の整数と配列の長さを、順に渡す。
-fn cells(v: &V, at: Cell, deep: usize, f: &mut dyn FnMut(Cell, &Lin)) {
+pub fn cells(v: &V, at: Cell, deep: usize, f: &mut dyn FnMut(Cell, &Lin)) {
     match v {
         V::Int(l) => f(at, l),
         V::Arr(l, _) => f(Cell { len: true, ..at }, l),
@@ -462,7 +481,7 @@ fn cells(v: &V, at: Cell, deep: usize, f: &mut dyn FnMut(Cell, &Lin)) {
         _ => {}
     }
 }
-fn arrays(v: &V, path: Vec<usize>, deep: usize, f: &mut dyn FnMut(Vec<usize>, &Sh)) {
+pub fn arrays(v: &V, path: Vec<usize>, deep: usize, f: &mut dyn FnMut(Vec<usize>, &Sh)) {
     match v {
         V::Arr(_, s) => f(path, s),
         V::Tup(x) | V::Obj(_, x) if deep > 0 => {
@@ -475,20 +494,20 @@ fn arrays(v: &V, path: Vec<usize>, deep: usize, f: &mut dyn FnMut(Vec<usize>, &S
         _ => {}
     }
 }
-fn at_path<'v>(v: &'v V, path: &[usize]) -> Option<&'v V> {
+pub fn at_path<'v>(v: &'v V, path: &[usize]) -> Option<&'v V> {
     path.iter().try_fold(v, |v, i| if let V::Tup(f) | V::Obj(_, f) = v { f.get(*i) } else { None })
 }
-fn at_path_mut<'v>(v: &'v mut V, path: &[usize]) -> Option<&'v mut V> {
+pub fn at_path_mut<'v>(v: &'v mut V, path: &[usize]) -> Option<&'v mut V> {
     path.iter().try_fold(v, |v, i| if let V::Tup(f) | V::Obj(_, f) = v { Rc::make_mut(f).get_mut(*i) } else { None })
 }
-fn value(env: &BTreeMap<usize, V>, c: &Cell) -> Option<Lin> {
+pub fn value(env: &BTreeMap<usize, V>, c: &Cell) -> Option<Lin> {
     match (at_path(env.get(&c.slot)?, &c.path)?, c.len) {
         (V::Int(l), false) | (V::Arr(l, _), true) => Some(l.clone()),
         _ => None,
     }
 }
 /// 型しかわからない要素を、中の整数ごとに分ける。
-fn spread(s: &Sh) -> Sh {
+pub fn spread(s: &Sh) -> Sh {
     match s {
         Sh::Any(t) => match strip(t) {
             Ty::Int(i) => Sh::Int { ty: *i, bot: false, facts: vec![] },
@@ -502,14 +521,6 @@ fn spread(s: &Sh) -> Sh {
         Sh::Tup(v) => Sh::Tup(v.iter().map(spread).collect()),
         Sh::Obj(v) => Sh::Obj(v.iter().map(spread).collect()),
         s => s.clone(),
-    }
-}
-fn leaves(s: &Sh, f: &mut dyn FnMut(&Fact)) {
-    match s {
-        Sh::Int { facts, .. } => facts.iter().for_each(f),
-        Sh::Tup(v) | Sh::Obj(v) => v.iter().for_each(|s| leaves(s, f)),
-        Sh::Arr(_, e) | Sh::Opt(e) => leaves(e, f),
-        _ => {}
     }
 }
 /// `mark` より後に作った値は、その回だけのもの。全部の回に言えることだけを残す。

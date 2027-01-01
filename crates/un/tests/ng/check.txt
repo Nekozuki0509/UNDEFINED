@@ -28,3 +28,5 @@ let v = Vec[1]; for &mut v |x| { }  //! v は書き換えられません
 let g = Vec[Some(Vec[1])]; g[0] match { Some(v) => print(v), None => {} }  //! g の要素は移動できません
 let x = 1.5 as% u8;  //! as% は整数どうしだけです
 let mut n: usize<1..=3> = 1;  //! 範囲を付けた変数は、まだ mut にできません
+@file prove_steps(0); fn main() { }  //! prove_steps には、1 から
+@file prove(1); fn main() { }  //! @file の後は allow(..) か prove_steps(..) です

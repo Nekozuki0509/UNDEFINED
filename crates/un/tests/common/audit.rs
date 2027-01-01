@@ -33,8 +33,14 @@ pub fn audit(src: &str, sites: &[Site], e: &un::diag::Error) -> String {
     let Some(kind) = kind else { return "skip".into() };
     match sites.iter().find(|s| s.kind == *kind && s.span == e.span) {
         Some(s) if !s.ok => format!("hit {kind:?}"),
+        // 呼ぶ側に条件を求めた所なら、守れない呼び出しのほうが「示せない」になっている
+        Some(s) if sites.iter().any(|c| !c.ok && c.from.as_ref().is_some_and(|f| f.1 == s.span || src_fn(src, f.1) == src_fn(src, s.span))) => format!("hit {kind:?} (呼ぶ側)"),
         Some(_) => format!("BUG 示せたはずの所で失敗: {} {:?}", e.msg, e.span),
         None if src[e.span.lo as usize..e.span.hi as usize].chars().all(|c| c.is_alphanumeric() || c == '_') => "skip".into(),
         None => format!("BUG 調べていない所で失敗: {} {:?}", e.msg, e.span),
     }
+}
+/// この場所がどの関数の中か。一番近い、前にある `fn` の位置
+fn src_fn(src: &str, s: un::diag::Span) -> Option<usize> {
+    src[..s.lo as usize].rfind("fn ")
 }

@@ -41,3 +41,36 @@ fn mk() -> Vec<u64> { Vec[] } fn main() { print(mk()[0]); }
 fn main() { let mut p = (0usize, [0usize; 2]); for 0..3 |i| { p.1[1] = p.0; p.0 = i + 4; } let v = [0; 3]; print(v[p.1[1]]); }
 fn main() { let mut a = [0usize; 2]; let mut i = 0usize; while i < 2 { let x = a[i]; a[i] += 3; if x == a[i] { print(0); } i += 1; } print(a[a[0]]); }
 fn main() { let v = Vec[1]; let mut i = 0usize; let k = { i += 1; v[i] } else { 5 }; print(k); print(v[i]); }
+// 関数をまたぐもの
+fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { let v = Vec[1u64, 2]; print(pick(&v, 1)); print(pick(&v, 2)); }
+fn pick(v: &Vec<u64>, i: usize) -> u64 { if i < 5 { v[i] } else { 0 } } fn main() { let v = Vec[1u64, 2]; print(pick(&v, 9)); print(pick(&v, 2)); }
+fn a(v: &Vec<u64>, i: usize) -> u64 { b(v, i + 1) } fn b(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { let v = Vec[1u64, 2]; print(a(&v, 0)); print(a(&v, 1)); }
+fn r(v: &Vec<u64>, i: usize) -> u64 { if i == 0 { v[0] } else { r(v, i + 1) } } fn main() { let v = Vec::new<u64>(); print(r(&v, 0)); }
+fn r(v: &Vec<u64>, i: usize) { print(v[i]); r(v, i + 1); } fn main() { let v = Vec[1u64, 2]; r(&v, 0); }
+fn sum(v: &Vec<usize>, w: &Vec<u64>) -> u64 { let mut s = 0; for v |i| { s = w[i]; } s } fn main() { let w = Vec[1u64, 2]; print(sum(&Vec[0usize, 1], &w)); print(sum(&Vec[0usize, 2], &w)); }
+fn all(v: &Vec<u64>, n: usize) { for 0..n |i| { print(v[i]); } } fn main() { let v = Vec[1u64, 2]; all(&v, 2); all(&v, 3); }
+fn grow(v: &mut Vec<u64>) { v.push(1); } fn cut(v: &mut Vec<u64>) { v.pop(); } fn main() { let mut v = Vec[1u64]; grow(&mut v); print(v[1]); cut(&mut v); cut(&mut v); print(v[0]); }
+fn set(v: &mut Vec<usize>, x: usize) { v[0] = x; } fn main() { let w = Vec[1u64, 2]; let mut v = Vec[0usize, 0]; set(&mut v, 1); print(w[v[0]]); set(&mut v, 2); print(w[v[0]]); }
+fn next(i: usize) -> usize { if i > 2 { return 0; } i + 1 } fn main() { let v = Vec[1u64, 2]; print(v[next(0)]); print(v[next(1)]); }
+struct S { v: Vec<u64>, i: usize, fn step(&mut self) { self.i += 1; } fn get(&self) -> u64 { self.v[self.i] } } fn main() { let mut s = S { v: Vec[1u64, 2], i: 0 }; print(s.get()); s.step(); print(s.get()); s.step(); print(s.get()); }
+struct A { fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[0] } } struct B : A { @override fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[i] } } fn go(a: &dyn A, v: &Vec<u64>) -> u64 { a.at(v, 2) } fn main() { let v = Vec[1u64, 2]; print(go(&A { }, &v)); print(go(&B { }, &v)); }
+fn f(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(g: fn(&Vec<u64>, usize) -> u64, v: &Vec<u64>) -> u64 { g(v, 3) } fn main() { let v = Vec[1u64, 2]; print(f(&v, 0)); print(ap(f, &v)); }
+fn f(a: [u64; 3], i: usize<0..3>) -> u64 { a[i] } fn main() { let mut k = 0usize; while k < 5 { print(f([1, 2, 3], k)); k += 1; } }
+fn f(n: usize, a: &[u64; n]) -> u64 { a[n - 1] } fn main() { print(f(2, &[1, 2])); print(f(3, &[1, 2])); }
+fn add(a: u8, b: u8) -> u8 { a + b } fn main() { print(add(1, 2)); print(add(200, 100)); }
+fn div(a: u64, b: u64) -> u64 { a / b } fn main() { print(div(1, 2)); let z: u64 = 3 - 3; print(div(200, z)); }
+fn g(v: &Vec<Vec<u64>>, i: usize, j: usize) -> u64 { v[i][j] } fn main() { let v = Vec[Vec[1u64, 2], Vec[3u64]]; print(g(&v, 0, 1)); print(g(&v, 1, 1)); }
+fn g(v: &[[u64; 2]; 2], i: usize, j: usize) -> u64 { v[i][j] } fn main() { let v = [[1u64, 2], [3, 4]]; print(g(&v, 0, 1)); print(g(&v, 1, 2)); }
+struct D<const n: usize> { p: [usize; n], fn new() -> Self { Self { p: [|i| i; n] } } fn up(&mut self, x: usize) -> usize { self.p[x] } } fn main() { let mut d = D::new<4>(); print(d.up(3)); print(d.up(4)); }
+fn mk(n: usize) -> Vec<u64> { let mut v = Vec::new<u64>(); for 1..n |_| { v.push(0); } v } fn main() { let v = mk(3); print(v[1]); print(v[2]); }
+fn mk(n: usize) -> (Vec<usize>, usize) { (Vec[n, n + 1], n) } fn main() { let (v, k) = mk(1); let w = Vec[0, 0]; print(w[k], w[v[0]]); print(w[v[1]]); }
+fn cnt(v: &Vec<u64>) -> usize { let mut c = 0usize; for v |x| { if x > 0 { c += 1; } } c } fn main() { let v = Vec[1u64, 1]; print(v[cnt(&v) - 1]); print(v[cnt(&v)]); }
+fn f(i: usize) -> usize { if i == 0 { 7 } else { f(i - 1) } } fn main() { let v = Vec[1u64]; print(v[f(3)]); }
+fn f(i: usize) -> usize { if i == 0 { g(0) } else { f(i - 1) } } fn g(i: usize) -> usize { if i > 3 { f(0) } else { i + 4 } } fn main() { let v = Vec[1u64]; print(v[f(3)]); }
+fn f(mut i: usize, v: &Vec<u64>) -> u64 { i += 1; v[i] } fn main() { let v = Vec[1u64, 2]; print(f(0, &v)); print(f(1, &v)); }
+fn f(v: &Vec<u64>, k: usize) { let g = |i: usize| v[i + k]; print(g(0)); print(g(1)); } fn main() { let v = Vec[1u64, 2]; f(&v, 0); f(&v, 1); }
+fn f(v: &mut Vec<u64>, n: usize) { while v.len > n { v.pop(); } } fn main() { let mut v = Vec[1u64, 2, 3]; f(&mut v, 2); print(v[1]); f(&mut v, 1); print(v[1]); }
+struct P { a: (usize, usize), v: Vec<u64> } fn f(p: &P) -> u64 { p.v[p.a.1] } fn main() { print(f(&P { a: (5, 0), v: Vec[1] })); print(f(&P { a: (0, 1), v: Vec[1] })); }
+fn f(x: u64) -> u64 { let v = Vec[1u64, 2, 3]; v[x as usize % 4] } fn main() { print(f(2)); print(f(3)); }
+fn f(a: usize, b: usize) -> usize { a * b } fn main() { let v = [0u64; 6]; print(v[f(1, 5)]); print(v[f(2, 3)]); }
+fn f(o: Option<usize>) -> usize { if o |x| { x } else { 0 } } fn main() { let v = [0u64; 2]; print(v[f(None)]); print(v[f(Some(2))]); }

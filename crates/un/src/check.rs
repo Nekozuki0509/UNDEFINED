@@ -95,10 +95,11 @@ pub fn check(f: &File) -> Res<Program> {
     let adts = (c.ts.adts.iter())
         .map(|a| {
             let tys = |f: &[decl::FieldT]| f.iter().map(|f| f.ty.clone()).collect();
-            Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
+            Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), names: a.fields.iter().map(|f| f.name.clone()).collect(), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
         })
         .collect();
-    Ok(Program { adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
+    let steps = f.steps.unwrap_or(crate::prove::STEPS);
+    Ok(Program { steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
 }
 
 struct Checker {

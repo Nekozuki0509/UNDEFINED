@@ -136,8 +136,9 @@ pub enum Def {
 }
 
 /// 作った値の表。
-#[derive(Default)]
 pub struct Atoms {
+    /// 1つのことを示すのに使ってよい手数
+    steps: usize,
     pub lo: Vec<Option<i128>>,
     pub hi: Vec<Option<i128>>,
     pub def: Vec<Def>,
@@ -148,6 +149,9 @@ pub struct Atoms {
 pub const BIG: i128 = 1 << 100;
 
 impl Atoms {
+    pub fn new(steps: usize) -> Atoms {
+        Atoms { steps, lo: vec![], hi: vec![], def: vec![], index: HashMap::new() }
+    }
     pub fn free(&mut self, lo: Option<i128>, hi: Option<i128>) -> Atom {
         self.lo.push(lo.filter(|x| *x > -BIG));
         self.hi.push(hi.filter(|x| *x < BIG));
@@ -223,6 +227,13 @@ type O<T> = Result<T, Stop>;
 
 fn gcd(a: i128, b: i128) -> i128 {
     let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    // ほとんどは小さい数。64ビットのほうがずっと速い
+    if let (Ok(mut x), Ok(mut y)) = (u64::try_from(a), u64::try_from(b)) {
+        while y != 0 {
+            (x, y) = (y, x % y);
+        }
+        return x as i128;
+    }
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -240,6 +251,9 @@ impl Q {
         Ok(Q { n: n.checked_div(g).ok_or(Over)?, d: d.checked_div(g).ok_or(Over)? })
     }
     fn mul(self, o: Q) -> O<Q> {
+        if self.d == 1 && o.d == 1 {
+            return Ok(Q { n: self.n.checked_mul(o.n).ok_or(Over)?, d: 1 });
+        }
         let (g, h) = (gcd(self.n, o.d).max(1), gcd(o.n, self.d).max(1));
         let n = (self.n / g).checked_mul(o.n / h).ok_or(Over)?;
         Ok(Q { n, d: (self.d / h).checked_mul(o.d / g).ok_or(Over)? })
@@ -289,6 +303,7 @@ struct Core<'a> {
     /// 今仮定している式(<= 0)。積の不等式を作るのに使う
     facts: Vec<Lin>,
     muls: Vec<(Atom, Atom, Atom)>,
+    divs: Vec<(Atom, Lin, i128)>,
     pows: Vec<(Atom, Lin)>,
     ors: Vec<(Atom, Lin, Lin, bool)>,
     steps: usize,
@@ -299,7 +314,7 @@ struct Clash;
 
 impl<'a> Core<'a> {
     fn new(at: &'a Atoms, atoms: &BTreeSet<Atom>, steps: usize) -> Self {
-        let mut c = Core { at, col: HashMap::new(), atom: vec![], named: HashMap::new(), row: vec![], val: vec![], lo: vec![], hi: vec![], trail: vec![], facts: vec![], muls: vec![], pows: vec![], ors: vec![], steps };
+        let mut c = Core { at, col: HashMap::new(), atom: vec![], named: HashMap::new(), row: vec![], val: vec![], lo: vec![], hi: vec![], trail: vec![], facts: vec![], muls: vec![], divs: vec![], pows: vec![], ors: vec![], steps };
         for &a in atoms {
             let (lo, hi) = at.range(a);
             let v = c.fresh(Some(a), None, Q::int(lo.or(hi).unwrap_or(0)));
@@ -307,6 +322,7 @@ impl<'a> Core<'a> {
             c.col.insert(a, v);
             match &at.def[a as usize] {
                 Def::Mul(x, y) => c.muls.push((a, *x, *y)),
+                Def::Div(l, k) => c.divs.push((a, l.clone(), *k)),
                 Def::Pow2(e) => c.pows.push((a, e.clone())),
                 Def::BitOr(x, y, k) => c.ors.push((a, x.clone(), y.clone(), *k)),
                 _ => {}
@@ -486,6 +502,17 @@ impl<'a> Core<'a> {
         }
         self.facts.truncate(mark.1);
     }
+    /// 前の問いで使っただけの式を捨てる。残しておくと、計算のたびに全部直すことになる
+    fn sweep(&mut self) {
+        let (row, lo, hi) = (&mut self.row, &self.lo, &self.hi);
+        self.named.retain(|_, v| {
+            let idle = row[*v].is_some() && lo[*v].is_none() && hi[*v].is_none();
+            if idle {
+                row[*v] = None;
+            }
+            !idle
+        });
+    }
     fn mark(&self) -> (usize, usize) {
         (self.trail.len(), self.facts.len())
     }
@@ -511,7 +538,7 @@ impl<'a> Core<'a> {
     /// 手数が足りないときは `Over`
     fn unsat(&mut self, ors: &[F], depth: usize) -> O<bool> {
         let mut extra = vec![];
-        for _ in 0..40 {
+        for _ in 0..(self.at.steps / 75).max(1) {
             if self.check()?.is_err() {
                 return Ok(true);
             }
@@ -543,7 +570,7 @@ impl<'a> Core<'a> {
         Err(Steps)
     }
     fn split(&mut self, f: &F, ors: &[F], extra: &[F], depth: usize) -> O<bool> {
-        if depth > 24 || self.steps == 0 {
+        if depth > (self.at.steps / 125).min(2000) || self.steps == 0 {
             return Err(Steps);
         }
         self.steps -= 1;
@@ -599,6 +626,18 @@ impl<'a> Core<'a> {
                 }
             }
         }
+        for (q, l, k) in &self.divs {
+            // q = a / k で a + 残り <= 0 なら、k*q + 残り <= 0。整数なので、さらに詰められることがある
+            let &[(a, 1)] = &l.t[..] else { continue };
+            for f in self.facts.iter().filter(|f| f.t.contains(&(a, 1))) {
+                let g = f.add_mul(&Lin::atom(a), -1).and_then(|f| f.add_mul(&Lin::atom(*q), *k)?.add_mul(&Lin::n(-l.c), 1));
+                if let Some(g) = g
+                    && let Some(f) = check(le0(tight(g)))?
+                {
+                    return Ok(Some(f));
+                }
+            }
+        }
         for (i, (p, e)) in self.pows.iter().enumerate() {
             for (q, g) in &self.pows[i + 1..] {
                 // e < g なら 2*2^e <= 2^g
@@ -642,6 +681,14 @@ impl<'a> Core<'a> {
         Some(l)
     }
 }
+/// 係数の公約数で割る。定数は、整数で成り立つ範囲で一番きつくする
+fn tight(l: Lin) -> Lin {
+    let g = l.t.iter().fold(0, |g, x| gcd(g, x.1));
+    if g <= 1 {
+        return l;
+    }
+    Lin { c: -(-l.c).div_euclid(g), t: l.t.into_iter().map(|x| (x.0, x.1 / g)).collect() }
+}
 fn coef(r: &Row, v: usize) -> Option<Q> {
     r.binary_search_by_key(&v, |x| x.0).ok().map(|i| r[i].1)
 }
@@ -666,21 +713,36 @@ fn add_row(a: &Row, b: &Row, k: Q) -> O<Row> {
     Ok(out)
 }
 
-/// 1つのことを示すのに使ってよい手数
-const STEPS: usize = 3000;
+/// 1つのことを示すのに使ってよい手数。今までの例では、一番難しいものでも76で済んでいる
+pub const STEPS: usize = 3000;
+
+/// 示せたか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// 手数が足りなくて、調べきれなかった
+    Tired,
+    /// 数が大きすぎて、調べきれなかった
+    Big,
+}
 
 /// `known` のもとで、`goals` のそれぞれが成り立つと示せるか。
-pub fn prove_each(at: &Atoms, known: &[F], goals: &[F]) -> Vec<bool> {
-    let mut out: Vec<Option<bool>> = goals.iter().map(|g| if let F::True = g { Some(true) } else { None }).collect();
+pub fn prove_each(at: &Atoms, known: &[F], goals: &[F]) -> Vec<Answer> {
+    let mut out: Vec<Option<Answer>> = goals.iter().map(|g| if let F::True = g { Some(Answer::Yes) } else { None }).collect();
     if out.iter().all(Option::is_some) {
         return out.into_iter().map(Option::unwrap).collect();
     }
     if known.contains(&F::False) {
-        return vec![true; goals.len()];
+        return vec![Answer::Yes; goals.len()];
     }
     // 示したいことに関わる条件だけを集める
     let mut atoms = BTreeSet::new();
     goals.iter().for_each(|g| g.atoms(&mut atoms));
+    if let [F::False] = goals {
+        // 「わかっていること」そのものが両立しないかを聞かれている
+        known.iter().for_each(|f| f.atoms(&mut atoms));
+    }
     let sets: Vec<BTreeSet<Atom>> = known
         .iter()
         .map(|f| {
@@ -713,11 +775,11 @@ pub fn prove_each(at: &Atoms, known: &[F], goals: &[F]) -> Vec<bool> {
     let known: Vec<&F> = known.iter().zip(&used).filter(|x| *x.1).map(|x| x.0).collect();
     // 計算があふれたら、状態を作り直して続きから
     while prove_in(at, &known, goals, &atoms, &mut out).is_err() {}
-    out.into_iter().map(|o| o.unwrap_or(false)).collect()
+    out.into_iter().map(|o| o.unwrap_or(Answer::No)).collect()
 }
 /// 仮定を全部入れた状態を作る。両立しなければ `None`
 fn start<'a>(at: &'a Atoms, known: &[&F], atoms: &BTreeSet<Atom>) -> O<Option<(Core<'a>, Vec<F>)>> {
-    let mut c = Core::new(at, atoms, STEPS);
+    let mut c = Core::new(at, atoms, at.steps);
     let mut ors = vec![];
     for &a in atoms {
         if let Def::Div(l, k) = &at.def[a as usize] {
@@ -738,20 +800,20 @@ fn start<'a>(at: &'a Atoms, known: &[&F], atoms: &BTreeSet<Atom>) -> O<Option<(C
     Ok(Some((c, ors)))
 }
 /// 途中で計算があふれたら `Err`。そのとき `out` は、必ず1つ以上進んでいる
-fn prove_in(at: &Atoms, known: &[&F], goals: &[F], atoms: &BTreeSet<Atom>, out: &mut [Option<bool>]) -> Result<(), ()> {
+fn prove_in(at: &Atoms, known: &[&F], goals: &[F], atoms: &BTreeSet<Atom>, out: &mut [Option<Answer>]) -> Result<(), ()> {
     let (mut c, ors) = match start(at, known, atoms) {
         Ok(Some(x)) => x,
         r => {
             // 仮定が両立しないなら、何でも成り立つ
-            out.iter_mut().for_each(|o| *o = o.or(Some(r.is_ok())));
+            out.iter_mut().for_each(|o| *o = o.or(Some(if r.is_ok() { Answer::Yes } else { Answer::Big })));
             return Ok(());
         }
     };
     // 1つ解が見つかれば、その解で成り立たないものは全部、示せないとわかる
-    let drop = |c: &Core, out: &mut [Option<bool>]| {
+    let drop = |c: &Core, out: &mut [Option<Answer>]| {
         for (o, g) in out.iter_mut().zip(goals) {
             if o.is_none() && c.holds(g).is_ok_and(|h| !h) {
-                *o = Some(false);
+                *o = Some(Answer::No);
             }
         }
     };
@@ -760,7 +822,7 @@ fn prove_in(at: &Atoms, known: &[&F], goals: &[F], atoms: &BTreeSet<Atom>, out: 
         if out[i].is_some() {
             continue;
         }
-        c.steps = STEPS;
+        c.steps = at.steps;
         let mark = c.mark();
         let mut rest = ors.clone();
         let r = match c.add(&goals[i].not(), &mut rest) {
@@ -768,7 +830,12 @@ fn prove_in(at: &Atoms, known: &[&F], goals: &[F], atoms: &BTreeSet<Atom>, out: 
             Ok(Ok(())) => c.unsat(&rest, 0),
             Err(e) => Err(e),
         };
-        out[i] = Some(r == Ok(true));
+        out[i] = Some(match r {
+            Ok(true) => Answer::Yes,
+            Ok(false) => Answer::No,
+            Err(Steps) => Answer::Tired,
+            Err(Over) => Answer::Big,
+        });
         if r == Err(Over) {
             return Err(());
         }
@@ -776,6 +843,7 @@ fn prove_in(at: &Atoms, known: &[&F], goals: &[F], atoms: &BTreeSet<Atom>, out: 
             drop(&c, out);
         }
         c.undo(mark);
+        c.sweep();
     }
     Ok(())
 }
@@ -795,15 +863,22 @@ mod tests {
             (seed >> 11) as i128 % n
         };
         let (mut yes, mut truth) = (0, 0);
-        for _ in 0..4000 {
-            let mut at = Atoms::default();
+        for round in 0..8000 {
+            // 半分では、2 の何乗かと、ビットごとの計算も混ぜる
+            let bits = round % 2 == 1;
+            let mut at = Atoms::new(STEPS);
             for _ in 0..3 {
-                let lo = r(5) - 2;
+                let lo = r(5) - if bits { 0 } else { 2 };
                 at.free(Some(lo), Some(lo + r(4)));
             }
             let base = Lin { c: r(5), t: vec![(0, 1), (1, 1 + r(2))] };
             at.get(Def::Div(base.clone(), 2 + r(3)));
             at.get(Def::Mul(r(2) as Atom, 2));
+            if bits {
+                at.get(Def::Pow2(Lin::atom(1)));
+                at.get(Def::Pow2(Lin { c: r(3), t: vec![(2, 1)] }));
+                at.get(Def::BitOr(Lin::atom(0), Lin { c: r(3), t: vec![(1, 1)] }, r(2) == 0));
+            }
             let n = at.def.len();
             let mut atom = |k: usize| -> F {
                 let mut l = Lin::n(r(13) - 6);
@@ -831,7 +906,12 @@ mod tests {
                             v.push(match d {
                                 Def::Div(l, k) => ev(l, &v).div_euclid(*k),
                                 Def::Mul(x, y) => v[*x as usize] * v[*y as usize],
-                                _ => unreachable!(),
+                                Def::Pow2(l) => 1 << ev(l, &v),
+                                Def::BitOr(x, y, or) => {
+                                    let (x, y) = (ev(x, &v), ev(y, &v));
+                                    if *or { x | y } else { x ^ y }
+                                }
+                                Def::Free => unreachable!(),
                             });
                         }
                         fn holds(f: &F, v: &[i128], ev: &dyn Fn(&Lin, &[i128]) -> i128) -> bool {
@@ -852,9 +932,12 @@ mod tests {
                 }
             }
             for ((g, t), f) in got.iter().zip(&real).zip(&goals) {
+                let g = *g == Answer::Yes;
                 assert!(!g || *t, "示せないはずのものを示した: {known:?} => {f:?}");
-                yes += *g as usize;
-                truth += *t as usize;
+                if !bits {
+                    yes += g as usize;
+                    truth += *t as usize;
+                }
             }
         }
         // 正しいもののうち、示せた割合
