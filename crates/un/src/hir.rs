@@ -256,6 +256,7 @@ pub struct Layout {
     pub is_enum: bool,
     pub con: usize,
     pub fields: Vec<Ty>,
+    pub names: Vec<String>,
     /// 値の番号と、中身の型
     pub variants: Vec<(usize, Vec<Ty>)>,
 }
@@ -296,6 +297,8 @@ pub struct Program {
     /// 型ごとの、メソッドの番号から関数の番号。`Nums` は、値の中に持っている数のうちどれを渡すか
     pub vts: Vec<HashMap<usize, (usize, Nums)>>,
     pub adts: Vec<Layout>,
+    /// `@file prove_steps(..)`。証明に使ってよい手数
+    pub steps: usize,
 }
 
 impl H {

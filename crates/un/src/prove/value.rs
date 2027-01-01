@@ -31,6 +31,8 @@ pub enum V {
     /// 始まり、終わり、逆順か
     Range(Lin, Option<Lin>, bool),
     Pad(Rc<V>),
+    /// struct の最後に付く、実行時に決まる型の引数の数。`Dsu<n>` の n など
+    Nums(Rc<Vec<Lin>>),
     /// `&mut` で借りられて、いつ変わるかわからない
     Leak(Ty),
     /// その型の、何もわからない値。`Ty::Never` なら型もわからない
@@ -122,6 +124,25 @@ pub fn strip(t: &Ty) -> &Ty {
         Ty::Ref(t) | Ty::Mut(t) => strip(t),
         t => t,
     }
+}
+/// 型の引数に使っている変数
+fn nums(t: &Ty) -> Vec<usize> {
+    let mut v = vec![];
+    if let Ty::Adt(_, a) | Ty::Dyn(_, a) = strip(t) {
+        a.iter().for_each(|t| find_rts(t, &mut v));
+    }
+    v
+}
+fn find_rts(t: &Ty, out: &mut Vec<usize>) {
+    if let Ty::Rt(i) = t
+        && !out.contains(i)
+    {
+        out.push(*i);
+    }
+    t.map(&mut |t| {
+        find_rts(t, out);
+        Ty::Never
+    });
 }
 pub fn int(v: i128) -> V {
     V::Int(Lin::n(v))
@@ -239,7 +260,29 @@ impl Cx<'_> {
         if let V::Any(t) = v
             && let Some(f) = self.fields(t)
         {
-            *v = V::Obj(None, Rc::new(f.iter().map(|t| self.fresh(t)).collect()));
+            let n = nums(t).len();
+            let mut f: Vec<V> = f.iter().map(|t| self.fresh(t)).collect();
+            if n > 0 {
+                f.push(V::Nums(Rc::new((0..n).map(|_| self.free()).collect())));
+            }
+            *v = V::Obj(None, Rc::new(f));
+        }
+    }
+    /// `Dsu<n>` の型の変数なら、値の中の数は、今の n と同じ。
+    pub fn number(&mut self, st: &St, v: &mut V, t: &Ty) {
+        let n = nums(t);
+        if n.is_empty() {
+            return;
+        }
+        self.open(v);
+        if let V::Obj(_, f) = v
+            && let Some(V::Nums(x)) = Rc::make_mut(f).last_mut()
+        {
+            for (x, i) in Rc::make_mut(x).iter_mut().zip(n) {
+                if let Some(V::Int(l)) = st.env.get(&i) {
+                    *x = l.clone();
+                }
+            }
         }
     }
     /// わからない所を、変数の型を使って作る。
@@ -536,6 +579,11 @@ impl Cx<'_> {
                 false => self.join_v(sts, &some.iter().map(|i| live[*i]).collect::<Vec<_>>(), &some.iter().map(|i| v[*i].1).collect::<Vec<_>>(), eqs),
             };
             return V::Opt(f, Rc::new(x));
+        }
+        if let Some(v) = all!(V::Nums(v) => v)
+            && v.iter().all(|x| x.len() == v[0].len())
+        {
+            return V::Nums(Rc::new((0..v[0].len()).map(|i| self.join_int(live, &v.iter().map(|x| &x[i]).collect::<Vec<_>>(), eqs)).collect()));
         }
         if let Some(v) = all!(V::Tup(v) => v)
             && let Some(v) = kids(self, v, eqs)

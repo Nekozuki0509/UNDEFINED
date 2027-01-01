@@ -197,7 +197,8 @@ impl<'a> Cx<'a> {
                 UNKNOWN
             }
             H::Return(v) => {
-                self.eval(st, v);
+                let v = self.eval(st, v);
+                self.leave(st, v);
                 st.dead = true;
                 UNKNOWN
             }
@@ -264,7 +265,14 @@ impl<'a> Cx<'a> {
                 for (i, h) in v {
                     f[*i] = self.eval(st, h);
                 }
-                V::Obj(self.p.objs[*k].as_ref().map(|o| o.0.id), Rc::new(f))
+                let o = self.p.objs[*k].as_ref();
+                if let Some((_, n)) = o
+                    && !n.is_empty()
+                {
+                    let n = n.iter().map(|i| if let V::Int(l) = self.slot(st, *i) { l } else { self.free() }).collect();
+                    f.push(V::Nums(Rc::new(n)));
+                }
+                V::Obj(o.map(|o| o.0.id), Rc::new(f))
             }
             H::Case(a, id, span) => match self.eval(st, a) {
                 V::Obj(Some(c), f) if c == *id => f[0].clone(),
@@ -371,7 +379,9 @@ impl<'a> Cx<'a> {
                     self.pat(&mut s, p, UNKNOWN);
                 }
                 let loops = std::mem::take(&mut self.loops);
+                self.inside += 1;
                 self.eval(&mut s, &l.body);
+                self.inside -= 1;
                 self.loops = loops;
                 UNKNOWN
             }
@@ -512,10 +522,12 @@ impl<'a> Cx<'a> {
             let t = t.clone();
             return self.fresh(&t);
         }
-        if let Some(v) = st.env.get(&i) {
-            return v.clone();
+        let t = self.f.tys[i].clone();
+        if let Some(mut v) = st.env.get(&i).cloned() {
+            self.number(st, &mut v, &t);
+            return v;
         }
-        let v = self.fresh(&self.f.tys[i].clone());
+        let v = self.fresh(&t);
         st.env.insert(i, v.clone());
         v
     }
@@ -910,7 +922,7 @@ impl<'a> Cx<'a> {
         }
     }
     /// 正の数で割った商か余り。
-    fn split(&mut self, a: &Lin, k: i128, quot: bool) -> Lin {
+    pub fn split(&mut self, a: &Lin, k: i128, quot: bool) -> Lin {
         let q = match a.constant() {
             Some(a) => Lin::n(a.div_euclid(k)),
             None if k == 1 => a.clone(),
@@ -935,7 +947,7 @@ impl<'a> Cx<'a> {
             _ => Lin::atom(self.at.get(Def::Pow2(e.clone()))),
         }
     }
-    fn mul(&mut self, a: &Lin, z: &Lin) -> Lin {
+    pub fn mul(&mut self, a: &Lin, z: &Lin) -> Lin {
         for (a, z) in [(a, z), (z, a)] {
             if let Some(k) = a.constant() {
                 return z.scale(k).unwrap_or_else(|| self.free());
@@ -961,22 +973,23 @@ impl<'a> Cx<'a> {
     // ---- 呼び出し ----
     fn call(&mut self, st: &mut St, h: &'a H, args: &'a [H]) -> V {
         let mut hit: Vec<(&'a H, usize)> = vec![];
+        let mut vals = vec![];
         for (k, a) in args.iter().enumerate() {
-            if let (Some(_), H::RefMut(p)) = (borrowed(a, &self.f.tys), a) {
-                self.read(st, p);
+            vals.push(match (borrowed(a, &self.f.tys), a) {
+                (Some(_), H::RefMut(p)) => self.read(st, p),
+                (Some((i, _)), _) => self.slot(st, i),
+                _ => self.eval(st, a),
+            });
+            if borrowed(a, &self.f.tys).is_some() {
                 hit.push((a, k));
-            } else if borrowed(a, &self.f.tys).is_some() {
-                hit.push((a, k));
-            } else {
-                self.eval(st, a);
             }
         }
         // 書き換えられる引数
         let mut m = Mods::new();
-        for (a, k) in hit {
+        for (a, k) in &hit {
             let (i, proj) = borrowed(a, &self.f.tys).unwrap();
             let f: Vec<usize> = proj.iter().map_while(|x| if let Proj::Field(i) = x { Some(*i) } else { None }).collect();
-            for (path, how) in on_arg(self.p, self.eff, h, k) {
+            for (path, how) in on_arg(self.p, self.eff, h, *k) {
                 if f.len() < proj.len() {
                     m.insert((i, f.clone(), How::Elems));
                 } else {
@@ -984,17 +997,37 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        let ret = targets(self.p, h).and_then(|f| f.first().map(|f| self.p.funcs[*f].ret.clone()));
-        self.havoc(st, &m);
-        match ret {
-            // 型の引数ごとに型が違うことがあるので、仮想呼び出しでは数と真偽だけを信じる
-            Some(t) if matches!(h, H::Call(..)) || matches!(t, Ty::Int(_) | Ty::Bool) => {
-                if t == Ty::Never {
-                    st.dead = true;
+        let fs = targets(self.p, h).unwrap_or_default();
+        let (H::Call(.., span) | H::Virt(.., span) | H::CallV(.., span)) = h else { unreachable!() };
+        let mut calls = vec![];
+        for f in &fs {
+            let mut vals = vals.clone();
+            if let H::Call(k, ..) = h {
+                // 実行時に決まる型の引数は、普通の引数の後に付く
+                for i in &self.p.calls[*k].1 {
+                    vals.push(self.slot(st, *i));
                 }
-                self.fresh(&t)
             }
+            if let (H::Virt(sel, ..), Some(V::Obj(_, o))) = (h, vals.first())
+                && let Some(V::Nums(n)) = o.last()
+                && let Some((_, at)) = self.p.vts.iter().filter_map(|v| v.get(sel)).find(|x| x.0 == *f)
+            {
+                // 値が持っている数のうち、どれを渡すか
+                let n: Vec<V> = at.iter().map(|i| n.get(*i).map_or(UNKNOWN, |l| V::Int(l.clone()))).collect();
+                vals.extend(n);
+            }
+            vals.resize(self.p.funcs[*f].params, UNKNOWN);
+            calls.push(self.before(st, *f, &vals, *span));
+        }
+        self.havoc(st, &m);
+        // 型の引数ごとに型が違うことがあるので、仮想呼び出しでは数と真偽だけを信じる
+        let ret = match fs.first().map(|f| &self.p.funcs[*f].ret) {
+            Some(t) if matches!(h, H::Call(..)) || matches!(t, Ty::Int(_) | Ty::Bool) => self.fresh(&t.clone()),
             _ => UNKNOWN,
+        };
+        match fs[..] {
+            [f] => self.after(st, f, &calls[0], ret, &spec::outs(&hit, &self.f.tys)),
+            _ => ret,
         }
     }
 

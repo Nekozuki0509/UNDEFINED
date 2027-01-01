@@ -1,5 +1,6 @@
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
+use un::prove::Answer;
 
 const USAGE: &str = "使い方:
   un run <ファイル>     実行する
@@ -31,7 +32,7 @@ fn main() -> ExitCode {
         }
     };
     if cmd == "prove" {
-        report(file, &src, &un::prove::prove(&p));
+        report(file, &src, p.steps, &un::prove::prove(&p));
         return ExitCode::SUCCESS;
     }
     if cmd == "check" {
@@ -56,9 +57,20 @@ fn main() -> ExitCode {
 }
 
 /// 示せなかった所と、種類ごとの数を表示する。
-fn report(file: &str, src: &str, sites: &[un::prove::Site]) {
+fn report(file: &str, src: &str, steps: usize, sites: &[un::prove::Site]) {
     for s in sites.iter().filter(|s| !s.ok) {
-        let help = s.need.as_ref().map(|n| format!("足りないこと: {n}"));
+        let mut help = vec![];
+        match s.answer {
+            Answer::Tired => help.push(format!("条件が複雑すぎて、調べきれませんでした。@file prove_steps({}); のように、手数を増やせます", steps * 10)),
+            Answer::Big => help.push("数が大きくなりすぎて、調べきれませんでした。入力などの範囲を書くと、示せることがあります".into()),
+            _ => {}
+        }
+        help.extend(s.need.as_ref().map(|n| format!("足りないこと: {n}")));
+        if let Some((f, at)) = &s.from {
+            let line = src[..at.lo as usize].matches('\n').count() + 1;
+            help.push(format!("{f} の中で使う: {} ({line}行目)", &src[at.lo as usize..at.hi as usize]));
+        }
+        let help = (!help.is_empty()).then(|| help.join("\n    "));
         let e = un::diag::Error { span: s.span, msg: format!("示せない ({})", s.kind.name()), help };
         println!("{}\n", e.render(file, src).replacen("エラー: ", "", 1));
     }

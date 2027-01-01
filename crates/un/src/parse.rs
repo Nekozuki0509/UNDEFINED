@@ -121,11 +121,22 @@ impl Parser<'_> {
             if self.is("@") && matches!(self.peek2(), T::Id(x) if x == "file") {
                 self.bump();
                 self.bump();
-                if self.name()? != "allow" {
-                    return err(self.prev(), "@file の後は allow(..) です");
+                match self.name()?.as_str() {
+                    "allow" => {
+                        self.want("(")?;
+                        f.allow.extend(self.list(")", |p| Ok((p.name()?, p.prev())))?);
+                    }
+                    "prove_steps" => {
+                        self.want("(")?;
+                        let span = self.span();
+                        f.steps = match self.bump() {
+                            T::Int(n, None) if (1..=1_000_000_000).contains(&n) => Some(n as usize),
+                            _ => return err_help(span, "prove_steps には、1 から 1000000000 までの数を書きます", "書かなければ 3000 です"),
+                        };
+                        self.want(")")?;
+                    }
+                    _ => return err(self.prev(), "@file の後は allow(..) か prove_steps(..) です"),
                 }
-                self.want("(")?;
-                f.allow.extend(self.list(")", |p| Ok((p.name()?, p.prev())))?);
                 self.want(";")?;
                 continue;
             }
