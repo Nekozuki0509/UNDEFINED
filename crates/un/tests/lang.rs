@@ -70,12 +70,22 @@ fn ng_prove() {
 
 #[test]
 fn warnings() {
+    let mut bad = vec![];
     for (src, want) in examples("warn.txt") {
-        let got = un::compile(&src).unwrap_or_else(|e| panic!("{}", e[0].render("test.un", &src)));
+        let got = match un::compile(&src) {
+            Ok(w) => w,
+            Err(e) => {
+                bad.push(e[0].render("test.un", &src));
+                continue;
+            }
+        };
         let got: Vec<String> = got.iter().map(|e| e.render("test.un", &src)).collect();
         // 何も書いていなければ、警告は出ない
-        assert!(if want.is_empty() { got.is_empty() } else { got.iter().any(|e| e.contains(&want)) }, "{src}\n{got:?}");
+        if if want.is_empty() { !got.is_empty() } else { !got.iter().any(|e| e.contains(&want)) } {
+            bad.push(format!("{src}\n期待: {want}\n結果: {}", got.join("\n")));
+        }
     }
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! 型の検査が終わった後の木。変数は番号になり、暗黙の変換は全部書き出してある。
 //! 実行部分はこれだけを見ればよく、型のことはほとんど知らなくてよい。
 
-use crate::ast::Op;
+use crate::ast::{Item, Op, Suppress};
 use crate::diag::Span;
 use crate::run::Value;
 use crate::types::Ty;
@@ -44,7 +44,10 @@ pub enum H {
     /// `Option` の中身を取り出す。無ければ失敗
     Unwrap(Box<H>, Span),
     /// 中で失敗したら、代わりを使う
-    Else(Box<H>, Box<H>),
+    /// 最後は `else { .. }` の位置。コンパイラが作ったものなら空
+    Else(Box<H>, Box<H>, Span),
+    /// 人が書いた条件。いつも同じ結果になるなら警告する
+    Cond(Box<H>, Span),
     Tup(Vec<H>),
     /// 値を作る。フィールドの番号と値を、書いた順に並べる
     /// 1つ目は `Program::objs` の番号
@@ -246,6 +249,8 @@ pub struct FuncH {
     /// 変数ごとの型と名前、戻り値の型。証明に使う。処理の都合で作った変数は、名前が空か、空白で始まる
     pub tys: Vec<Ty>,
     pub names: Vec<String>,
+    /// 人が書いた変数の、宣言した位置と、`mut` かどうか
+    pub at: Vec<Option<(Span, bool)>>,
     pub ret: Ty,
     /// 本体の初めにある、引数の条件を調べる所の数
     pub pre: usize,
@@ -302,8 +307,27 @@ pub struct Program {
     pub steps: usize,
     /// `@file allow(panic)`。示せない所は、実行時に調べる
     pub allow_panic: bool,
-    /// 人が書いた関数の、名前と場所
-    pub written: Vec<(String, Span)>,
+    /// 人が書いた関数
+    pub written: Vec<Written>,
+    /// 値を捨てている文
+    pub dropped: Vec<Span>,
+    pub sups: Vec<Suppress>,
+    pub items: Vec<Item>,
+    /// `@file allow(panic)` の位置
+    pub allow_at: Option<Span>,
+    /// 警告の照合用。条件なら決まっているはずの結果。`else` と代入なら、使われないはずの所
+    pub claims: Claims,
+}
+
+pub type Claims = HashMap<Span, Option<bool>>;
+
+#[derive(Clone, Debug)]
+pub struct Written {
+    pub name: String,
+    pub span: Span,
+    pub body: Span,
+    /// 引数の並びを、自分だけでは変えられないか。trait の関数や、引数の型で呼び分ける関数など
+    pub fixed: bool,
 }
 
 impl H {
@@ -312,12 +336,12 @@ impl H {
         match self {
             H::Const(_) | H::Take(..) | H::FnVal(_) | H::Lambda(_) | H::Continue(_) => {}
             H::Read(p) | H::RefMut(p) | H::Len(p) => p.kids(f),
-            H::Bin(_, a, z, _) | H::Wrap(_, a, z, _) | H::BitCat(a, z, _) | H::Else(a, z) | H::Fill(a, z, _) | H::FillFn(_, a, z, _) => {
+            H::Bin(_, a, z, _) | H::Wrap(_, a, z, _) | H::BitCat(a, z, _) | H::Else(a, z, _) | H::Fill(a, z, _) | H::FillFn(_, a, z, _) => {
                 f(a);
                 f(z);
             }
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
-            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);

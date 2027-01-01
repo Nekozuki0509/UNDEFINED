@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, m: usize };
+    read { n: usize, _m: usize };
     let mut used = Set::new<usize>();
     for 0..n |_| {
         read { l: usize, xs: [usize; l] };

@@ -115,26 +115,31 @@ impl Site {
 pub struct Report {
     pub sites: Vec<Site>,
     /// 一度も呼ばれないので、調べていない関数
-    pub idle: Vec<(String, Span)>,
+    pub idle: Vec<Written>,
+    /// 作った関数ごとに、呼ばれることがあるか
+    pub reached: Vec<bool>,
+    /// 結果がいつも同じ条件
+    pub always: Vec<(Span, bool)>,
+    /// 中が失敗しないので、要らない `else`
+    pub needless: Vec<Span>,
+    /// 必ず失敗する `assert`
+    pub fails: Vec<Span>,
 }
-impl Report {
-    /// 止めるほどではないが、知らせること
-    pub fn warnings(&self) -> Vec<Error> {
-        let one = |(n, s): &(String, Span)| Error {
-            span: *s,
-            msg: format!("{n} は一度も呼ばれません"),
-            help: Some("中で失敗しないかは、調べていません。わざとなら、名前を _ で始めます".into()),
-        };
-        self.idle.iter().map(one).collect()
-    }
+/// 警告のために調べること。どの回でも成り立ったものだけが残る
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Mark {
+    True(Span),
+    False(Span),
+    Else(Span),
+    Fail(Span),
 }
-
 /// 示せなかった所を、エラーにする。
 pub fn errors(src: &str, p: &Program, r: &Report) -> Vec<Error> {
     if p.allow_panic {
         return vec![];
     }
-    r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).collect()
+    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、assert(false); と書きます".into()) });
+    r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).chain(fails).collect()
 }
 
 /// プログラム全体を調べる。
@@ -232,13 +237,33 @@ pub fn prove(p: &Program) -> Report {
             *old = s;
         }
     }
-    let idle = idle(p, &|f| reached(&f));
-    Report { sites: all.into_values().collect(), idle }
+    // 警告を調べる。今の呼び出し方や、関数の中から求めた条件は使わない。呼び方が変われば、要るかもしれないため
+    let mut marks: HashMap<Mark, bool> = HashMap::new();
+    for f in (0..p.funcs.len()).filter(reached) {
+        let mut c = cx(f);
+        (c.report, c.alone, c.marks) = (true, true, Some(HashMap::new()));
+        c.seen = std::mem::take(&mut seen[f]);
+        c.function(&[]);
+        for (k, v) in c.marks.unwrap() {
+            *marks.entry(k).or_insert(true) &= v;
+        }
+    }
+    let mut out = Report { sites: all.into_values().collect(), idle: idle(p, &|f| reached(&f)), reached: (0..p.funcs.len()).map(|f| reached(&f)).collect(), always: vec![], needless: vec![], fails: vec![] };
+    for (m, _) in marks.into_iter().filter(|m| m.1) {
+        match m {
+            Mark::True(s) => out.always.push((s, true)),
+            Mark::False(s) => out.always.push((s, false)),
+            Mark::Else(s) if s != Span::default() => out.needless.push(s),
+            Mark::Else(_) => {}
+            Mark::Fail(s) => out.fails.push(s),
+        }
+    }
+    out
 }
 /// 一度も呼ばれない関数。
-fn idle(p: &Program, reached: &dyn Fn(usize) -> bool) -> Vec<(String, Span)> {
+fn idle(p: &Program, reached: &dyn Fn(usize) -> bool) -> Vec<Written> {
     let used: HashSet<Span> = p.funcs.iter().enumerate().filter(|f| reached(f.0)).map(|f| f.1.span).collect();
-    p.written.iter().filter(|(n, s)| !used.contains(s) && !n.starts_with('_')).cloned().collect()
+    p.written.iter().filter(|f| !used.contains(&f.span)).cloned().collect()
 }
 /// 引数の式としては書けない条件のうち、あれば示せるようになるものを1つずつ試して探す。
 /// 「配列のどの要素も n 未満」など
@@ -294,6 +319,8 @@ struct Cx<'a> {
     live: bool,
     /// 引数について、どの呼び出しでも成り立つことを使わないか
     alone: bool,
+    /// 警告のために調べているなら、その結果
+    marks: Option<HashMap<Mark, bool>>,
     /// クロージャの中なら1以上
     inside: usize,
     sites: Sites,
@@ -341,6 +368,7 @@ impl<'a> Cx<'a> {
             report: false,
             live: true,
             alone: false,
+            marks: None,
             inside: 0,
             sites: Sites::new(),
             wants: vec![],
@@ -407,6 +435,15 @@ impl<'a> Cx<'a> {
             }
         }
         st.assume(goal);
+    }
+    /// 警告のために、いつも成り立つかを記録する
+    fn mark(&mut self, st: &St, m: Mark, f: &solve::F) {
+        // そもそも来ない所なら、何でも示せてしまう
+        if !self.report || self.marks.is_none() || st.dead || self.prove(st, &solve::F::False) {
+            return;
+        }
+        let ok = self.prove(st, f);
+        *self.marks.as_mut().unwrap().entry(m).or_insert(true) &= ok;
     }
     /// 128ビットに収まるか。本当の端より少し厳しい条件で調べるので、通り過ぎても、その条件が成り立つとは言えない
     fn check_big(&mut self, st: &mut St, span: Span, goal: solve::F) {

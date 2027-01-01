@@ -33,7 +33,7 @@ fn main() -> ExitCode {
         };
     }
     match un::compile(&src) {
-        Ok(w) => w.iter().for_each(|w| eprintln!("{}\n", w.render(file, &src).replacen("エラー", "警告", 1))),
+        Ok(w) => w.iter().for_each(|w| eprintln!("{}\n", w.render(file, &src))),
         Err(e) => return fail(file, &src, &e),
     }
     if cmd == "check" {

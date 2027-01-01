@@ -10,6 +10,9 @@ fn main() {
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
     let Ok(p) = un::load(&src) else { return println!("compile") };
+    if let Some(e) = audit::lint(&src, &input) {
+        return println!("{e}");
+    }
     let sites = un::prove::prove(&p).sites;
     let Err(e) = un::exec(&src, &input, &mut std::io::sink(), 256 << 20) else { return println!("ok") };
     println!("{}", audit::audit(&src, &sites, &e));

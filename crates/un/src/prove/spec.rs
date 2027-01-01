@@ -227,7 +227,7 @@ impl<'a> Cx<'a> {
         let from = st.clone();
         let spec = &self.specs[self.id];
         let pre = if self.alone { vec![] } else { spec.borrow().pre.clone().unwrap_or_default() };
-        let req = spec.borrow().req.clone();
+        let req = if self.marks.is_some() { vec![] } else { spec.borrow().req.clone() };
         self.grant(&mut st, &from, &pre);
         self.grant(&mut st, &from, extra);
         for r in &req {

@@ -1,7 +1,7 @@
 //! エラーの持ち方と表示。
 
 /// ソースの中の位置(バイト)。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Span {
     pub lo: u32,
     pub hi: u32,

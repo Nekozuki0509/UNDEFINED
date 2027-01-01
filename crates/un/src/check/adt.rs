@@ -356,7 +356,7 @@ impl Checker {
     }
     fn temp(&mut self, ty: Ty, span: Span) -> usize {
         self.id(&ty, span);
-        self.vars.push(Var { name: String::new(), ty, mutable: true });
+        self.vars.push(Var { name: String::new(), ty, mutable: true, at: None });
         self.vars.len() - 1
     }
     fn sees(&self, f: &FieldT) -> bool {

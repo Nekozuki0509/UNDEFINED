@@ -108,14 +108,15 @@ impl Checker {
         self.scopes = vec![HashMap::new()];
         let mark = self.tys.len();
         for ((n, m, _), t) in f.params.iter().zip(&ps) {
-            self.declare(n, t.clone(), *m, f.span);
+            let i = self.declare(n, t.clone(), *m, f.span);
+            self.vars[i].at = Some(f.at[i]);
         }
         for i in first..first + nums {
             let k = self.targs.iter().position(|t| *t == Ty::Rt(i));
             let p = k.map(|k| self.tps[k].clone());
             self.inf.rts.insert(i, p.as_ref().map_or("?".into(), |p| p.name.clone()));
             let name = p.as_ref().map_or(String::new(), |p| p.name.clone());
-            self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false });
+            self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false, at: None });
         }
         let mut pre = vec![];
         for (k, (_, m, t)) in f.params.iter().enumerate() {
@@ -139,6 +140,7 @@ impl Checker {
             params: ps.len() + nums,
             tys: self.vars.iter().map(|v| self.inf.full(&v.ty)).collect(),
             names: self.vars.iter().map(|v| v.name.clone()).collect(),
+            at: self.vars.iter().map(|v| v.at.map(|s| (s, v.mutable))).collect(),
             ret: self.inf.full(&r),
             pre: pre.len() - 1,
             body: H::Block(pre),
@@ -191,10 +193,18 @@ impl Checker {
         }
         Ok(())
     }
-    /// 人が書いた関数の、名前と場所。一度も呼ばれないものを知らせるのに使う
-    pub fn written(&self) -> Vec<(String, Span)> {
+    /// 人が書いた関数。警告を出すのに使う
+    pub fn written(&self) -> Vec<Written> {
+        let fns = &self.ts.fns;
         let made = |f: &Func| f.params.first().is_some_and(|p| p.0 == " from");
-        self.ts.fns.iter().filter(|f| f.decl.body.is_some() && !made(&f.decl)).map(|f| (f.decl.name.clone(), f.decl.span)).collect()
+        // 引数の型で呼び分ける関数は、使わない引数も要る。
+        // 同じ名前のメソッドがほかにもあれば、親か trait に合わせたものかもしれない
+        let shared = |f: &decl::FnInfo| f.self_ty.is_some() && (f.body_of.is_none() || fns.iter().filter(|g| g.self_ty.is_some() && g.decl.name == f.decl.name).count() > 1);
+        let one = |f: &decl::FnInfo| {
+            let body = f.decl.body.as_ref().filter(|_| !made(&f.decl))?.span;
+            Some(Written { name: f.decl.name.clone(), span: f.decl.span, body, fixed: shared(f) || f.decl.alt.is_some() })
+        };
+        fns.iter().filter_map(one).collect()
     }
     pub fn check_needs(&mut self) -> Res<()> {
         let old = (self.tps.clone(), self.bounds.clone());

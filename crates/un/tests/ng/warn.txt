@@ -3,3 +3,67 @@ fn f() { } fn main() { }  //! f は一度も呼ばれません
 fn _f() { } fn main() { }  //!
 struct A { fn f(&self) { } } fn main() { let a = A { }; print(1); }  //! f は一度も呼ばれません
 fn f(x: u64) -> u64 { x } fn ap(g: fn(u64) -> u64) -> u64 { g(1) } fn main() { print(ap(f)); }  //!
+// 使っていないもの
+let x = 1; print(2);  //! [unused]: x は使われていません
+let _x = 1; print(2);  //!
+let mut n = 0; for 0..3 |_| { n += 1; }  //! [unused]: n は使われていません
+for 0..3 |i| { print(1); }  //! [unused]: i は使われていません
+let v = [1, 2]; print(v.map(|x| 3));  //! [unused]: x は使われていません
+fn f(a: u8, b: u8) -> u8 { a } fn main() { print(f(1, 2)); }  //! [unused]: b は使われていません
+fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //!
+trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //!
+struct A { x: u8 } fn main() { print(1); }  //! [unused]: A は使われていません
+const N: u8 = 3; fn main() { print("{N}"); }  //!
+const N: u8 = 3; fn main() { print("N"); }  //! [unused]: N は使われていません
+let n: usize = 3; let v: [u8; n] = [0; 3]; print(v);  //!
+let n = 3; let f = |x: u64| x +| n; print(f(1));  //!
+// 捨てた値
+let x = 1; x + 1; print(x);  //! [unused_result]: この値は、使われずに捨てられます
+fn f() -> Option<u8> { Some(1) } fn main() { f(); }  //! [unused_result]
+fn f() -> Option<u8> { Some(1) } fn main() { let _ = f(); }  //!
+let mut v = Vec[1]; v.pop(); print(v);  //!
+fn f(v: &mut Vec<u8>) -> usize { v.push(1); v.len } fn main() { let mut v = Vec::new<u8>(); f(&mut v); print(v); }  //!
+// 読まれない代入
+let mut x = 1; x = 2; print(x);  //! [unused_assign]: x に入れたこの値は、一度も使われません
+let mut x = 1; print(x); x = 2;  //! [unused_assign]: x に入れたこの値は、一度も使われません
+let mut x = 1; for 0..3 |_| { print(x); x = 2; }  //!
+let mut x = 1; while x < 5 { if x == 3 { x = 9; continue; } x += 1; }  //!
+read { n: i32, v: [i32; 3] }; let mut x = 0; let y = { x = n; v[x] } else { x }; print(y);  //!
+let mut a = 1; let mut b = 2; (a, b) = (b, a); print(a, b);  //!
+let mut x = 1; let r = &mut x; r = 5; print(x);  //!
+// 要らない mut
+let mut x = 1; print(x);  //! [unused_mut]: x は書き換えないので、mut は要りません
+let mut v = Vec[1]; v[0] = 2; print(v);  //!
+let mut v = Vec[1]; for &mut v |x| { x = 1; } print(v);  //!
+let mut x: u8; x = 1; x = 2; print(x);  //! [unused_assign]
+// いつも同じ条件
+read { x: usize }; if x >= 0 { print(1); }  //! [always]: この条件は、いつも真です
+read { x: u8 }; if x > 3 && x < 2 { print(1); }  //! [always]: この条件は、いつも偽です
+read { i: usize }; let v = [1, 2]; if i < v.len { print(v[i]); }  //!
+read { i: usize }; let v = [1, 2]; assert(i < v.len); print(v[i]); if i < 2 { print(1); }  //! [always]: この条件は、いつも真です
+while true { }  //! ずっと回すなら、loop を使います
+loop { }  //!
+const D: bool = false; fn main() { if D { print(1); } }  //! [always]: この条件は、いつも偽です
+@suppress(always) const D: bool = false; fn main() { if D { print(1); } if D && "a".len == 1 { print(2); } }  //!
+fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //!
+fn f<T>(v: &Vec<T>) -> bool { if v.len == 0 { true } else { false } } fn main() { print(f(&Vec[1]), f(&Vec::new<u8>())); }  //!
+// 終わらない再帰
+fn f(x: u8) -> u8 { f(x) } fn main() { print(f(1)); }  //! [endless]: f は、必ず自分を呼び続けるので、終わりません
+fn f(x: u8) -> u8 { g(x) } fn g(x: u8) -> u8 { if x == 0 { f(1) } else { f(2) } } fn main() { print(f(1)); }  //! [endless]: g は、必ず
+fn f(x: u8) -> u8 { if x == 0 { return 1; } f(x - 1) } fn main() { print(f(1)); }  //!
+fn f(x: u8) -> bool { x == 0 || f(x - 1) } fn main() { print(f(1)); }  //!
+// 要らないもの
+let v = [1, 2]; print(v[0] else { 3 });  //! [needless]: 中で失敗することが無いので、この else は要りません
+read { i: usize }; let v = [1, 2]; print(v[i] else { 3 });  //!
+read { n: u8 } else { return }; print(n);  //!
+@file allow(panic); fn main() { }  //! [needless]: 全部示せているので、allow(panic) は要りません
+@file allow(panic); fn main() { read { i: usize }; print([1, 2][i]); }  //!
+// @suppress
+@suppress(unused) let x = 1; print(2);  //!
+@suppress(unused) fn f() { } fn main() { }  //!
+@file suppress(unused, unused_mut); fn f() { } fn main() { let mut x = 1; print(x); }  //!
+struct A { @suppress(unused) fn f(&self) { } } fn main() { let a = A { }; print(a is A); }  //!
+@suppress(unused) let x = 1; print(x);  //! [needless]: unused の警告は出ていないので、この @suppress は要りません
+@suppress(unused_mut) let x = 1;  //! [unused]: x は使われていません
+@file suppress(needless); fn main() { @suppress(unused) let x = 1; print(x); }  //!
+@suppress(always) fn f() { let n = 3; if n > 2 { print(1); } } fn main() { f(); }  //!
