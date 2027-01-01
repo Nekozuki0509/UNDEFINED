@@ -912,16 +912,18 @@ impl Checker {
     /// 条件。`|x|` が付くときは、取り出す前の値と、`Option` かどうかと、中身の型を返す。
     fn cond(&mut self, c: &Expr, p: Option<&Pat>) -> Res<(H, Option<(bool, Pat, Ty)>)> {
         let Some(p) = p else { return Ok((self.to(c, &Ty::Bool)?, None)) };
-        let (h, t) = match self.expr(c, None)? {
-            R::Pl { p, ty, .. } => {
-                // 変数から取り出すときは借りる。中身は参照になる
-                let t = match self.inf.get(&ty) {
-                    Ty::Opt(t) => Ty::Opt(rc(self.lent((*t).clone()))),
-                    t => self.lent(t),
-                };
-                (H::Read(p), t)
+        let r = self.expr(c, None)?;
+        let (h, t) = self.value(r, c.span)?;
+        // `if o |x|` は移動して取り出す。`if &o |x|` なら借りるので、中身は参照になる
+        let t = match self.inf.get(&t) {
+            Ty::Ref(x) => match self.inf.get(&x) {
+                Ty::Opt(x) => Ty::Opt(rc(self.lent((*x).clone()))),
+                _ => t,
+            },
+            Ty::Mut(x) if matches!(self.inf.get(&x), Ty::Opt(_)) => {
+                return err_help(c.span, "&mut のまま Option の中身を取り出すのは、段階1ではできません", "読むだけなら & を付けます");
             }
-            r => self.value(r, c.span)?,
+            t => t,
         };
         Ok(match self.inf.get(&t) {
             Ty::Opt(t) => (h, Some((true, p.clone(), (*t).clone()))),
@@ -936,17 +938,28 @@ impl Checker {
         Ok(Some((opt, self.pat(&p, &t, true)?)))
     }
 
+    /// `for` で回すもの。所有権の扱いは、書いた人が選ぶ。
+    /// `xs` は移動して中身をもらい、`&xs` は借り、`&mut xs` は中身を書き換えられる。
     fn iter(&mut self, e: &Expr) -> Res<(H, Ty)> {
-        let (p, t, ..) = self.place_of(e)?;
-        match self.inf.get(&t) {
-            Ty::Range(t) | Ty::Pad(t) => Ok((H::Read(p), (*t).clone())),
-            t => match self.elem(&t) {
-                // 繰り返しは借りるだけ。複製できない要素は参照になる
-                Some(el) => Ok((H::Read(p), self.lent(el))),
-                None if matches!(t, Ty::String | Ty::Str) => err_help(e.span, "文字列はそのままでは繰り返せません", ".chars() か .bytes() を使います"),
-                None => err(e.span, format!("{} は for で回せません", self.show(&t))),
-            },
+        let r = self.expr(e, None)?;
+        let (h, t) = self.value(r, e.span)?;
+        let t = self.inf.get(&t);
+        let (inner, via) = match &t {
+            Ty::Ref(x) => (self.inf.get(x), Via::Shared),
+            Ty::Mut(x) => (self.inf.get(x), Via::Mut),
+            _ => (t.clone(), Via::Own),
+        };
+        match &inner {
+            Ty::Range(x) | Ty::Pad(x) if via != Via::Mut => return Ok((h, (**x).clone())),
+            Ty::String | Ty::Str => return err_help(e.span, "文字列はそのままでは繰り返せません", ".chars() か .bytes() を使います"),
+            _ => {}
         }
+        let Some(el) = self.elem(&inner) else { return err(e.span, format!("{} は for で回せません", self.show(&t))) };
+        Ok((h, match via {
+            Via::Own => el,
+            Via::Shared => self.lent(el),
+            Via::Mut => Ty::Mut(rc(el)),
+        }))
     }
 
     // ---- 分岐 ----
@@ -972,8 +985,18 @@ impl Checker {
     }
 
     fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
-        let (p, t, via, ..) = self.place_of(s)?;
-        let subj = H::Read(p);
+        // 場所なら、移動が要るかどうかは腕を見てから決める。値なら、中身をそのままもらえる
+        let (place, temp, t, via) = match self.expr(s, None)? {
+            R::Pl { p, ty, via, mutable, name } => (Some((p, mutable, name)), None, ty, via),
+            r => {
+                let (h, t) = self.value(r, s.span)?;
+                match self.inf.get(&t) {
+                    Ty::Ref(t) | Ty::Mut(t) => (None, Some(h), (*t).clone(), Via::Shared),
+                    t => (None, Some(h), t, Via::Own),
+                }
+            }
+        };
+        let mut moves = false;
         let mut ty = want;
         let (mut out, mut all) = (vec![], vec![]);
         let (mut total, mut seen) = (false, vec![]);
@@ -982,11 +1005,14 @@ impl Checker {
             if total {
                 return err(a.span, "この腕には来ません。前の腕で全部受けています");
             }
+            let n = self.vars.len();
             let row = self.scoped(|c| {
                 let p = match (&a.pat, &a.bind) {
                     (Some(p), _) | (None, Some(p)) => Some(c.pat_via(p, &t, a.pat.is_some(), via)?),
                     _ => None,
                 };
+                // 複製できないものを取り出す腕が1つでもあれば、対象を移動する
+                moves |= c.vars[n..].iter().any(|v| c.inf.copy(&v.ty) != Some(true));
                 let g = a.guard.as_ref().map(|g| c.to(g, &Ty::Bool)).transpose()?;
                 c.uninit = before.clone();
                 let h = c.arm(&a.body, &mut ty, &mut all)?;
@@ -1003,6 +1029,11 @@ impl Checker {
             && let Some(m) = self.missing(&t, &seen) {
                 return err_help(span, format!("{}場合がありません", if m == "残り" { "残りの".into() } else { format!("{m} の") }), "else => で残りを受けられます");
             }
+        let subj = match (place, temp) {
+            (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
+            (Some((p, ..)), _) => H::Read(p),
+            (_, h) => h.unwrap(),
+        };
         self.merge_all(all, before);
         Ok(val(H::Match(b(subj), out, span), ty.unwrap_or(Ty::Never)))
     }
@@ -1627,10 +1658,10 @@ impl Checker {
             S::Assert(e) => (H::Assert(b(self.to(e, &Ty::Bool)?), e.span), unit()),
             S::Read(vs, els) => {
                 let mut out = vec![];
-                for (n, span, t) in vs {
+                for (n, mutable, span, t) in vs {
                     let ty = self.read_base(t)?;
                     let rt = self.read_ty(t)?;
-                    let i = self.declare(n, ty, true, *span);
+                    let i = self.declare(n, ty, *mutable, *span);
                     out.push(H::ReadVar(i, rt, *span));
                 }
                 out.push(unit_h());

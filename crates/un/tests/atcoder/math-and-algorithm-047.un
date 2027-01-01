@@ -9,7 +9,7 @@ fn main() {
         d[s] = 0;
         q.push(s);
         while q.pop_front() |pos| {
-            for g[pos] |i| {
+            for &g[pos] |i| {
                 if d[i] == -1 {
                     d[i] = 1 - d[pos];
                     q.push(i);

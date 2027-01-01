@@ -6,7 +6,7 @@ fn main() {
     let mut q = Deque[(1usize, w[0])];
     dist[1] = 0;
     while q.pop_front() |(pos, we)| {
-        for g[pos] |i| {
+        for &g[pos] |i| {
             if dist[i] > dist[pos] + we {
                 dist[i] = dist[pos] + we;
                 q.push((i, we + w[i - 1]));

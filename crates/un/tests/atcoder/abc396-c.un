@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, m: usize, b: [i64; n], w: [i64; m] };
+    read { n: usize, m: usize, mut b: [i64; n], mut w: [i64; m] };
     b.sort();
     b.reverse();
     w.sort();

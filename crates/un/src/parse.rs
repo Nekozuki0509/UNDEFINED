@@ -249,10 +249,11 @@ impl Parser<'_> {
             self.bump();
             self.bump();
             let v = self.list("}", |p| {
+                let m = p.eat("mut");
                 let n = p.name()?;
                 let s = p.prev();
                 p.want(":")?;
-                Ok((n, s, p.read_ty()?))
+                Ok((n, m, s, p.read_ty()?))
             })?;
             let b = if self.eat("else") { Some(self.block()?) } else { None };
             self.want(";")?;

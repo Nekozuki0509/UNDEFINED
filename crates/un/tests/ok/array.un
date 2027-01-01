@@ -17,16 +17,32 @@ fn main() {
     g[1][2] = 7;
     (g[0][0], g[1][2]) = (g[1][2], g[0][0]);
     print(g);  //> [[7, 0, 0], [0, 0, 0]]
+    let mut w2 = Vec[1, 2];
     let mut names = Vec::new<String>();
     names.push("b");
     names.push("a");
     names.sort();
-    for (names, 0..) |s, i| { print(i, s); }
+    for (&names, 0..) |s, i| { print(i, s); }
     //> 0 a
     //> 1 b
     print(names.join("-"));  //> a-b
     // 無い所は else で受ける
     print(g[5][0] else { -1 }, names.pop() else { "なし" });  //> -1 b
+    // 所有権をどうするかは、`&` で選ぶ
+    for &names |s| { print(s); }  //> a
+    for &mut w2 |x| { x *= 10; }
+    print(w2);  //> [10, 20]
+    let mut gone = Vec::new<String>();
+    for names |s| { gone.push(s); }  // 中身をもらう。names はもう使えない
+    print(gone);  //> [a]
+    let o: Option<String> = "猫";
+    if &o |s| { print(s.len, o); }  //> 3 Some(猫)
+    if o |s| { gone.push(s); }
+    print(gone);  //> [a, 猫]
+    let e: Option<String> = "犬";
+    &e match { Some(s) => print(s), None => {} }  //> 犬
+    let s: String = e match { Some(s) => s, None => "" };
+    print(s);  //> 犬
     let mut t = (1, "x");
     t.0 += 4;
     print(t, (1, 2) < (1, 3));  //> (5, x) true

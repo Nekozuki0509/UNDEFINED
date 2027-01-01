@@ -49,3 +49,11 @@ fn deep_recursion() {
     // 深すぎるときは、突然落ちずにエラーになる
     assert!(common::run(&src(100_000_000), "").1.unwrap().contains("呼び出しが深すぎます"));
 }
+
+#[test]
+fn error_at_japanese() {
+    // 日本語で終わる途中のソースでも、エラーを表示できる
+    for src in ["fn main() { print(\"猫", "fn main() { } 猫", "fn main() { let s = \"\"\"\n目", "猫"] {
+        assert!(common::run(src, "").1.unwrap().starts_with("エラー: "));
+    }
+}

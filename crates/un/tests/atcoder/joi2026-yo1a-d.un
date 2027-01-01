@@ -1,6 +1,6 @@
 fn main() {
     read { n: usize, c: [[char; n]; n] };
-    for c |row| {
+    for &c |row| {
         if same(row) { print("Yes"); return; }
     }
     for 0..n |j| {

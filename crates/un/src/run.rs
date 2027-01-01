@@ -575,7 +575,12 @@ impl Vm<'_> {
                     vs.push(self.eval(h)?);
                 }
                 // 短いほうで止まる。pad だけなら、一番長いものに合わせる
-                let len = vs.iter().filter_map(count).min().or_else(|| vs.iter().filter_map(padded).max());
+                // `&mut xs` の長さは、回し始めたときに決める
+                let mut lens = vec![];
+                for v in &vs {
+                    lens.push(count(self.follow(v, Span::default())?));
+                }
+                let len = lens.into_iter().flatten().min().or_else(|| vs.iter().filter_map(padded).max());
                 let mut k = 0;
                 while len.is_none_or(|n| k < n) {
                     let v = if let [v] = &vs[..] { nth(v, k) } else { Value::Tup(Rc::new(vs.iter().map(|v| nth(v, k)).collect())) };
@@ -906,6 +911,12 @@ fn padded(v: &Value) -> Option<i128> {
 fn nth(v: &Value, k: i128) -> Value {
     match v {
         Value::Arr(a) => a[k as usize].clone(),
+        // `&mut xs` は、要素への参照を渡す
+        Value::Ref(r) => {
+            let mut path = r.1.clone();
+            path.push(k as usize);
+            Value::Ref(Rc::new((r.0, path)))
+        }
         Value::Range(a, _, false) => Value::Int(a + k),
         Value::Range(_, z, true) => Value::Int(z.expect("終わりの無い範囲の rev") - 1 - k),
         // pad: 配列と、足りないときの値

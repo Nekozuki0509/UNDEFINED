@@ -13,7 +13,7 @@ fn main() {
 fn dfs(pos: usize, visited: &mut [bool], g: &[Vec<usize>], dp: &mut [u64]) {
     visited[pos] = true;
     dp[pos] = 1;
-    for g[pos] |i| {
+    for &g[pos] |i| {
         if !visited[i] {
             dfs(i, visited, g, dp);
             dp[pos] += dp[i];

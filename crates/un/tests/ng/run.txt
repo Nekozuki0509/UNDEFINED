@@ -12,3 +12,7 @@ let mut a = Vec[1, 2]; let r = &mut a[1]; a.clear(); print(r);  //! 長さは 0�
 assert 1 + 1 == 3;  //! assert が成り立ちません
 read { n: u8 };  //! 入力が足りません
 let x = i128::MAX; print(x * 2);  //! 128ビットを超えました
+let v = Vec[1]; for v |x| { } print(v);  //! もう別の所へ移動しています
+let o = Some(Vec[1]); if o |v| { } print(o);  //! もう別の所へ移動しています
+let o = Some(Vec[1]); o match { Some(v) => print(v), None => {} } print(o);  //! もう別の所へ移動しています
+let mut v = Vec[1, 2]; for &mut v |x| { v.clear(); x += 1; }  //! 長さは 0、添字は 0

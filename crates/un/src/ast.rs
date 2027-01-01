@@ -161,7 +161,8 @@ pub struct Stmt {
 pub enum S {
     Let(Pat, Option<TyExpr>, Option<Expr>),
     Assign(Expr, Option<Op>, Expr),
-    Read(Vec<(String, Span, TyExpr)>, Option<Block>),
+    /// 名前、`mut` かどうか、位置、型
+    Read(Vec<(String, bool, Span, TyExpr)>, Option<Block>),
     Assert(Expr),
     Expr(Expr),
 }

@@ -33,12 +33,13 @@ pub fn err_help<T>(span: Span, msg: impl Into<String>, help: impl Into<String>) 
 impl Error {
     /// `main.un:3:5` と、該当の行に印を付けたものを返す。
     pub fn render(&self, file: &str, src: &str) -> String {
-        let lo = (self.span.lo as usize).min(src.len());
+        let lo = src.floor_char_boundary(self.span.lo as usize);
         let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
         let line = src[start..].lines().next().unwrap_or("");
         let no = src[..start].matches('\n').count() + 1;
         let col = src[start..lo].chars().count() + 1;
-        let hi = (self.span.hi as usize).clamp(lo, start + line.len().max(lo - start));
+        // ファイルの終わりなどを指すときも、文字の途中で切らない
+        let hi = src.floor_char_boundary((self.span.hi as usize).clamp(lo, start + line.len().max(lo - start)));
         let pad = " ".repeat(no.to_string().len());
         let mark = "^".repeat(width(&src[lo..hi]).max(1));
         let mut out = format!(
