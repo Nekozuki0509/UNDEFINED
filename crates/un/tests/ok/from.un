@@ -1,0 +1,43 @@
+// From と .into()
+struct Account { id: String, balance: u64, memo: String }
+@from(Account) struct Balance {
+    id: String,
+    @from(balance) amount: u64,
+    note: String = "なし",
+}
+struct Api { user: String, amount: i64 }
+@into(Api) struct Row { @into(user) name: String, amount: u32 }
+
+struct Celsius { deg: f64 }
+struct Fahrenheit { deg: f64 }
+impl From<Celsius> for Fahrenheit { fn from(c: Celsius) -> Self { Self { deg: c.deg * 1.8 + 32.0 } } }
+impl From<f64> for Fahrenheit { fn from(deg: f64) -> Self { Self { deg } } }
+
+struct Id { n: u64 }
+@implicit impl From<u64> for Id { fn from(n: u64) -> Self { Self { n } } }
+fn find(id: Id) -> String { "{id.n}番" }
+
+// 型の引数を持つ trait
+trait Scale<T> { fn scale(&self, by: T) -> String; }
+struct Len has Scale<u64>, Scale<f64> {
+    v: f64,
+    @override fn scale { (&self, by: u64) -> String { "整数倍{self.v * by as f64}" } (&self, by: f64) -> String { "小数倍{self.v * by}" } }
+}
+// 条件に書いた Scale<u64> のほうが使われる
+fn triple<S has Scale<u64>>(s: &S) -> String { s.scale(3) }
+fn make<T has From<f64>>() -> T { T::from(1.5) }
+
+fn main() {
+    let a = Account { id: "a1", balance: 50, memo: "x" };
+    let b: Balance = a.into();
+    print(b);  //> Balance { id: a1, amount: 50, note: なし }
+    let r: Api = Row { name: "太郎", amount: 7 }.into();
+    print(r);  //> Api { user: 太郎, amount: 7 }
+    let f: Fahrenheit = Celsius { deg: 100.0 }.into();
+    let g: Fahrenheit = 50.0.into();
+    print(f.deg, g.deg, Fahrenheit::from(Celsius { deg: 0.0 }).deg);  //> 212 50 32
+    // @implicit を付けた変換は、.into() も要らない
+    print(find(5u64), find(7));  //> 5番 7番
+    let l = Len { v: 2.0 };
+    print(l.scale(2u64), l.scale(0.5), triple(&l), make<Fahrenheit>().deg);  //> 整数倍4 小数倍1 整数倍6 1.5
+}

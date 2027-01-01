@@ -54,14 +54,18 @@ impl Checker {
             if info.decl.body.is_none() {
                 continue;
             }
-            if info.tps.is_empty() {
-                self.intern_fn(id, vec![], info.decl.span)?;
+            if info.tps.len() == info.fixed.len() {
+                self.intern_fn(id, info.fixed, info.decl.span)?;
                 continue;
             }
             // `T: i64 | f64` なら、それぞれの型で読む。それ以外は `T` のまま読む
             let mut all = vec![vec![]];
             for (k, b) in info.bounds.iter().enumerate() {
-                let c = if b.one_of.is_empty() { vec![Ty::Param(k)] } else { b.one_of.clone() };
+                let c = match info.fixed.get(k) {
+                    Some(t) => vec![t.clone()],
+                    None if b.one_of.is_empty() => vec![Ty::Param(k)],
+                    None => b.one_of.clone(),
+                };
                 all = all.iter().flat_map(|a| c.iter().map(|t| [a.clone(), vec![t.clone()]].concat())).collect();
             }
             for args in all {
@@ -72,7 +76,7 @@ impl Checker {
             let f = self.func(fid, args, false)?;
             self.ins.funcs[iid] = Some(f);
         }
-        let Some(&main) = self.funcs.get("main") else { return err(Span::default(), "main 関数がありません") };
+        let Some(main) = self.funcs.get("main").map(|v| v[0]) else { return err(Span::default(), "main 関数がありません") };
         let info = &self.ts.fns[main];
         if !info.decl.params.is_empty() || !info.tps.is_empty() {
             return err(info.decl.span, "main は引数を取れません");
@@ -91,6 +95,7 @@ impl Checker {
         self.rts = (first..first + nums).collect();
         self.inf.rts.clear();
         self.owner = info.owner;
+        self.reading = (id, decl && args.iter().any(|t| matches!(t, Ty::Param(_))));
         self.self_ty = info.self_ty.as_ref().map(|t| t.subst(&args));
         self.tps = info.tps.clone();
         self.bounds = info.bounds.clone();
@@ -322,7 +327,7 @@ impl Checker {
             if info.decl.body.is_none() || info.own > 0 {
                 continue;
             }
-            let fargs = info.owner.and_then(|o| self.lift(i, &args, o)).unwrap_or_default();
+            let fargs = info.owner.map_or(Some(info.fixed.clone()), |o| self.lift(i, &args, o)).unwrap_or_default();
             let f = self.intern_fn(f, fargs, span)?;
             self.ins.vts[k].insert(sel, f);
         }
@@ -367,6 +372,9 @@ impl Checker {
     pub fn fn_args(&mut self, id: usize, mut owner: Vec<Ty>, ts: &[TyExpr], span: Span) -> Res<Vec<Ty>> {
         let info = self.ts.fns[id].clone();
         let (own, name) = (info.own, &info.decl.name);
+        if owner.is_empty() {
+            owner = info.fixed.clone();
+        }
         if ts.is_empty() {
             owner.extend((0..own).map(|_| self.inf.var()));
             return Ok(owner);

@@ -88,6 +88,9 @@ pub enum E {
     Closure(Vec<(Pat, Option<TyExpr>)>, Box<Expr>, bool),
     /// `make(3)(4)`、`(self.f)(x)`
     CallV(Box<Expr>, Vec<Expr>),
+    /// 呼び出しの引数の中だけにある、`tls: true` と `...list`
+    Named(String, Box<Expr>),
+    Spread(Box<Expr>),
     /// `Map["a": 1]`
     MapLit(Vec<(Expr, Expr)>),
     /// `u64::MAX`
@@ -206,6 +209,12 @@ pub struct Func {
     pub tps: Vec<TParam>,
     /// 名前、`mut` かどうか、型
     pub params: Vec<(String, bool, TyExpr)>,
+    /// 引数ごとの既定値。並びは `params` と同じ
+    pub defs: Vec<Option<Expr>>,
+    /// 最後の引数が `xs: ...T` か。型は `Vec<T>` にしてある
+    pub many: bool,
+    /// `fn send { .. }` の何番目か。1つだけの関数なら `None`
+    pub alt: Option<usize>,
     pub ret: Option<TyExpr>,
     /// 本体の無い関数は、子や実装する側で書く
     pub body: Option<Block>,
@@ -220,17 +229,24 @@ pub struct TParam {
     /// 数の引数なら、その型
     pub num: Option<TyExpr>,
     pub sup: Option<TyExpr>,
-    pub has: Vec<(String, Span)>,
+    pub has: Vec<TraitRef>,
 }
 
 /// 宣言の前に付ける印。
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Attrs {
     pub sealed: bool,
     pub final_: bool,
     pub override_: bool,
     pub pri: bool,
+    pub implicit: bool,
+    /// `@from(Account)` と `@into(Theirs)`。フィールドに付けたときは、相手のフィールドの名前
+    pub from: Vec<(String, Span)>,
+    pub into: Vec<(String, Span)>,
 }
+
+/// trait の名前と、型の引数
+pub type TraitRef = (String, Span, Vec<TyExpr>);
 
 #[derive(Clone, Debug)]
 pub struct Const {
@@ -248,7 +264,7 @@ pub struct Field {
     pub span: Span,
     pub ty: TyExpr,
     pub default: Option<Expr>,
-    pub pri: bool,
+    pub attrs: Attrs,
 }
 
 #[derive(Clone, Debug)]
@@ -269,7 +285,7 @@ pub struct TypeDecl {
     pub attrs: Attrs,
     pub tps: Vec<TParam>,
     pub parent: Option<TyExpr>,
-    pub has: Vec<(String, Span)>,
+    pub has: Vec<TraitRef>,
     pub fields: Vec<Field>,
     pub variants: Vec<Variant>,
     pub consts: Vec<Const>,
@@ -280,6 +296,7 @@ pub struct TypeDecl {
 pub struct TraitDecl {
     pub name: String,
     pub span: Span,
+    pub tps: Vec<TParam>,
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
 }
@@ -288,7 +305,9 @@ pub struct TraitDecl {
 #[derive(Clone, Debug)]
 pub struct Impl {
     pub tps: Vec<TParam>,
-    pub tr: (String, Span),
+    pub tr: TraitRef,
+    /// `@implicit` が付いているか
+    pub implicit: bool,
     /// 型の名前と、その引数
     pub target: (String, Span, Vec<TyExpr>),
     pub consts: Vec<Const>,

@@ -1,0 +1,60 @@
+// オーバーロード、既定値、名前つき、可変長
+struct Embed { text: String, color: u32 = 0 }
+
+fn send {
+    (s: &str) -> String { send(Embed { text: s.to_string() }) }
+    (e: Embed) -> String { "埋め込み:{e.text}({e.color})" }
+    (e: Embed, to: &str) -> String { "{send(e)}→{to}" }
+}
+fn kind { (x: u8) -> &str { "小さい" } (x: u64) -> &str { "大きい" } (x: f64) -> &str { "小数" } }
+
+@sealed struct Role { name: String }
+struct Wolf : Role {}
+struct Fox : Role {}
+fn power { (r: &Role) -> u64 { 1 } (w: &Wolf) -> u64 { 9 } }
+
+fn connect(host: &str, port: u16 = 80, tls: bool = port_is_safe()) -> String { "{host}:{port} {tls}" }
+fn port_is_safe() -> bool { false }
+
+fn largest(first: i64, rest: ...i64) -> i64 {
+    let mut m = first;
+    for rest |x| { m = max(m, x); }
+    m
+}
+fn lines(sep: &str, xs: ...String) -> String { xs.join(sep) }
+
+struct Dog {
+    log: Vec<String> = Vec[],
+    fn new { () -> Self { Self { } } (first: &str) -> Self { Self { log: Vec[first.to_string()] } } }
+    fn feed {
+        (&mut self, n: u64, times: u64 = 1) { self.log.push("{n}個を{times}回"); }
+        (&mut self, name: &str) { self.log.push("{name}を1つ"); }
+    }
+}
+trait Speak { fn say { (&self) -> String; (&self, to: &str) -> String; } }
+impl Speak for Dog { fn say { (&self) -> String { "ワン" } (&self, to: &str) -> String { "{to}にワン" } } }
+
+fn deep { (x: u8, y: u8) -> u8 { x } (x: u64, y: u64) -> u64 { y } (x: &str, y: u8) -> u8 { y } }
+
+fn main() {
+    print(send("やあ"), send(Embed { text: "a", color: 5 }), send(Embed { text: "b" }, "general"));
+    //> 埋め込み:やあ(0) 埋め込み:a(5) 埋め込み:b(0)→general
+    // ぴったり合うものが無ければ、変換して合うもの。2つ以上なら細かいほう
+    print(kind(5u8), kind(5u16), kind(5u64), kind(1.5));  //> 小さい 大きい 大きい 小数
+    print(power(&Wolf { name: "A" }), power(&Fox { name: "B" }));  //> 9 1
+    print(connect("a.com"), connect("a.com", 443), connect("a.com", tls: true));
+    //> a.com:80 false a.com:443 false a.com:80 true
+    print(connect(port: 1, host: "b"));  //> b:1 false
+    print(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(deep(1u8, 2u8), 3u8), 4u8), 5u8), 6u8), 7u8), 8u8), 9u8), 9u8), 9u8), 9u8), y: 300u64));  //> 300
+    let list = Vec[7, 9, 8];
+    print(largest(3), largest(3, 1, 4), largest(1, ...list), largest(0, 5, ...[1, 20], 6));  //> 3 4 9 20
+    print(lines("-", "a", "b"), lines("-"));  //> a-b 
+    let mut d = Dog::new("はじめ");
+    d.feed(3);
+    d.feed("骨");
+    d.feed(2, times: 5);
+    print(d.log, Dog::new().log, d.say(), d.say("猫"));
+    //> [はじめ, 3個を1回, 骨を1つ, 2個を5回] [] ワン 猫にワン
+    let s: &dyn Speak = &d;
+    print(s.say("犬"));  //> 犬にワン
+}

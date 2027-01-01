@@ -16,6 +16,8 @@ cargo test --release
 - 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`read` / `print`
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
+- 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
+- 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、
@@ -31,6 +33,7 @@ cargo test --release
 | `hir.rs` / `check.rs` | 型を調べ、暗黙の変換を全部書き出した木にする |
 | `check/decl.rs` | 型の宣言を読む |
 | `check/adt.rs` | struct・enum・union・trait の値を使う側 |
+| `check/pick.rs` | 呼ぶ関数を選び、引数を並べる。`From` の変換 |
 | `check/inst.rs` | 型の引数ごとに、関数と型を作る |
 | `check/func.rs` | 関数の値、`Map`、`Set` |
 | `run.rs` | その木をたどって実行する |

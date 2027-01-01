@@ -17,16 +17,19 @@ mod adt;
 mod decl;
 mod func;
 mod inst;
+mod pick;
 
-use decl::{Named, Tp, Bound};
+use decl::{Bound, Named, Tp};
+use pick::Cand;
 
 pub fn check(f: &File) -> Res<Program> {
-    let mut allow_clone = false;
+    let (mut allow_clone, mut allow_into) = (false, false);
     for (a, s) in &f.allow {
         match a.as_str() {
             "clone" => allow_clone = true,
+            "into" => allow_into = true,
             "panic" => {}
-            _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic と clone)")),
+            _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic、clone、into)")),
         }
     }
     let mut c = Checker {
@@ -52,6 +55,12 @@ pub fn check(f: &File) -> Res<Program> {
         owner: None,
         tys: vec![],
         allow_clone,
+        allow_into,
+        reading: (0, false),
+        picked: HashMap::new(),
+        trying: 0,
+        tried: HashMap::new(),
+        fixed: vec![],
     };
     c.declare_types(f)?;
     for g in &f.funcs {
@@ -62,9 +71,11 @@ pub fn check(f: &File) -> Res<Program> {
             return err(g.span, "self を取れるのは、型の { } の中の関数だけです");
         }
         let id = c.add_fn(g, None, None, false)?;
-        if c.funcs.insert(g.name.clone(), id).is_some() {
-            return err(g.span, format!("{} は2回定義されています", g.name));
+        let v = c.funcs.entry(g.name.clone()).or_default();
+        if !v.is_empty() && !matches!(g.alt, Some(k) if k > 0) {
+            return err_help(g.span, format!("{} は2回定義されています", g.name), format!("引数の型で呼び分けるなら、fn {} {{ (..) {{ .. }} (..) {{ .. }} }} とまとめます", g.name));
         }
+        v.push(id);
     }
     c.infer_args = true;
     let main = c.check_all()?;
@@ -99,7 +110,7 @@ struct Checker {
     /// 型の引数として使っている変数
     rts: Nums,
     caps: BTreeSet<usize>,
-    funcs: HashMap<String, usize>,
+    funcs: HashMap<String, Vec<usize>>,
     /// 関数ごとの、引数と戻り値の型
     sigs: Vec<(Vec<Ty>, Ty)>,
     /// 名前から変数の番号。内側ほど後ろ
@@ -117,6 +128,16 @@ struct Checker {
     /// 検査の終わりに確定させる型
     tys: Vec<(Ty, Span)>,
     allow_clone: bool,
+    allow_into: bool,
+    /// 今読んでいる関数の番号と、`T` のまま読んでいる途中か
+    reading: (usize, bool),
+    /// `T` のまま読んだときに選んだもの。実際の型で読み直すときも、同じものを使う
+    picked: HashMap<(usize, Span), usize>,
+    /// 試しに読んでいる深さと、その間に選んだもの。`f(f(f(..)))` で、内側を何度も選び直さないため
+    trying: usize,
+    tried: HashMap<Span, Vec<pick::Tried>>,
+    /// `From<Celsius>` のような trait を作っている間の、決まった型の引数
+    fixed: Vec<Ty>,
 }
 
 #[derive(Clone)]
@@ -457,7 +478,17 @@ impl Checker {
         }
         // 型が決まっていない所に入れるときは、収まることを確かめてから
         let (h, got) = self.value(R::Val { h, ty: got, wild, lit }, span)?;
-        if self.fits(&got, &want) { Ok(h) } else { self.mismatch(span, &want, &got) }
+        if self.fits(&got, &want) {
+            return Ok(h);
+        }
+        // 許可してあれば、From の変換を自動で使う
+        match self.auto_from(&got, &want) {
+            Some((id, a, t)) => {
+                let h = self.coerce(val(h, got), &t, span)?;
+                Ok(self.call_h(id, a, vec![h], span))
+            }
+            None => self.mismatch(span, &want, &got),
+        }
     }
     /// 同じ型にできるか。`&u64` と `u64` のように、写せる型の参照は中身と同じものとして扱う。
     fn fits(&mut self, got: &Ty, want: &Ty) -> bool {
@@ -645,8 +676,11 @@ impl Checker {
                     if let Some(c) = self.ts.consts.get(x).cloned() {
                         return self.use_const(&c, Default::default(), span);
                     }
-                    if let Some(&id) = self.funcs.get(x) {
-                        return self.fn_value(id, span);
+                    if let Some(v) = self.funcs.get(x) {
+                        if v.len() > 1 {
+                            return err_help(span, format!("{x} は引数の型で呼び分けるので、そのままでは値にできません"), format!("|x| {x}(x) のように包みます"));
+                        }
+                        return self.fn_value(v[0], span);
                     }
                     return err(span, format!("{x} が見つかりません"));
                 };
@@ -666,6 +700,7 @@ impl Checker {
             E::New(q, n, ts, inits, base) => self.new_value(q.as_deref(), n, ts, inits, base.as_deref(), span, want.as_ref())?,
             E::Dot(n, args) => self.dot(n, args, span, want.as_ref())?,
             E::Closure(ps, body, _) => self.closure(ps, body, span, want.as_ref())?,
+            E::Named(..) | E::Spread(_) => return err(span, "この書き方は、関数の引数の中だけで使えます"),
             E::CallV(f, args) => self.call_value(f, args, span)?,
             E::MapLit(v) => self.map_lit(v, span, want.as_ref())?,
             E::Path(t, m) => match (IntTy::parse(t), m.as_str()) {
@@ -820,7 +855,7 @@ impl Checker {
                 }
                 return err_help(span, format!("{} に {m} はありません", self.show(&t)), format!("メソッドなら {m}() と書きます"));
             }
-            E::Method(a, m, ts, args) => self.method(a, m, ts, args, span)?,
+            E::Method(a, m, ts, args) => self.method(a, m, ts, args, span, want.as_ref())?,
             E::Call(q, f, ts, args) => self.call(q, f, ts, args, span, want.as_ref())?,
             E::If(c, p, t, f) => {
                 let (head, patb) = self.cond(c, p.as_ref())?;
@@ -1549,24 +1584,29 @@ impl Checker {
             }
             _ => {}
         }
-        let Some(&i) = self.funcs.get(f) else { return err(span, format!("関数 {f} が見つかりません")) };
+        let Some(v) = self.funcs.get(f).cloned() else { return err(span, format!("関数 {f} が見つかりません")) };
+        let v: Vec<Cand> = v.into_iter().map(|id| Cand { id, owner: vec![], me: None }).collect();
+        let i = v[self.choose(&v, ts, args, f, span)?].id;
         let targs = self.fn_args(i, vec![], ts, span)?;
         let (ps, r) = self.sig_of(i, &targs);
         // 求められた型から、型の引数が決まることもある
         if let (Some(w), false) = (want, targs.is_empty()) {
             self.hint(&r, w);
         }
-        let hs = self.args(&ps, args, f, span)?;
+        let hs = self.args_for(i, &targs, &ps, args, span)?;
         Ok(val(self.call_h(i, targs, hs, span), r))
     }
 
-    fn method(&mut self, a: &Expr, m: &str, ts: &[TyExpr], args: &[Expr], span: Span) -> Res<R> {
+    fn method(&mut self, a: &Expr, m: &str, ts: &[TyExpr], args: &[Expr], span: Span, want: Option<&Ty>) -> Res<R> {
         use M::*;
         let argc = |n: usize| if args.len() == n { Ok(()) } else { err(span, format!("{m} の引数は {n} 個です")) };
         if let ("or_insert", E::Method(inner, e, _, k), [v]) = (m, &a.k, args)
             && let ("entry", [k]) = (e.as_str(), &k[..])
         {
             return self.entry(inner, k, v, span);
+        }
+        if m == "into" && args.is_empty() {
+            return self.into(a, want, span);
         }
         let is_super = matches!(&a.k, E::Var(x) if x == "super");
         let r = if is_super { self.expr(&Expr { k: E::Var("self".into()), span: a.span }, None)? } else { self.expr(a, None)? };
