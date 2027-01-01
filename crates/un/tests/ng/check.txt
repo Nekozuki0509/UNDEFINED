@@ -26,3 +26,4 @@ read { n: usize }; n += 1;  //! n は書き換えられません
 let g = Vec[Vec[1]]; for g[0] |x| { }  //! g の要素は移動できません
 let v = Vec[1]; for &mut v |x| { }  //! v は書き換えられません
 let g = Vec[Some(Vec[1])]; g[0] match { Some(v) => print(v), None => {} }  //! g の要素は移動できません
+let x = 1.5 as% u8;  //! as% は整数どうしだけです

@@ -516,9 +516,10 @@ impl Parser<'_> {
     fn cast(&mut self) -> Res<Expr> {
         let mut e = self.unary()?;
         while self.eat("as") {
+            let wrap = self.eat("%");
             let t = self.ty()?;
             let span = e.span.to(t.span);
-            e = Expr { k: E::As(Box::new(e), t), span };
+            e = Expr { k: E::As(Box::new(e), t, wrap), span };
         }
         Ok(e)
     }

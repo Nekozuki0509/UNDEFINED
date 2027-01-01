@@ -14,6 +14,9 @@ fn main() {
     let name = "猫";
     print("{name}は{x * 2}歳 {{}}", r"\d{x}");  //> 猫は18歳 {} \d{x}
     print("こん" ++ "にちは", 31u5 ++ 0u6 ++ 1u5);  //> こんにちは 63489
+    // as は入らなければエラー、as% はビットをそのまま読み替える
+    let u = 200u8;
+    print(!0usize as% isize, -1 as% u8, 300 as% u8, u as% i8, u as i8 else { 0 });  //> -1 255 44 -56 0
     let text = """
         1行目
           2行目

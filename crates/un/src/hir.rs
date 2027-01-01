@@ -30,6 +30,8 @@ pub enum H {
     Fit(Box<H>, TyId, Span),
     /// `usize<1..=n>` の範囲に入るかを調べる
     InRange(Box<H>, Box<H>, Box<H>, bool, Span),
+    /// 型の幅に切り詰めて、ビットを読み替える (`as%`)
+    Reinterpret(Box<H>, TyId, Span),
     /// 配列の長さが合うかを調べる。`[[T; 2]; 3]` なら `[3, 2]`
     HasLen(Box<H>, Vec<H>, Span),
     ToF(Box<H>),

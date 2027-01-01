@@ -16,3 +16,5 @@ let v = Vec[1]; for v |x| { } print(v);  //! もう別の所へ移動してい�
 let o = Some(Vec[1]); if o |v| { } print(o);  //! もう別の所へ移動しています
 let o = Some(Vec[1]); o match { Some(v) => print(v), None => {} } print(o);  //! もう別の所へ移動しています
 let mut v = Vec[1, 2]; for &mut v |x| { v.clear(); x += 1; }  //! 長さは 0、添字は 0
+print(!0usize as isize);  //! 結果の 18446744073709551615 が isize に収まりません
+print(-1 as% u128);  //! u128 に収まりません

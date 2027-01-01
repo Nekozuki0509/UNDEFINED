@@ -396,6 +396,15 @@ impl Vm<'_> {
                 }
                 v
             }
+            H::Reinterpret(a, t, span) => {
+                let r = self.range(*t);
+                let n = wrap(self.eval(a)?.int(), r);
+                // 128ビットの型の、まだ扱えない部分
+                if n < r.lo || n > r.hi {
+                    return fail(*span, format!("結果が {} に収まりません。段階1の u128 は半分までです", self.p.ints[*t].as_ref().unwrap().1));
+                }
+                Value::Int(n)
+            }
             H::HasLen(a, dims, span) => {
                 let v = self.eval(a)?;
                 let mut ns = vec![];

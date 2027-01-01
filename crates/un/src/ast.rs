@@ -104,7 +104,8 @@ pub enum E {
     Block(Block),
     /// `e else { .. }`
     Else(Box<Expr>, Block),
-    As(Box<Expr>, TyExpr),
+    /// `e as T`。最後が true なら、ビットをそのまま読み替える `as%`
+    As(Box<Expr>, TyExpr, bool),
     Is(Box<Expr>, Pat),
     Range(Box<Expr>, Option<Box<Expr>>, bool),
     Break(Option<String>, Option<Box<Expr>>),

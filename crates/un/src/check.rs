@@ -806,12 +806,17 @@ impl Checker {
                 }
                 val(H::Else(b(h), b(eh)), t)
             }
-            E::As(a, t) => {
+            E::As(a, t, wrap) => {
                 let to = self.ty(t)?;
                 let r = self.expr(a, None)?;
                 let (h, from) = self.raw(r, a.span)?;
                 let from = self.unref(&from);
                 match (&from, &to) {
+                    (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::Int(_)) if *wrap => {
+                        let id = self.id(&to, span);
+                        val(H::Reinterpret(b(h), id, span), to)
+                    }
+                    _ if *wrap => return err_help(span, format!("as% は整数どうしだけです。これは {} から {} です", self.show(&from), self.show(&to)), "小数との変換は as を使います"),
                     (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::F64) => val(H::ToF(b(h)), Ty::F64),
                     (Ty::F64, Ty::Int(_)) => R::Val { h: H::ToInt(b(h), a.span), ty: to, wild: true, lit: false },
                     (Ty::Int(_) | Ty::IVar(_) | Ty::Math, Ty::Int(_)) => {
