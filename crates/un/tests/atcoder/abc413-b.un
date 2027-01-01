@@ -1,0 +1,8 @@
+fn main() {
+    read { n: usize, s: [String; n] };
+    let mut set = Set::new<String>();
+    for (&s, 0..) |a, i| {
+        for (&s, 0..) |b, j| { if i != j { set.insert(a ++ b); } }
+    }
+    print(set.len);
+}

@@ -1,0 +1,61 @@
+// 型の引数に、入力から読んだ数を使う。n は値が自分で持っている
+struct Dsu<const n: usize> {
+    parent: [usize; n],
+    size: [usize; n],
+
+    fn new() -> Self { Self { parent: [|i| i; n], size: [1; n] } }
+    fn find(&mut self, x: usize) -> usize {
+        let mut r = x;
+        while self.parent[r] != r {
+            self.parent[r] = self.parent[self.parent[r]];
+            r = self.parent[r];
+        }
+        r
+    }
+    fn unite(&mut self, a: usize, b: usize) -> bool {
+        let (mut x, mut y) = (self.find(a), self.find(b));
+        if x == y { return false; }
+        if self.size[x] < self.size[y] { (x, y) = (y, x); }
+        self.parent[y] = x;
+        self.size[x] += self.size[y];
+        true
+    }
+    fn groups(&mut self) -> usize { (0..n).filter(|i| self.parent[i] == i).len }
+}
+
+struct Graph<const n: usize> has Describe {
+    edges: Vec<(usize, usize)> = Vec[],
+    @override fn describe(&self) -> String { "頂点{n} 辺{self.edges.len}" }
+}
+trait Describe { fn describe(&self) -> String; }
+
+fn connect<const n: usize>(g: &Graph<n>) -> Dsu<n> {
+    let mut d = Dsu::new<n>();
+    for &g.edges |(a, b)| { d.unite(a, b); }
+    d
+}
+struct Matrix<const r: usize, const c: usize> { data: [[u64; c]; r] }
+fn transpose<const r: usize, const c: usize>(m: &Matrix<r, c>) -> Matrix<c, r> {
+    Matrix { data: [|i| [|j| m.data[j][i]; r]; c] }
+}
+
+//< 5 2
+//< 0 1 3 4
+fn main() {
+    read { n: usize, m: usize, es: [(usize, usize); m] };
+    let g = Graph<n> { edges: Vec[es[0], es[1]] };
+    let mut d = connect(&g);
+    print(d.groups(), d.unite(0, 1), d.unite(1, 3), d.groups());  //> 3 false true 2
+    let x: &dyn Describe = &g;
+    print(x.describe(), g.describe());  //> 頂点5 辺2 頂点5 辺2
+    // 決まった数と混ぜてもよい。クロージャの中でも使える
+    let t = Matrix<2, m> { data: [[1, 2], [3, 4]] };
+    print(transpose(&t).data, transpose(&transpose(&t)) == t);  //> [[1, 3], [2, 4]] true
+    let make = || Dsu::new<m>();
+    print(make());  //> Dsu { parent: [0, 1], size: [1, 1] }
+    let all = Vec[Dsu::new<n>(), connect(&g)];
+    print(all.map(|d| d.parent[1]));  //> [1, 0]
+    for 1..=2 |k| { print(Dsu::new<k>().parent); }
+    //> [0]
+    //> [0, 1]
+}

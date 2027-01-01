@@ -1,0 +1,33 @@
+// 関数を値として扱う
+fn twice(f: fn(u64) -> u64, x: u64) -> u64 { f(f(x)) }
+fn triple(x: u64) -> u64 { x * 3 }
+fn adder(n: u64) -> fn(u64) -> u64 { |x| x + n }
+fn apply<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+struct Button { label: String, on_press: fn(&str) -> String }
+
+fn main() {
+    let half = |x| x / 2;
+    print(twice(half, 8), twice(triple, 2), twice(|x| x + 1, 5));  //> 2 18 7
+    print(adder(3)(4));  //> 7
+    // 外の変数は、作ったときの値が使われる
+    let mut n = 10;
+    let add = |x: u64, y: u64| x + y + n;
+    n = 100;
+    print(add(1, 2), n);  //> 13 100
+    print(apply("あい", |s| s.chars().len), apply(3, |x| "{x}個"));  //> 2 3個
+    let b = Button { label: "押す", on_press: |who| "{who}が押した" };
+    print((b.on_press)("太郎"));  //> 太郎が押した
+    let fs = Vec[half, triple, adder(1)];
+    print(fs.map(|f| f(10)), [1, 2, 3].map(triple));  //> [5, 30, 11] [3, 6, 9]
+    let fact = |n| { let mut r = 1; for 1..=n |i| { r *= i; } r };
+    print(fact(5));  //> 120
+    let sign = |x: i64| match { 0 => "零", if x > 0 => "正", else => "負" };
+    print(sign(0), sign(5), sign(-5));  //> 零 正 負
+    print([3, 1, 2].fold(0, |a, x| a * 10 + x), (1..=4).fold(1, |a, x| a * x));  //> 312 24
+    let mut words = Vec["ccc", "a", "bb"];
+    words.sort_by_key(|w| w.len);
+    print(words);  //> [a, bb, ccc]
+    let hello = || "やあ";
+    print(hello());  //> やあ
+}

@@ -7,7 +7,7 @@ use crate::ast::Op;
 use crate::diag::{Error, Span};
 use crate::hir::*;
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::rc::Rc;
 
@@ -20,6 +20,8 @@ pub enum Value {
     Str(Rc<String>),
     Arr(Rc<VecDeque<Value>>),
     Tup(Rc<Vec<Value>>),
+    Map(Rc<Table>),
+    Fn(Rc<Fun>),
     /// struct、enum、union の値。どの型かを自分で持っている
     Obj(Rc<Con>, Rc<Vec<Value>>),
     None,
@@ -30,6 +32,81 @@ pub enum Value {
     Ref(Rc<(usize, Vec<usize>)>),
     /// 移動した後の変数
     Moved,
+}
+
+/// 関数の値。
+#[derive(Debug)]
+pub enum Fun {
+    /// 関数の番号と、型の引数の数
+    Named(usize, Vec<Value>),
+    /// `Program::lambdas` の番号と、外から持ってきた値
+    Lambda(usize, Vec<Value>),
+}
+
+/// Map と Set。入れた順に並ぶ。
+/// 消した所は空けておき、半分を越えたら詰める。なので、番号は消すまで変わらない
+#[derive(Clone, Debug, Default)]
+pub struct Table {
+    at: HashMap<Value, usize>,
+    ent: Vec<Option<(Value, Value)>>,
+    set: bool,
+}
+impl Table {
+    fn get(&self, k: &Value) -> Option<usize> {
+        self.at.get(k).copied()
+    }
+    /// 前に入っていた値を返す。
+    fn insert(&mut self, k: Value, v: Value) -> Option<Value> {
+        if let Some(i) = self.get(&k) {
+            return Some(std::mem::replace(&mut self.ent[i].as_mut().unwrap().1, v));
+        }
+        self.at.insert(k.clone(), self.ent.len());
+        self.ent.push(Some((k, v)));
+        None
+    }
+    fn remove(&mut self, k: &Value) -> Option<Value> {
+        let (_, v) = self.ent[self.at.remove(k)?].take()?;
+        if self.at.len() * 2 < self.ent.len() {
+            self.ent.retain(Option::is_some);
+            for (i, e) in self.ent.iter().enumerate() {
+                *self.at.get_mut(&e.as_ref().unwrap().0).unwrap() = i;
+            }
+        }
+        Some(v)
+    }
+    fn iter(&self) -> impl Iterator<Item = (usize, &Value, &Value)> {
+        self.ent.iter().enumerate().filter_map(|(i, e)| e.as_ref().map(|(k, v)| (i, k, v)))
+    }
+    /// `get` や `iter` で得た番号の値
+    fn val(&self, i: usize) -> &Value {
+        &self.ent[i].as_ref().unwrap().1
+    }
+}
+impl PartialEq for Value {
+    fn eq(&self, o: &Value) -> bool {
+        self.cmp(o).is_eq()
+    }
+}
+impl Eq for Value {}
+impl std::hash::Hash for Value {
+    fn hash<S: std::hash::Hasher>(&self, s: &mut S) {
+        match self {
+            Value::Int(n) => n.hash(s),
+            Value::F64(n) => n.to_bits().hash(s),
+            Value::Bool(n) => n.hash(s),
+            Value::Char(n) => n.hash(s),
+            Value::Str(n) => n.hash(s),
+            Value::Arr(a) => a.iter().for_each(|v| v.hash(s)),
+            Value::Tup(a) => a.iter().for_each(|v| v.hash(s)),
+            Value::Obj(c, a) => {
+                c.id.hash(s);
+                a.iter().for_each(|v| v.hash(s));
+            }
+            Value::None => 0u8.hash(s),
+            Value::Some(v) => v.hash(s),
+            _ => {}
+        }
+    }
 }
 
 impl Value {
@@ -67,6 +144,7 @@ impl Value {
             Value::Tup(t) | Value::Obj(_, t) => t.get(i),
             Value::Arr(a) => a.get(i),
             Value::Some(x) => Some(x),
+            Value::Map(m) => m.ent.get(i)?.as_ref().map(|e| &e.1),
             _ => None,
         }
     }
@@ -75,6 +153,7 @@ impl Value {
             Value::Tup(t) | Value::Obj(_, t) => Rc::make_mut(t).get_mut(i),
             Value::Arr(a) => Rc::make_mut(a).get_mut(i),
             Value::Some(x) => Some(Rc::make_mut(x)),
+            Value::Map(m) => Rc::make_mut(m).ent.get_mut(i)?.as_mut().map(|e| &mut e.1),
             _ => None,
         }
     }
@@ -96,6 +175,11 @@ impl Value {
             (None, Some(_)) => Ordering::Less,
             (Some(_), None) => Ordering::Greater,
             (Some(a), Some(b)) => a.cmp(b),
+            (Map(a), Map(b)) => {
+                let same = a.at.len() == b.at.len() && a.iter().all(|(_, k, v)| b.get(k).is_some_and(|i| b.val(i).cmp(v).is_eq()));
+                if same { Ordering::Equal } else { a.at.len().cmp(&b.at.len()).then(Ordering::Less) }
+            }
+            (Fn(a), Fn(b)) => Rc::as_ptr(a).cmp(&Rc::as_ptr(b)),
             (Range(a, b, c), Range(x, y, z)) => (a, b, c).cmp(&(x, y, z)),
             _ => unreachable!("比べられない値: {self:?} {o:?}"),
         }
@@ -138,12 +222,23 @@ impl std::fmt::Display for Value {
                 list(f, &mut a.iter())?;
                 write!(f, ")")
             }
+            Value::Map(m) => {
+                write!(f, "{{")?;
+                for (n, (_, k, v)) in m.iter().enumerate() {
+                    write!(f, "{}{k}", if n > 0 { ", " } else { "" })?;
+                    if !m.set {
+                        write!(f, ": {v}")?;
+                    }
+                }
+                write!(f, "}}")
+            }
+            Value::Fn(_) => write!(f, "fn"),
             Value::Obj(c, a) => match &c.shape {
                 Shape::Case => write!(f, "{}", a[0]),
                 Shape::Unit => write!(f, "{}", c.name),
                 Shape::Tuple => {
                     write!(f, "{}(", c.name)?;
-                    list(f, &mut a.iter())?;
+                    list(f, &mut a[..a.len() - c.nums].iter())?;
                     write!(f, ")")
                 }
                 Shape::Named(ns) if ns.is_empty() => write!(f, "{} {{}}", c.name),
@@ -231,6 +326,38 @@ impl Vm<'_> {
         }
     }
 
+    /// 型の引数として渡す数。
+    fn nums(&self, v: &[usize]) -> impl Iterator<Item = Value> {
+        v.iter().map(|i| self.stack[self.base + i].clone())
+    }
+    fn call_value(&mut self, f: &Fun, args: Vec<Value>, span: Span) -> R {
+        let (k, caps) = match f {
+            Fun::Named(i, nums) => return self.call(*i, args.into_iter().chain(nums.iter().cloned()).collect(), span),
+            Fun::Lambda(k, caps) => (*k, caps),
+        };
+        if self.top.abs_diff(here()) > self.limit {
+            return Err(Ctl::Panic(Box::new(Error { span, msg: "関数の呼び出しが深すぎます".into(), help: None })));
+        }
+        let l = &self.p.lambdas[k];
+        let old = std::mem::replace(&mut self.base, self.stack.len());
+        self.stack.resize(self.base + l.slots, Value::Moved);
+        for (i, v) in l.caps.iter().chain(&l.nums).zip(caps) {
+            let at = self.base + i;
+            self.stack[at] = v.clone();
+        }
+        for (p, v) in l.params.iter().zip(&args) {
+            self.bind(p, v);
+        }
+        let r = self.eval(&l.body);
+        self.stack.truncate(self.base);
+        self.base = old;
+        match r {
+            Err(Ctl::Return(v)) => Ok(v),
+            Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            r => r,
+        }
+    }
+
     // ---- 場所 ----
     /// 場所を、変数の番地と道に直す。添字の式はここで計算する。
     fn resolve(&mut self, p: &Place) -> Result<(usize, Vec<usize>, Vec<Span>), Ctl> {
@@ -257,21 +384,48 @@ impl Vm<'_> {
                     path.push(*n);
                     spans.push(span);
                 }
+                Proj::Key(h, s) => {
+                    let k = self.eval(h)?;
+                    let m = Value::Ref(Rc::new((at, path.clone())));
+                    let m = self.follow(&m, *s)?;
+                    let Value::Map(m) = m else { unreachable!("Map のはず: {m:?}") };
+                    let Some(i) = m.get(&k) else { return no_key(&k, *s) };
+                    path.push(i);
+                    spans.push(*s);
+                }
+                Proj::Entry(k, v) => {
+                    let (k, v) = (self.eval(k)?, self.eval(v)?);
+                    let m = self.walk_mut(at, &path, &spans)?;
+                    let Value::Map(m) = m else { unreachable!("Map のはず: {m:?}") };
+                    let i = match m.get(&k) {
+                        Some(i) => i,
+                        None => {
+                            let m = Rc::make_mut(m);
+                            m.insert(k, v);
+                            m.ent.len() - 1
+                        }
+                    };
+                    path.push(i);
+                    spans.push(span);
+                }
             }
         }
         Ok((at, path, spans))
     }
     fn with_mut<X>(&mut self, p: &Place, f: impl FnOnce(&mut Value) -> X) -> Result<X, Ctl> {
         let (at, path, spans) = self.resolve(p)?;
+        Ok(f(self.walk_mut(at, &path, &spans)?))
+    }
+    fn walk_mut(&mut self, at: usize, path: &[usize], spans: &[Span]) -> Result<&mut Value, Ctl> {
         let mut v = &mut self.stack[at];
-        for (i, s) in path.into_iter().zip(spans) {
+        for (&i, &s) in path.iter().zip(spans) {
             let len = if let Value::Arr(a) = v { Some(a.len()) } else { None };
             v = match v.step_mut(i) {
                 Some(v) => v,
                 None => return lost(i, len, s),
             };
         }
-        Ok(f(v))
+        Ok(v)
     }
     fn with<X>(&mut self, p: &Place, f: impl FnOnce(&Value) -> X) -> Result<X, Ctl> {
         // よくある形を先に済ませる
@@ -287,6 +441,15 @@ impl Vm<'_> {
                         let i = self.eval(h)?.int();
                         at(&v, i, *s)?.clone()
                     }
+                    Proj::Key(h, s) => {
+                        let k = self.eval(h)?;
+                        let Value::Map(m) = self.follow(&v, *s)? else { unreachable!() };
+                        match m.get(&k) {
+                            Some(i) => m.val(i).clone(),
+                            None => return no_key(&k, *s),
+                        }
+                    }
+                    Proj::Entry(..) => unreachable!("一時的な値への entry"),
                 };
             }
             return Ok(f(self.follow(&v, Span::default())?));
@@ -301,11 +464,16 @@ impl Vm<'_> {
                 v => Ok(f(v)),
             };
         }
+        if p.proj.iter().any(|x| matches!(x, Proj::Key(..) | Proj::Entry(..))) {
+            let (at, path, _) = self.resolve(p)?;
+            return Ok(f(self.follow(&Value::Ref(Rc::new((at, path))), span)?));
+        }
         let mut idx = [0i128; MAX_PROJ];
         for (k, x) in p.proj.iter().enumerate() {
             idx[k] = match x {
                 Proj::Index(h, _) => self.eval(h)?.int(),
                 Proj::Field(i) => *i as i128,
+                _ => unreachable!(),
             };
         }
         let mut v = &self.stack[slot];
@@ -320,6 +488,7 @@ impl Vm<'_> {
                     None => return lost(*i, None, span),
                 },
                 (Proj::Index(_, s), v) => at(v, i, *s)?,
+                _ => unreachable!(),
             };
         }
         Ok(f(self.follow(v, span)?))
@@ -375,6 +544,7 @@ impl Vm<'_> {
             }
             H::Len(p) => Value::Int(self.with(p, |v| match v {
                 Value::Str(s) => s.len(),
+                Value::Map(m) => m.at.len(),
                 v => v.a().len(),
             })? as i128),
             H::Bin(op, a, c, span) => {
@@ -384,31 +554,6 @@ impl Vm<'_> {
                 }
                 let (x, y) = (self.eval(a)?, self.eval(c)?);
                 self.bin(*op, x, y, *span)?
-            }
-            H::Wrap(op, a, c, t) => {
-                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
-                let r = self.range(*t);
-                Value::Int(match op {
-                    Op::SAdd => x.saturating_add(y).clamp(r.lo, r.hi),
-                    _ => {
-                        let n = match op {
-                            Op::WAdd => x.wrapping_add(y),
-                            Op::WSub => x.wrapping_sub(y),
-                            _ => x.wrapping_mul(y),
-                        };
-                        wrap(n, r)
-                    }
-                })
-            }
-            H::BitCat(a, c, t) => {
-                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
-                let bits = self.range(*t).bits;
-                Value::Int((x << bits) | (y & ((1 << bits) - 1)))
-            }
-            H::BitNot(a, t) => {
-                let r = self.range(*t);
-                let x = self.eval(a)?.int();
-                Value::Int(if r.signed { !x } else { r.hi - x })
             }
             H::Not(a) => Value::Bool(!self.eval(a)?.bool()),
             H::Neg(a) => match self.eval(a)? {
@@ -426,46 +571,10 @@ impl Vm<'_> {
                 }
                 v
             }
-            H::InRange(a, lo, hi, incl, span) => {
-                let v = self.eval(a)?;
-                let (lo, hi) = (self.eval(lo)?.int(), self.eval(hi)?.int() - !*incl as i128);
-                if v.int() < lo || v.int() > hi {
-                    return fail(*span, format!("{v} が {lo}..={hi} に入っていません"));
-                }
-                v
-            }
-            H::Reinterpret(a, t, span) => {
-                let r = self.range(*t);
-                let n = wrap(self.eval(a)?.int(), r);
-                // 128ビットの型の、まだ扱えない部分
-                if n < r.lo || n > r.hi {
-                    return fail(*span, format!("結果が {} に収まりません。今の u128 は半分までです", self.p.ints[*t].as_ref().unwrap().1));
-                }
-                Value::Int(n)
-            }
-            H::HasLen(a, dims, span) => {
-                let v = self.eval(a)?;
-                let mut ns = vec![];
-                for d in dims {
-                    ns.push(self.eval(d)?.int());
-                }
-                let n = has_len(self.follow(&v, *span)?, &ns);
-                if let Some((want, got)) = n {
-                    return fail(*span, format!("長さ {want} の配列のはずですが、{got} 個あります"));
-                }
-                v
-            }
             H::ToF(a) => match self.eval(a)? {
                 Value::Int(n) => Value::F64(n as f64),
                 v => v,
             },
-            H::ToInt(a, span) => {
-                let x = self.eval(a)?.f64();
-                if !x.is_finite() {
-                    return fail(*span, format!("{x} は整数にできません"));
-                }
-                Value::Int(x as i128)
-            }
             H::Some(a) => Value::Some(Rc::new(self.eval(a)?)),
             H::Unwrap(a, span) => match self.eval(a)? {
                 Value::Some(v) => (*v).clone(),
@@ -476,80 +585,32 @@ impl Vm<'_> {
                 r => r?,
             },
             H::Tup(v) => Value::Tup(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
-            H::Obj(c, v) => {
-                let mut f = vec![Value::Moved; v.len()];
-                for (i, h) in v {
-                    f[*i] = self.eval(h)?;
-                }
-                Value::Obj(c.clone(), Rc::new(f))
-            }
             H::Virt(sel, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
                 for h in v {
                     a.push(self.eval(h)?);
                 }
                 let f = match self.follow(&a[0], *span)? {
-                    Value::Obj(c, _) => self.p.vts[c.adt][sel],
+                    Value::Obj(c, v) => {
+                        // 型の引数の数は、値の中から渡す
+                        let (f, nums) = &self.p.vts[c.adt][sel];
+                        let nums: Vec<Value> = nums.iter().map(|i| v[v.len() - c.nums + i].clone()).collect();
+                        a.extend(nums);
+                        *f
+                    }
                     Value::Moved => return moved(*span),
                     v => unreachable!("メソッドを持たない値: {v:?}"),
                 };
                 self.call(f, a, *span)?
             }
-            H::Case(a, id, span) => match self.eval(a)? {
-                Value::Obj(c, f) if c.id == *id => f[0].clone(),
-                v => return fail(*span, format!("別の型の値 {v} が入っています")),
-            },
-            H::Down(a, ids, span, name) => {
-                let v = self.eval(a)?;
-                match self.follow(&v, *span)? {
-                    Value::Obj(c, _) if ids.contains(&c.id) => {}
-                    w => return fail(*span, format!("{w} は {name} ではありません")),
+            H::CallV(f, v, span) => {
+                let f = self.eval(f)?;
+                let Value::Fn(f) = self.follow(&f, *span)?.clone() else { unreachable!("関数のはず: {f:?}") };
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
                 }
-                v
-            }
-            H::Hof(f, a, p, body, span) => {
-                let xs = self.eval(a)?;
-                let n = count(&xs);
-                if n.is_none() && matches!(f, F::Filter | F::Map | F::All) {
-                    return fail(*span, "終わりの無い範囲なので、止まりません".into());
-                }
-                let (mut out, mut k) = (VecDeque::new(), 0);
-                while n.is_none_or(|n| k < n) {
-                    let x = nth(&xs, k);
-                    self.bind(p, &x);
-                    let r = self.eval(body)?;
-                    match f {
-                        F::Map => out.push_back(r),
-                        F::Filter if r.bool() => out.push_back(x),
-                        F::Any if r.bool() => return Ok(Value::Bool(true)),
-                        F::All if !r.bool() => return Ok(Value::Bool(false)),
-                        F::Position if r.bool() => return Ok(Value::opt(Some(Value::Int(k)))),
-                        _ => {}
-                    }
-                    k += 1;
-                }
-                match f {
-                    F::Map | F::Filter => Value::Arr(Rc::new(out)),
-                    F::Any => Value::Bool(false),
-                    F::All => Value::Bool(true),
-                    F::Position => Value::None,
-                }
-            }
-            H::List(v) => Value::Arr(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
-            H::Fill(v, n, span) => {
-                let v = self.eval(v)?;
-                let n = self.size(n, *span)?;
-                Value::Arr(Rc::new(vec![v; n].into()))
-            }
-            H::FillFn(i, v, n, span) => {
-                let n = self.size(n, *span)?;
-                let mut out = VecDeque::with_capacity(n);
-                for k in 0..n {
-                    let at = self.base + i;
-                    self.stack[at] = Value::Int(k as i128);
-                    out.push_back(self.eval(v)?);
-                }
-                Value::Arr(Rc::new(out))
+                self.call_value(&f, a, *span)?
             }
             H::Range(a, z, incl) => {
                 let a = self.eval(a)?.int();
@@ -558,33 +619,6 @@ impl Vm<'_> {
                     None => None,
                 };
                 Value::Range(a, z, false)
-            }
-            H::Fmt(v) => {
-                let mut s = String::new();
-                for h in v {
-                    s += &self.eval(h)?.to_string();
-                }
-                Value::Str(Rc::new(s))
-            }
-            H::Print(v) => {
-                let mut s = String::new();
-                for (i, h) in v.iter().enumerate() {
-                    if i > 0 {
-                        s.push(' ');
-                    }
-                    s += &self.eval(h)?.to_string();
-                }
-                s.push('\n');
-                // 出力先が閉じられていたら、黙って続ける
-                let _ = self.out.write_all(s.as_bytes());
-                Value::unit()
-            }
-            H::Method(m, v, span) => {
-                let mut a = Vec::with_capacity(v.len());
-                for h in v {
-                    a.push(self.eval(h)?);
-                }
-                self.method(*m, a, *span)?
             }
             H::MutMethod(m, p, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
@@ -598,6 +632,8 @@ impl Vm<'_> {
                 for h in v {
                     a.push(self.eval(h)?);
                 }
+                let (f, nums) = &self.p.calls[*f];
+                a.extend(self.nums(nums));
                 self.call(*f, a, *span)?
             }
             H::Block(v) => {
@@ -617,20 +653,6 @@ impl Vm<'_> {
                     }
                 }
                 self.with_mut(p, |x| *x = v)?;
-                Value::unit()
-            }
-            H::StoreSame(p, v, span) => {
-                let v = self.eval(v)?;
-                let same = self.with_mut(p, |x| match (&*x, &v) {
-                    (Value::Obj(a, _), Value::Obj(b, _)) if a.id == b.id => {
-                        *x = v;
-                        true
-                    }
-                    _ => false,
-                })?;
-                if !same {
-                    return fail(*span, "今入っている値と、型が違います".into());
-                }
                 Value::unit()
             }
             H::Bind(p, v) => {
@@ -694,6 +716,14 @@ impl Vm<'_> {
                 for h in its {
                     vs.push(self.eval(h)?);
                 }
+                if let [Value::Ref(r)] = &vs[..]
+                    && let Value::Map(m) = self.follow(&vs[0], Span::default())?
+                {
+                    // &mut Map は、値だけを書き換えられる
+                    let v: Vec<Value> = m.iter().map(|(i, k, _)| Value::Tup(Rc::new(vec![k.clone(), kid(r, i)]))).collect();
+                    vs = vec![Value::arr(v)];
+                }
+                vs = vs.into_iter().map(flat).collect();
                 // 短いほうで止まる。pad だけなら、一番長いものに合わせる
                 // `&mut xs` の長さは、回し始めたときに決める
                 let mut lens = vec![];
@@ -715,6 +745,230 @@ impl Vm<'_> {
             H::Break(id, v) => return Err(Ctl::Break(*id, self.eval(v)?)),
             H::Continue(id) => return Err(Ctl::Continue(*id)),
             H::Return(v) => return Err(Ctl::Return(self.eval(v)?)),
+            h => self.eval_rare(h)?,
+        })
+    }
+    /// 再帰の途中に来ることが少ないもの。`eval` が使うスタックを小さくするために分けてある
+    #[inline(never)]
+    fn eval_rare(&mut self, h: &H) -> R {
+        Ok(match h {
+            H::Wrap(op, a, c, t) => {
+                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
+                let r = self.range(*t);
+                Value::Int(match op {
+                    Op::SAdd => x.saturating_add(y).clamp(r.lo, r.hi),
+                    _ => {
+                        let n = match op {
+                            Op::WAdd => x.wrapping_add(y),
+                            Op::WSub => x.wrapping_sub(y),
+                            _ => x.wrapping_mul(y),
+                        };
+                        wrap(n, r)
+                    }
+                })
+            }
+            H::BitCat(a, c, t) => {
+                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
+                let bits = self.range(*t).bits;
+                Value::Int((x << bits) | (y & ((1 << bits) - 1)))
+            }
+            H::BitNot(a, t) => {
+                let r = self.range(*t);
+                let x = self.eval(a)?.int();
+                Value::Int(if r.signed { !x } else { r.hi - x })
+            }
+            H::InRange(a, lo, hi, incl, span) => {
+                let v = self.eval(a)?;
+                let (lo, hi) = (self.eval(lo)?.int(), self.eval(hi)?.int() - !*incl as i128);
+                if v.int() < lo || v.int() > hi {
+                    return fail(*span, format!("{v} が {lo}..={hi} に入っていません"));
+                }
+                v
+            }
+            H::Reinterpret(a, t, span) => {
+                let r = self.range(*t);
+                let n = wrap(self.eval(a)?.int(), r);
+                // 128ビットの型の、まだ扱えない部分
+                if n < r.lo || n > r.hi {
+                    return fail(*span, format!("結果が {} に収まりません。今の u128 は半分までです", self.p.ints[*t].as_ref().unwrap().1));
+                }
+                Value::Int(n)
+            }
+            H::HasLen(a, dims, span) => {
+                let v = self.eval(a)?;
+                let mut ns = vec![];
+                for d in dims {
+                    ns.push(self.eval(d)?.int());
+                }
+                let n = has_len(self.follow(&v, *span)?, &ns);
+                if let Some((want, got)) = n {
+                    return fail(*span, format!("長さ {want} の配列のはずですが、{got} 個あります"));
+                }
+                v
+            }
+            H::ToInt(a, span) => {
+                let x = self.eval(a)?.f64();
+                if !x.is_finite() {
+                    return fail(*span, format!("{x} は整数にできません"));
+                }
+                Value::Int(x as i128)
+            }
+            H::Obj(c, v) => {
+                let mut f = vec![Value::Moved; v.len()];
+                for (i, h) in v {
+                    f[*i] = self.eval(h)?;
+                }
+                let (c, nums) = self.p.objs[*c].as_ref().expect("作り方の決まった値");
+                f.extend(self.nums(nums));
+                Value::Obj(c.clone(), Rc::new(f))
+            }
+            H::Case(a, id, span) => match self.eval(a)? {
+                Value::Obj(c, f) if c.id == *id => f[0].clone(),
+                v => return fail(*span, format!("別の型の値 {v} が入っています")),
+            },
+            H::Down(a, ids, span, name) => {
+                let v = self.eval(a)?;
+                match self.follow(&v, *span)? {
+                    Value::Obj(c, _) if ids.contains(&c.id) => {}
+                    w => return fail(*span, format!("{w} は {name} ではありません")),
+                }
+                v
+            }
+            H::Hof(f, a, p, body, span) => {
+                let xs = flat(self.eval(a)?);
+                let n = count(&xs);
+                if n.is_none() && matches!(f, F::Filter | F::Map | F::All) {
+                    return fail(*span, "終わりの無い範囲なので、止まりません".into());
+                }
+                let (mut out, mut k) = (VecDeque::new(), 0);
+                while n.is_none_or(|n| k < n) {
+                    let x = nth(&xs, k);
+                    self.bind(p, &x);
+                    let r = self.eval(body)?;
+                    match f {
+                        F::Map => out.push_back(r),
+                        F::Filter if r.bool() => out.push_back(x),
+                        F::Any if r.bool() => return Ok(Value::Bool(true)),
+                        F::All if !r.bool() => return Ok(Value::Bool(false)),
+                        F::Position if r.bool() => return Ok(Value::opt(Some(Value::Int(k)))),
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                match f {
+                    F::Map | F::Filter => Value::Arr(Rc::new(out)),
+                    F::Any => Value::Bool(false),
+                    F::All => Value::Bool(true),
+                    F::Position => Value::None,
+                }
+            }
+            H::Fold(a, init, pa, px, body, span) => {
+                let xs = flat(self.eval(a)?);
+                let mut acc = self.eval(init)?;
+                let Some(n) = count(&xs) else { return fail(*span, "終わりの無い範囲なので、止まりません".into()) };
+                for k in 0..n {
+                    self.bind(pa, &acc);
+                    self.bind(px, &nth(&xs, k));
+                    acc = self.eval(body)?;
+                }
+                acc
+            }
+            H::SortKey(p, px, body) => {
+                let xs = self.with(p, Value::clone)?;
+                let mut v = vec![];
+                for x in xs.a() {
+                    self.bind(px, x);
+                    v.push((self.eval(body)?, x.clone()));
+                }
+                v.sort_by(|a, b| a.0.cmp(&b.0));
+                self.with_mut(p, |x| *x = Value::arr(v.into_iter().map(|x| x.1)))?;
+                Value::unit()
+            }
+            H::MapNew(set, v) => {
+                let mut m = Table { set: *set, ..Table::default() };
+                for (k, v) in v {
+                    let k = self.eval(k)?;
+                    let v = match v {
+                        Some(v) => self.eval(v)?,
+                        None => Value::unit(),
+                    };
+                    m.insert(k, v);
+                }
+                Value::Map(Rc::new(m))
+            }
+            H::FnVal(k) => {
+                let (f, nums) = &self.p.calls[*k];
+                Value::Fn(Rc::new(Fun::Named(*f, self.nums(nums).collect())))
+            }
+            H::Lambda(k) => {
+                let mut caps = vec![];
+                for i in &self.p.lambdas[*k].caps {
+                    let v = &self.stack[self.base + i];
+                    if let Value::Moved = v {
+                        return moved(Span::default());
+                    }
+                    caps.push(self.follow(v, Span::default())?.clone());
+                }
+                caps.extend(self.nums(&self.p.lambdas[*k].nums));
+                Value::Fn(Rc::new(Fun::Lambda(*k, caps)))
+            }
+            H::List(v) => Value::Arr(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
+            H::Fill(v, n, span) => {
+                let v = self.eval(v)?;
+                let n = self.size(n, *span)?;
+                Value::Arr(Rc::new(vec![v; n].into()))
+            }
+            H::FillFn(i, v, n, span) => {
+                let n = self.size(n, *span)?;
+                let mut out = VecDeque::with_capacity(n);
+                for k in 0..n {
+                    let at = self.base + i;
+                    self.stack[at] = Value::Int(k as i128);
+                    out.push_back(self.eval(v)?);
+                }
+                Value::Arr(Rc::new(out))
+            }
+            H::Fmt(v) => {
+                let mut s = String::new();
+                for h in v {
+                    s += &self.eval(h)?.to_string();
+                }
+                Value::Str(Rc::new(s))
+            }
+            H::Print(v) => {
+                let mut s = String::new();
+                for (i, h) in v.iter().enumerate() {
+                    if i > 0 {
+                        s.push(' ');
+                    }
+                    s += &self.eval(h)?.to_string();
+                }
+                s.push('\n');
+                // 出力先が閉じられていたら、黙って続ける
+                let _ = self.out.write_all(s.as_bytes());
+                Value::unit()
+            }
+            H::Method(m, v, span) => {
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
+                }
+                self.method(*m, a, *span)?
+            }
+            H::StoreSame(p, v, span) => {
+                let v = self.eval(v)?;
+                let same = self.with_mut(p, |x| match (&*x, &v) {
+                    (Value::Obj(a, _), Value::Obj(b, _)) if a.id == b.id => {
+                        *x = v;
+                        true
+                    }
+                    _ => false,
+                })?;
+                if !same {
+                    return fail(*span, "今入っている値と、型が違います".into());
+                }
+                Value::unit()
+            }
             H::Assert(c, span) => {
                 if !self.eval(c)?.bool() {
                     return Err(Ctl::Panic(Box::new(Error { span: *span, msg: "assert が成り立ちません".into(), help: None })));
@@ -727,6 +981,7 @@ impl Vm<'_> {
                 self.stack[at] = v;
                 Value::unit()
             }
+            _ => unreachable!("eval で扱う"),
         })
     }
     /// ループの中身を1回。`break` されたら、その値を返す。
@@ -787,6 +1042,7 @@ impl Vm<'_> {
         match (p, v) {
             (PatH::Lit(x), v) => x.cmp(v) == Ordering::Equal,
             (PatH::Range(a, z), Value::Int(n)) => (a..=z).contains(&n),
+            (PatH::Range(a, z), Value::Char(c)) => (*a..=*z).contains(&(*c as i128)),
             (PatH::Tup(ps), Value::Tup(vs)) => ps.iter().zip(vs.iter()).enumerate().all(|(i, (p, v))| sub(self, p, i, v)),
             (PatH::Some(p), Value::Some(v)) => sub(self, p, 0, v),
             (PatH::None, Value::None) => true,
@@ -903,10 +1159,19 @@ impl Vm<'_> {
                 }
             }),
             M::Contains => match &x {
+                Value::Map(m) => Value::Bool(m.get(&a[0]).is_some()),
                 Value::Str(s) => Value::Bool(s.contains(a[0].s())),
                 x => Value::Bool(x.a().iter().any(|v| v.cmp(&a[0]).is_eq())),
             },
             M::Find => Value::opt(x.a().iter().position(|v| v.cmp(&a[0]).is_eq()).map(|i| Value::Int(i as i128))),
+            M::Keys | M::Values => {
+                let Value::Map(t) = &x else { unreachable!() };
+                Value::arr(t.iter().map(|(_, k, v)| if m == M::Keys { k.clone() } else { v.clone() }))
+            }
+            M::Get if matches!(x, Value::Map(_)) => {
+                let Value::Map(m) = &x else { unreachable!() };
+                Value::opt(m.get(&a[0]).map(|i| m.val(i).clone()))
+            }
             M::Get => Value::opt(usize::try_from(a[0].int()).ok().and_then(|i| x.a().get(i)).cloned()),
             M::First => Value::opt(x.a().front().cloned()),
             M::Last => Value::opt(x.a().back().cloned()),
@@ -1014,6 +1279,17 @@ impl Vm<'_> {
     }
 }
 
+/// Map と Set は、並びに直してから回す
+fn flat(v: Value) -> Value {
+    match v {
+        Value::Map(m) if m.set => Value::arr(m.iter().map(|(_, k, _)| k.clone())),
+        Value::Map(m) => Value::arr(m.iter().map(|(_, k, v)| Value::Tup(Rc::new(vec![k.clone(), v.clone()])))),
+        v => v,
+    }
+}
+fn no_key<X>(k: &Value, span: Span) -> Result<X, Ctl> {
+    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()) })))
+}
 /// 参照の先の、さらに中の1つへの参照
 fn kid(r: &(usize, Vec<usize>), i: usize) -> Value {
     let mut path = r.1.clone();
@@ -1095,6 +1371,27 @@ fn mut_method(m: M, x: &mut Value, mut a: Vec<Value>, span: Span) -> R {
             _ => unreachable!(),
         }
         return Ok(Value::unit());
+    }
+    if let Value::Map(t) = x {
+        let t = Rc::make_mut(t);
+        return Ok(match (m, a.len()) {
+            (M::Insert, 2) => {
+                let v = a.pop().unwrap();
+                Value::opt(t.insert(a.pop().unwrap(), v))
+            }
+            (M::Insert, _) => {
+                Value::Bool(t.insert(a.pop().unwrap(), Value::unit()).is_none())
+            }
+            (M::Remove, _) => match (t.set, t.remove(&a[0])) {
+                (true, r) => Value::Bool(r.is_some()),
+                (_, r) => Value::opt(r),
+            },
+            (M::Clear, _) => {
+                *t = Table { set: t.set, ..Table::default() };
+                Value::unit()
+            }
+            _ => unreachable!("{m:?}"),
+        });
     }
     let v = x.arr_mut();
     let n = v.len();

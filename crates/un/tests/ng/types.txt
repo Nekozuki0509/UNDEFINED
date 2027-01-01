@@ -39,7 +39,7 @@ trait T { fn f(&self); } struct A { x: T } fn main() { }  //! &dyn T のよう�
 trait T { fn f(&self); } trait U { fn f(&self); } struct A { } impl T for A { fn f(&self) { } } impl U for A { fn f(&self) { } } fn main() { A { }.f(); }  //! f の候補が2つ以上あります
 trait T { fn f(&self); } impl T for u64 { fn f(&self) { } } fn main() { }  //! 自分で宣言した struct と enum だけです
 struct A { } fn main() { A { } + A { }; }  //! has Add を付けて
-struct A { } fn main() { print(A { } < A { }); }  //! 大小は比べられません
+struct A { } fn main() { print(A { } < A { }); }  //! 大小を比べられない型です
 // enum
 enum E { A, B } fn main() { E::C; }  //! C という値はありません
 enum E { A, B } fn main() { let e = .A; }  //! どの enum の値かわかりません
@@ -56,8 +56,47 @@ fn f(x: u64 | String) -> u64 { x } fn main() { }  //! u64 が必要ですが、S
 struct A { } struct B : A { } fn f(x: A | B) { } fn main() { }  //! B は A の子です
 struct A { } struct B { } fn f(x: A) { print(x is B); } fn main() { }  //! A の値が B になることはありません
 // |x| ..
-fn main() { let f = |x| x + 1; }  //! 値として使うのは、まだできません
+fn main() { let mut n = 1; let f = |x: u64| { n += x; }; }  //! 外の変数 n は、クロージャの中からはまだ書き換えられません
+fn main() { let mut v = Vec[1]; let f = || v.push(2); }  //! 外の変数 v は、クロージャの中からはまだ書き換えられません
+fn main() { let f = |x| x.name; }  //! に name はありません
+fn f(g: fn(u64) -> u64) { } fn main() { f(|a, b| a); }  //! 引数が 1 個の関数が必要ですが、2 個
+fn f(g: fn(u64) -> u64) { } fn main() { f(|a| "x"); }  //! u64 が必要ですが
+fn main() { let x = 1; x(2); }  //! 呼び出せません
+fn main() { let f = |x: u64| x; print(f == f); }  //! 関数どうしは比べられません
+// 型の引数
+fn f<T>(a: T, b: T) -> bool { a < b } fn main() { }  //! 大小を比べられない型です
+fn f<T>(a: T, b: T) -> T { a + b } fn main() { }  //! T にこの計算はありません
+fn f<T>(a: &T) { a.show(); } fn main() { }  //! show というメソッドがあるとは限りません
+fn f<T>(a: &T) -> T { a } fn main() { }  //! T が必要ですが、&T です
+fn f<T has Ord>(a: T) { } struct A { } fn main() { f(A { }); }  //! T には Ord が要りますが、A にはありません
+fn f<T has Ord>(a: T) { } fn g<U>(u: U) { f(u); } fn main() { }  //! T には Ord が要りますが、U にはありません
+fn f<T: i64 | f64>(a: T) { } fn main() { f("x"); }  //! f64 | i64 のどれか
+struct A { } struct B { } fn f<T: A>(a: &T) { } fn main() { f(&B { }); }  //! T には A かその子が要ります
+fn f<T>() { } fn main() { f(); }  //! 型の引数が決まりません
+fn f<T>(x: T) { } fn main() { f<u64, u8>(1); }  //! 型の引数は 1 個ですが、2 個
+struct S<T> { x: T } fn f(s: S) { } fn main() { }  //! S の型の引数がありません
+struct S<T> { x: T } fn main() { let s = S<u64> { x: "a" }; }  //! u64 が必要ですが
+struct S<T> { x: T } fn f(s: S<u64>) { } fn main() { f(S { x: "a" }); }  //! u64 が必要ですが
+struct S<T has Ord> { x: T } struct A { } fn f(s: &S<A>) { } fn main() { }  //! T には Ord が要りますが、A
+struct M<const n: usize> { } fn f(m: M<u64>) { } fn main() { }  //! n には数を書きます
+struct M<const n: usize> { } fn f(m: M<3>) { } fn main() { f(M<2> { }); }  //! M<3> が必要ですが、M<2> です
+struct S<T> { x: T } impl Show for S<u64> { } trait Show { } fn main() { }  //! 型の引数は、そのまま並べます
+struct A has Ord { f: fn(u64) -> u64 } fn main() { }  //! A に Ord は付けられません
+fn f<T>(n: u64, x: T) { if n > 0 { f(n - 1, Some(x)); } } fn main() { f(1, 1u8); }  //! 増え続けています
+fn f<T has Nai>(x: T) { } fn main() { }  //! Nai という trait はありません
+// Map と Set
+fn main() { let m = Map[1.5: 1]; }  //! Map のキーにできない型です
+fn main() { let m = Map["a": 1]; m["b"] = 2; }  //! m は書き換えられません
+fn main() { let m = Map["a": 1]; m[1]; }  //! &str が必要ですが
+fn main() { let mut m = Map["a": 1, "b": "c"]; }  //! 必要ですが
+fn main() { let m = Map::new(); }  //! 型が決まりません
+struct A { f: f64 } fn main() { let s = Set[A { f: 1.0 }]; }  //! Set に入れられない型です
 fn main() { [1, 2].map(|x| { return; }); }  //! ここでは return を使えません
 fn main() { [1, 2].filter(|x| x); }  //! bool が必要ですが
 enum E { A(u64), B } fn main() { let E::A(x) = E::B; }  //! 必ず当てはまるパターンだけ
 enum E { A(u64), B } fn main() { let E::A(x) = E::B else { print(1); }; }  //! この先へ進めません
+// 実行時に決まる、数の引数
+struct D<const n: usize> { } fn main() { let mut k: usize = 3; let d = D<k> { }; }  //! k は mut なので
+struct D<const n: usize> { } fn f<const n: usize>(a: &D<n>, b: &D<n>) { } fn main() { let (j, k) = (3usize, 3usize); f(&D<j> { }, &D<k> { }); }  //! &D<j> が必要ですが、&D<k> です
+struct D<const n: usize> { } fn main() { let k = "a"; let d = D<k> { }; }  //! k は整数とは限らない
+struct D<const n: u8> { } fn main() { let k: usize = 3; let d = D<k> { }; }  //! n は u8 ですが、k は usize です

@@ -1,0 +1,8 @@
+fn main() {
+    read { s: [char] };
+    let mut set = Set::new<char>();
+    for &s |c| { set.insert(c); }
+    let upper = s.any(|c| c is 'A'..='Z');
+    let lower = s.any(|c| c is 'a'..='z');
+    print(if set.len == s.len && upper && lower { "Yes" } else { "No" });
+}

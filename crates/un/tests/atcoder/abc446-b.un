@@ -1,0 +1,10 @@
+fn main() {
+    read { n: usize, m: usize };
+    let mut used = Set::new<usize>();
+    for 0..n |_| {
+        read { l: usize, xs: [usize; l] };
+        let i = xs.position(|x| !used.contains(x)) else { print(0); continue };
+        print(xs[i]);
+        used.insert(xs[i]);
+    }
+}

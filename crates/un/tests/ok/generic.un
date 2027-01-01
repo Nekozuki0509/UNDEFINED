@@ -1,0 +1,98 @@
+// 型の引数
+fn larger<T has Ord>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn total<T: i64 | f64>(xs: &[T]) -> T {
+    let mut s = xs[0];
+    for &xs[1..] |x| { s += x; }
+    s
+}
+fn sum_all<T has Add>(xs: &[T], zero: T) -> T {
+    let mut s = zero;
+    for xs |x| { s = s + x; }
+    s
+}
+fn swap<A, B>(p: (A, B)) -> (B, A) { let (a, b) = p; (b, a) }
+
+struct Stack<T> {
+    items: Vec<T> = Vec[],
+
+    fn new() -> Self { Self { } }
+    fn push(&mut self, x: T) { self.items.push(x); }
+    fn pop(&mut self) -> Option<T> { self.items.pop() }
+    fn top(&self) -> Option<&T> { self.items.last() }
+    fn map_all<U>(&self, f: fn(&T) -> U) -> Stack<U> { Stack { items: self.items.map(f) } }
+}
+
+trait Shape { const SIDES: u64; fn unit() -> Self; fn area(&self) -> f64; }
+struct Square has Shape {
+    side: f64,
+    @override const SIDES: u64 = 4;
+    @override fn unit() -> Self { Self { side: 1.0 } }
+    @override fn area(&self) -> f64 { self.side * self.side }
+}
+// 型の名前から、関数や定数を呼べる
+fn describe<T has Shape>() -> String { "{T::SIDES}角 {T::unit().area()}" }
+
+struct Animal { name: String, fn cry(&self) -> String { "..." } }
+struct Dog : Animal { @override fn cry(&self) -> String { "ワン" } }
+fn loud<T: Animal>(x: &T) -> String { x.name ++ "!" ++ x.cry() }
+
+// 継承と、大小の比較
+struct Named<T> { name: String, value: T, fn show(&self) -> String { "{self.name}={self.value}" } }
+struct Scored<T has Ord> : Named<T> has Ord { score: u64 }
+
+fn max_by<T, K has Ord>(v: &[T], key: fn(&T) -> K) -> Option<&T> {
+    let mut best = v.first() else { return None };
+    for v |x| { if key(x) > key(best) { best = x; } }
+    best
+}
+
+@sealed struct Maybe<T> {}
+struct Yes<T> : Maybe<T> { v: T }
+struct No<T> : Maybe<T> {}
+fn unwrap_or<T>(o: Maybe<T>, d: T) -> T match { (Yes { v }, _) => v, (No _, d) => d }
+
+enum Tree<T> { Leaf, Node(T, Vec<Tree<T>>) }
+fn depth<T>(t: &Tree<T>) -> u64 match {
+    .Leaf => 0,
+    .Node(_, kids) => 1 + (kids.map(|k| depth(k)).max() else { 0 }),
+}
+
+// 数の引数
+struct Matrix<const r: usize, const c: usize> {
+    data: [[i64; c]; r],
+    fn zero() -> Self { Self { data: [[0; c]; r] } }
+}
+fn mul<const a: usize, const b: usize, const c: usize>(x: &Matrix<a, b>, y: &Matrix<b, c>) -> Matrix<a, c> {
+    let mut z = Matrix::zero<a, c>();
+    for 0..a |i| { for 0..b |k| { for 0..c |j| { z.data[i][j] += x.data[i][k] * y.data[k][j]; } } }
+    z
+}
+
+fn merge<K, V>(a: Map<K, V>, b: Map<K, V>) -> Map<K, V>
+where K has Hash, V: i64 | f64
+{
+    let mut out = a;
+    for b |(k, v)| { out.entry(k).or_insert(0 as V) += v; }
+    out
+}
+
+fn main() {
+    print(larger(3u64, 5), larger("b", "a"), larger(1.5, 0.5));  //> 5 b 1.5
+    print(total(&[1, 2, 3]), total(&[0.5, 0.25]), sum_all(&[1u8, 2], 0));  //> 6 0.75 3
+    print(swap((1, "x")));  //> (x, 1)
+    let mut s = Stack::new();
+    s.push("a");
+    s.push("bc");
+    print(s.top(), s.map_all(|x| x.len));  //> Some(bc) Stack { items: [1, 2] }
+    print(s.pop(), s.pop(), s.pop());  //> Some(bc) Some(a) None
+    print(describe<Square>());  //> 4角 1
+    print(loud(&Dog { name: "ポチ" }));  //> ポチ!ワン
+    let (p, q) = (Scored { name: "a", value: 1u8, score: 2 }, Scored { name: "a", value: 1, score: 9 });
+    print(p < q, q.show());  //> true a=1
+    print(max_by(&["a", "ccc", "bb"], |s| s.len), unwrap_or(Yes { v: 3 }, 0), unwrap_or(No<u8> {}, 7));  //> Some(ccc) 3 7
+    print(depth(&Tree::Node(1, Vec[.Leaf, .Node(2, Vec[.Leaf])])));  //> 2
+    let m: Matrix<2, 3> = Matrix { data: [[1, 2, 3], [4, 5, 6]] };
+    let n = Matrix<3, 1> { data: [[1], [0], [2]] };
+    print(mul(&m, &n).data);  //> [[7], [16]]
+    print(merge(Map["a": 1, "b": 2], Map["b": 10, "c": 3]));  //> {a: 1, b: 12, c: 3}
+}

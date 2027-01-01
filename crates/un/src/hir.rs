@@ -46,7 +46,8 @@ pub enum H {
     Else(Box<H>, Box<H>),
     Tup(Vec<H>),
     /// 値を作る。フィールドの番号と値を、書いた順に並べる
-    Obj(Rc<Con>, Vec<(usize, H)>),
+    /// 1つ目は `Program::objs` の番号
+    Obj(usize, Vec<(usize, H)>),
     /// 実行時の型を見て、呼ぶ関数を選ぶ。1つ目はメソッドの番号
     Virt(usize, Vec<H>, Span),
     /// union の中身を取り出す。違う型なら失敗
@@ -55,6 +56,10 @@ pub enum H {
     Down(Box<H>, Vec<usize>, Span, String),
     /// `filter(|x| ..)` など
     Hof(F, Box<H>, PatH, Box<H>, Span),
+    /// `fold(0, |a, x| ..)`
+    Fold(Box<H>, Box<H>, PatH, PatH, Box<H>, Span),
+    /// `sort_by_key(|x| ..)`
+    SortKey(Place, PatH, Box<H>),
     List(Vec<H>),
     Fill(Box<H>, Box<H>, Span),
     FillFn(usize, Box<H>, Box<H>, Span),
@@ -63,7 +68,16 @@ pub enum H {
     Method(M, Vec<H>, Span),
     /// 最初の場所を書き換えるメソッド
     MutMethod(M, Place, Vec<H>, Span),
+    /// 1つ目は `Program::calls` の番号
     Call(usize, Vec<H>, Span),
+    /// 変数などに入っている関数を呼ぶ
+    CallV(Box<H>, Vec<H>, Span),
+    /// 関数を値にする。`Program::calls` の番号
+    FnVal(usize),
+    /// クロージャを作る。`Program::lambdas` の番号
+    Lambda(usize),
+    /// キーと値を並べて Map を作る。1つ目が true なら Set で、値は無い
+    MapNew(bool, Vec<(H, Option<H>)>),
     Print(Vec<H>),
     Block(Vec<H>),
     Store(Place, Box<H>),
@@ -105,6 +119,10 @@ pub enum Root {
 pub enum Proj {
     Index(H, Span),
     Field(usize),
+    /// Map のキー
+    Key(H, Span),
+    /// `entry(k).or_insert(v)`。無ければ v を足してから、その場所
+    Entry(H, H),
 }
 
 #[derive(Debug)]
@@ -123,14 +141,20 @@ pub enum PatH {
     Obj(Vec<usize>, Vec<(usize, PatH)>),
 }
 
+/// 実行時に決まる、型の引数の数。`Dsu<n>` の n など。
+/// 関数には普通の引数の後に、値にはフィールドの後に付ける
+pub type Nums = Vec<usize>;
+
 /// 値の作り方。struct は1つ、enum は値ごと、union は中に入る型ごとに1つ。
 #[derive(Debug)]
 pub struct Con {
     pub id: usize,
-    /// 型の番号。union なら使わない
+    /// 型の引数ごとの、型の番号。union なら使わない
     pub adt: usize,
     pub name: String,
     pub shape: Shape,
+    /// フィールドの後に付いている、型の引数の数の個数
+    pub nums: usize,
 }
 #[derive(Debug)]
 pub enum Shape {
@@ -195,6 +219,8 @@ pub enum M {
     Pad,
     Slice,
     Cat,
+    Keys,
+    Values,
     // 書き換える
     Push,
     PushFront,
@@ -217,6 +243,18 @@ pub struct FuncH {
     pub body: H,
 }
 
+/// クロージャ。本体は、作った関数と同じ変数の番号を使う。
+#[derive(Debug)]
+pub struct Lambda {
+    /// 外から持ってくる変数
+    pub caps: Vec<usize>,
+    /// 外の変数のうち、型の引数に使っているもの
+    pub nums: Nums,
+    pub params: Vec<PatH>,
+    pub slots: usize,
+    pub body: H,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct IntRange {
     pub lo: i128,
@@ -233,6 +271,11 @@ pub struct Program {
     pub ints: Vec<Option<(IntRange, String)>>,
     /// `TyId` から、複製できる型かどうか
     pub copy: Vec<bool>,
-    /// 型ごとの、メソッドの番号から関数の番号
-    pub vts: Vec<HashMap<usize, usize>>,
+    /// 呼び出しごとの、関数の番号と、値の作り方
+    /// `Nums` は、型の引数として渡す数の入った変数
+    pub calls: Vec<(usize, Nums)>,
+    pub objs: Vec<Option<(Rc<Con>, Nums)>>,
+    pub lambdas: Vec<Lambda>,
+    /// 型ごとの、メソッドの番号から関数の番号。`Nums` は、値の中に持っている数のうちどれを渡すか
+    pub vts: Vec<HashMap<usize, (usize, Nums)>>,
 }
