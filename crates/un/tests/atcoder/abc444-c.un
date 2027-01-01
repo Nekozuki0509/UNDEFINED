@@ -1,0 +1,25 @@
+fn main() {
+    read { n: usize, mut a: [u64; n] };
+    a.sort();
+    a.reverse();
+    let mut ans = Vec::new<u64>();
+    // 長さの候補は「最大 + 最小」と「最大」の2つ
+    if pairs(&a, a[0] + a[n - 1]) { ans.push(a[0] + a[n - 1]); }
+    if pairs(&a.filter(|x| x != a[0]), a[0]) { ans.push(a[0]); }
+    ans.sort();
+    print(ans.join(" "));
+}
+
+/// 大きい順の a を、足して len になる2つ組に分けられるか
+fn pairs(a: &[u64], len: u64) -> bool {
+    let mut wait = Map::new<u64, u64>();
+    for a |x| {
+        if wait.contains(x) {
+            wait[x] -= 1;
+            if wait[x] == 0 { wait.remove(x); }
+        } else {
+            wait.entry(len - x).or_insert(0) += 1;
+        }
+    }
+    wait.len == 0
+}

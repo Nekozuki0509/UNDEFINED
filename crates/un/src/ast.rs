@@ -20,6 +20,10 @@ pub enum TyK {
     Tup(Vec<TyExpr>),
     /// `u64 | String`
     Union(Vec<TyExpr>),
+    /// 数の引数。`Matrix<2, 3>` の 2 と 3
+    Num(Box<Expr>),
+    /// `fn(u64) -> u64`
+    Fn(Vec<TyExpr>, Box<TyExpr>),
     /// `dyn Animal`
     Dyn(Box<TyExpr>),
     /// `read` の中だけで使う `usize - 1`
@@ -77,11 +81,15 @@ pub enum E {
     Str(Vec<StrPart>),
     Var(String),
     /// `User { name, age: 20, ..v }`。1つ目は enum の名前(`.Vote { .. }` なら空)
-    New(Option<String>, String, Vec<(String, Span, Expr)>, Option<Box<Expr>>),
+    New(Option<String>, String, Vec<TyExpr>, Vec<(String, Span, Expr)>, Option<Box<Expr>>),
     /// `.Wolf` と `.Meter(1.5)`。enum の名前は、求められた型から決まる
     Dot(String, Vec<Expr>),
-    /// `|x| x + 1`
-    Closure(Pat, Box<Expr>),
+    /// `|x| x + 1`。最後が true なら `move`
+    Closure(Vec<(Pat, Option<TyExpr>)>, Box<Expr>, bool),
+    /// `make(3)(4)`、`(self.f)(x)`
+    CallV(Box<Expr>, Vec<Expr>),
+    /// `Map["a": 1]`
+    MapLit(Vec<(Expr, Expr)>),
     /// `u64::MAX`
     Path(String, String),
     Tup(Vec<Expr>),
@@ -195,12 +203,24 @@ pub enum S {
 pub struct Func {
     pub name: String,
     pub span: Span,
+    pub tps: Vec<TParam>,
     /// 名前、`mut` かどうか、型
     pub params: Vec<(String, bool, TyExpr)>,
     pub ret: Option<TyExpr>,
     /// 本体の無い関数は、子や実装する側で書く
     pub body: Option<Block>,
     pub attrs: Attrs,
+}
+
+/// 型の引数。`T: Animal has Show + Ord`、`const n: usize`
+#[derive(Clone, Debug)]
+pub struct TParam {
+    pub name: String,
+    pub span: Span,
+    /// 数の引数なら、その型
+    pub num: Option<TyExpr>,
+    pub sup: Option<TyExpr>,
+    pub has: Vec<(String, Span)>,
 }
 
 /// 宣言の前に付ける印。
@@ -247,7 +267,8 @@ pub struct TypeDecl {
     pub span: Span,
     pub is_enum: bool,
     pub attrs: Attrs,
-    pub parent: Option<(String, Span)>,
+    pub tps: Vec<TParam>,
+    pub parent: Option<TyExpr>,
     pub has: Vec<(String, Span)>,
     pub fields: Vec<Field>,
     pub variants: Vec<Variant>,
@@ -266,8 +287,10 @@ pub struct TraitDecl {
 /// `impl Show for Animal { .. }`
 #[derive(Clone, Debug)]
 pub struct Impl {
+    pub tps: Vec<TParam>,
     pub tr: (String, Span),
-    pub target: (String, Span),
+    /// 型の名前と、その引数
+    pub target: (String, Span, Vec<TyExpr>),
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
 }
