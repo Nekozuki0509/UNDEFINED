@@ -1,0 +1,5 @@
+// エラーではないが、知らせるもの。`//! ` の後が空なら、警告は出ない
+fn f() { } fn main() { }  //! f は一度も呼ばれません
+fn _f() { } fn main() { }  //!
+struct A { fn f(&self) { } } fn main() { let a = A { }; print(1); }  //! f は一度も呼ばれません
+fn f(x: u64) -> u64 { x } fn ap(g: fn(u64) -> u64) -> u64 { g(1) } fn main() { print(ap(f)); }  //!

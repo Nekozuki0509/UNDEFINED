@@ -33,10 +33,26 @@ pub enum V {
     Pad(Rc<V>),
     /// struct の最後に付く、実行時に決まる型の引数の数。`Dsu<n>` の n など
     Nums(Rc<Vec<Lin>>),
+    /// Map と Set。型、キーごとの「入っている」という条件、どの値にも言えること
+    Map(Ty, Rc<Vec<(KeyId, F)>>, Rc<Sh>),
+    /// 中身はわからないが、同じものかどうかはわかる値。`char` など
+    Tag(Ty, Lin),
     /// `&mut` で借りられて、いつ変わるかわからない
     Leak(Ty),
     /// その型の、何もわからない値。`Ty::Never` なら型もわからない
     Any(Ty),
+}
+
+/// Map のキー。同じ形なら、必ず同じ値
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyId {
+    Int(Lin),
+    /// 文字列の値は、長さを表す番号で見分ける。写しを作っても番号は同じで、別の文字列なら必ず違う番号になる
+    Str(Atom),
+    Lit(String),
+    /// enum の、中身の無い値
+    Con(usize),
+    Tup(Vec<KeyId>),
 }
 pub const UNKNOWN: V = V::Any(Ty::Never);
 
@@ -125,6 +141,22 @@ pub fn strip(t: &Ty) -> &Ty {
         t => t,
     }
 }
+/// Map のキーとして見分けられる値か。
+pub fn key_id(h: &H, v: &V) -> Option<KeyId> {
+    if let H::Const(crate::run::Value::Str(s)) = h {
+        return Some(KeyId::Lit(s.to_string()));
+    }
+    fn id(v: &V) -> Option<KeyId> {
+        Some(match v {
+            V::Int(l) | V::Tag(_, l) => KeyId::Int(l.clone()),
+            V::Str(l) if l.c == 0 && matches!(l.t[..], [(_, 1)]) => KeyId::Str(l.t[0].0),
+            V::Obj(Some(c), f) if f.is_empty() => KeyId::Con(*c),
+            V::Tup(v) if !v.is_empty() => KeyId::Tup(v.iter().map(id).collect::<Option<_>>()?),
+            _ => return None,
+        })
+    }
+    id(v)
+}
 /// 型の引数に使っている変数
 fn nums(t: &Ty) -> Vec<usize> {
     let mut v = vec![];
@@ -188,10 +220,15 @@ impl Cx<'_> {
         F::and(vec![self.le(lo, x), self.lt(x, hi)])
     }
     /// 型の範囲に収まるか
-    pub fn fits(&mut self, x: &Lin, lo: i128, hi: i128) -> F {
+    pub fn fits(&mut self, st: &St, x: &Lin, lo: i128, hi: i128) -> F {
         // 端は 2^100 までしか扱わない。それより大きい型では、少し厳しめになる
         let (lo, hi) = (lo.max(-BIG), hi.min(BIG));
-        let (a, z) = self.at.bounds(x);
+        let mut b = self.at.bounds(x);
+        if !(b.0.is_some_and(|a| a >= lo) && b.1.is_some_and(|z| z <= hi)) {
+            // かけ算を含む式は、証明器に渡す前に、それぞれの範囲から見積もる
+            b = self.at.estimate(x, &st.known.list());
+        }
+        let (a, z) = b;
         let low = if a.is_some_and(|a| a >= lo) { F::True } else { self.le(&Lin::n(lo), x) };
         let high = if z.is_some_and(|z| z <= hi) { F::True } else { self.le(x, &Lin::n(hi)) };
         F::and(vec![low, high])
@@ -232,6 +269,8 @@ impl Cx<'_> {
             Ty::Tup(v) => V::Tup(Rc::new(v.iter().map(|t| self.fresh(t)).collect())),
             Ty::Arr(t) | Ty::Vec(t) | Ty::Deque(t) | Ty::Slice(t) => V::Arr(self.fresh_len(), Rc::new(Sh::Any((**t).clone()))),
             Ty::String | Ty::Str => V::Str(self.fresh_len()),
+            t @ (Ty::Map(..) | Ty::Set(_)) => V::Map(t.clone(), Rc::default(), Rc::new(Sh::Any(Self::elem(t)))),
+            Ty::Char => V::Tag(Ty::Char, Lin::atom(self.at.free(Some(0), Some(0x10ffff)))),
             // struct は入れ子が終わらないことがあるので、中は要るときに作る
             t => V::Any(t.clone()),
         }
@@ -290,6 +329,7 @@ impl Cx<'_> {
         let t = strip(t);
         match v {
             V::Any(Ty::Never) => self.fresh(t),
+            V::Map(_, k, sh) => V::Map(t.clone(), k, Rc::new(self.typed_sh(&sh, &Self::elem(t), 0))),
             V::Opt(f, x) => {
                 let x = self.typed((*x).clone(), &Self::elem(t));
                 V::Opt(f, Rc::new(x))
@@ -328,7 +368,7 @@ impl Cx<'_> {
             Sh::Any(t) => self.fresh(t),
             Sh::Int { ty, facts, .. } => {
                 let x = self.fresh_int(*ty);
-                for (up, l) in facts {
+                for (up, l) in tidy(facts) {
                     let f = self.fact(st, *up, l, &x);
                     st.assume(f);
                 }
@@ -348,7 +388,7 @@ impl Cx<'_> {
         match (s, v) {
             (Sh::Int { facts, .. }, V::Int(x)) => {
                 let old = st.known.list();
-                for (up, l) in facts {
+                for (up, l) in tidy(facts) {
                     let f = self.fact(st, *up, l, x);
                     if !old.contains(&f) {
                         st.assume(f);
@@ -410,6 +450,7 @@ impl Cx<'_> {
                 V::Any(t) => Sh::Any(t.clone()),
                 V::Bool(_) => Sh::Any(Ty::Bool),
                 V::Str(_) => Sh::Any(Ty::String),
+                V::Map(t, ..) | V::Tag(t, _) => Sh::Any(t.clone()),
                 _ => Sh::Any(Ty::Never),
             };
         }
@@ -418,7 +459,8 @@ impl Cx<'_> {
                 let c: Vec<Fact> = if *bot { all.to_vec() } else { std::mem::take(facts) };
                 let goals: Vec<F> = c.iter().map(|(up, l)| self.fact(st, *up, l, x)).collect();
                 let ok = self.prove_each(st, &goals);
-                *facts = tidy(c.into_iter().zip(ok).filter(|x| x.1).map(|x| x.0).collect());
+                // ゆるいものも残しておく。きついほうが後で崩れたときに要る
+                *facts = c.into_iter().zip(ok).filter(|x| x.1).map(|x| x.0).collect();
                 *bot = false;
             }
             (Sh::Tup(a) | Sh::Obj(a), V::Tup(b) | V::Obj(_, b)) if a.len() == b.len() => a.iter_mut().zip(b.iter()).for_each(|(a, b)| self.store_with(st, a, b, all)),
@@ -528,6 +570,18 @@ impl Cx<'_> {
         }
         x
     }
+    fn join_shapes(&mut self, sts: &[St], live: &[usize], v: &[&Rc<Sh>]) -> Sh {
+        let mut s = (**v[0]).clone();
+        for (i, x) in v.iter().enumerate().skip(1) {
+            if matches!(s, Sh::Bot) {
+                s = (***x).clone();
+                continue;
+            }
+            // 最初の枝の要素に言えることが、ほかの枝でも言えるか
+            self.join_sh(&sts[live[i]], &mut s, x);
+        }
+        s
+    }
     /// `live` は、`vs` のそれぞれがどの枝のものか
     fn join_v(&mut self, sts: &[St], live: &[usize], vs: &[&V], eqs: &mut [Vec<F>]) -> V {
         if vs.iter().all(|v| *v == vs[0]) {
@@ -580,6 +634,21 @@ impl Cx<'_> {
             };
             return V::Opt(f, Rc::new(x));
         }
+        if let Some(v) = all!(V::Map(t, k, s) => (t, k, s)) {
+            // 全部の枝で覚えているキーだけを残す
+            let mut keys = vec![];
+            for (id, _) in v[0].1.iter() {
+                let f: Option<Vec<&F>> = v.iter().map(|x| x.1.iter().find(|k| k.0 == *id).map(|k| &k.1)).collect();
+                if let Some(f) = f {
+                    keys.push((id.clone(), self.join_bool(live, &f, eqs)));
+                }
+            }
+            let s = self.join_shapes(sts, live, &v.iter().map(|x| x.2).collect::<Vec<_>>());
+            return V::Map(v[0].0.clone(), Rc::new(keys), Rc::new(s));
+        }
+        if let Some(v) = all!(V::Tag(t, l) => (t, l)) {
+            return V::Tag(v[0].0.clone(), self.join_int(live, &v.iter().map(|x| x.1).collect::<Vec<_>>(), eqs));
+        }
         if let Some(v) = all!(V::Nums(v) => v)
             && v.iter().all(|x| x.len() == v[0].len())
         {
@@ -598,15 +667,7 @@ impl Cx<'_> {
         }
         if let Some(v) = all!(V::Arr(n, s) => (n, s)) {
             let n = self.join_int(live, &v.iter().map(|x| x.0).collect::<Vec<_>>(), eqs);
-            let mut s = (**v[0].1).clone();
-            for (i, x) in v.iter().enumerate().skip(1) {
-                if matches!(s, Sh::Bot) {
-                    s = (**x.1).clone();
-                    continue;
-                }
-                // 最初の枝の要素に言えることが、ほかの枝でも言えるか
-                self.join_sh(&sts[live[i]], &mut s, x.1);
-            }
+            let s = self.join_shapes(sts, live, &v.iter().map(|x| x.1).collect::<Vec<_>>());
             return V::Arr(n, Rc::new(s));
         }
         match vs.iter().find_map(|v| if let V::Any(t) = v { Some(t) } else { None }) {
@@ -615,18 +676,27 @@ impl Cx<'_> {
         }
     }
 }
+impl V {
+    /// 配列の要素か、Map の値について言えること
+    pub fn shape(&self) -> Option<&Rc<Sh>> {
+        if let V::Arr(_, s) | V::Map(_, _, s) = self { Some(s) } else { None }
+    }
+    pub fn shape_mut(&mut self) -> Option<&mut Rc<Sh>> {
+        if let V::Arr(_, s) | V::Map(_, _, s) = self { Some(s) } else { None }
+    }
+}
 /// 両方とも成り立つか、両方とも成り立たない
 pub fn iff(a: &F, b: &F) -> F {
     F::or(vec![F::and(vec![a.clone(), b.clone()]), F::and(vec![a.not(), b.not()])])
 }
 /// 数との比較は、一番きついものだけを残す。
-fn tidy(v: Vec<Fact>) -> Vec<Fact> {
+fn tidy(v: &[Fact]) -> Vec<&Fact> {
     let best = |up: bool| {
         let n = v.iter().filter(|f| f.0 == up).filter_map(|f| f.1.constant());
         if up { n.min() } else { n.max() }
     };
     let (lo, hi) = (best(false), best(true));
-    v.iter().filter(|(up, l)| l.constant().is_none_or(|c| Some(c) == if *up { hi } else { lo })).cloned().collect()
+    v.iter().filter(|(up, l)| l.constant().is_none_or(|c| Some(c) == if *up { hi } else { lo })).collect()
 }
 /// わかっていることを全部忘れる。
 pub fn lose(s: &mut Sh) {

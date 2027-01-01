@@ -2,7 +2,7 @@ fn main() {
     read { n: usize, w: usize, s: [(usize, u64); n] };
     let mut dp = [0u64; w + 1];
     for s |(wi, vi)| {
-        for (wi..=w).rev() |j| { dp[j] = max(dp[j], dp[j - wi] + vi); }
+        for (wi..=w).rev() |j| { dp[j] = max(dp[j], dp[j - wi] +| vi); }
     }
     print(dp[w]);
 }

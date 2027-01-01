@@ -11,7 +11,7 @@ mod common;
 use un::prove::{Site, prove};
 
 fn sites(src: &str) -> Vec<Site> {
-    prove(&un::compile(src).unwrap_or_else(|e| panic!("{}", e.render("test.un", src))))
+    prove(&un::load(src).unwrap_or_else(|e| panic!("{}", e.render("test.un", src)))).sites
 }
 /// 実行して、失敗したら、そこが示せなかった所かを返す。
 fn check(src: &str) -> String {

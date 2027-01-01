@@ -216,7 +216,7 @@ impl Checker {
         let (mut binds, mut seen) = (vec![], HashMap::new());
         let hold = |s: &mut Self, h: &mut Option<H>, name: &str, ty: &Ty| {
             let (slot, id) = (s.vars.len(), s.id(ty, span));
-            s.vars.push(Var { name: name.into(), ty: ty.clone(), mutable: false });
+            s.vars.push(Var { name: format!(" {name}"), ty: ty.clone(), mutable: false });
             let h = h.replace(H::Take(slot, id, span)).unwrap();
             ((name.to_string(), slot), H::Bind(PatH::Bind(slot), Box::new(h)))
         };

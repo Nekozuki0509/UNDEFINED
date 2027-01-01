@@ -193,6 +193,42 @@ impl Atoms {
         (lo, hi)
     }
 }
+impl Atoms {
+    /// 「x <= 5」のような、1つの値だけの条件も使って見積もった範囲
+    pub fn estimate(&self, l: &Lin, known: &[F]) -> (Option<i128>, Option<i128>) {
+        let mut b: HashMap<Atom, (Option<i128>, Option<i128>)> = HashMap::new();
+        for f in known {
+            if let F::Le(Lin { c, t }) = f
+                && let [(a, k)] = t[..]
+            {
+                // k*a <= -c
+                let r = b.entry(a).or_insert_with(|| self.range(a));
+                let x = if k > 0 { (-c).div_euclid(k) } else { -(-c).div_euclid(-k) };
+                if k > 0 {
+                    r.1 = Some(r.1.map_or(x, |h| h.min(x)));
+                } else {
+                    r.0 = Some(r.0.map_or(x, |h| h.max(x)));
+                }
+            }
+        }
+        fn get(at: &Atoms, a: Atom, b: &HashMap<Atom, (Option<i128>, Option<i128>)>) -> (Option<i128>, Option<i128>) {
+            let r = b.get(&a).copied().unwrap_or(at.range(a));
+            let Def::Mul(x, y) = at.def[a as usize] else { return r };
+            let m = mul_range(get(at, x, b), get(at, y, b));
+            (m.0.into_iter().chain(r.0).max(), m.1.into_iter().chain(r.1).min())
+        }
+        let (mut lo, mut hi) = (Some(l.c), Some(l.c));
+        for &(a, k) in &l.t {
+            let (mut x, mut y) = get(self, a, &b);
+            if k < 0 {
+                (x, y) = (y, x);
+            }
+            let add = |s: Option<i128>, x: Option<i128>| s?.checked_add(x?.checked_mul(k)?);
+            (lo, hi) = (add(lo, x), add(hi, y));
+        }
+        (lo, hi)
+    }
+}
 fn mul_range(a: (Option<i128>, Option<i128>), b: (Option<i128>, Option<i128>)) -> (Option<i128>, Option<i128>) {
     if let (Some(x), Some(y)) = (a.0, b.0)
         && x >= 0

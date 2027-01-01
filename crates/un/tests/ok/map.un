@@ -1,4 +1,5 @@
 // Map と Set。入れた順に並ぶ
+@file allow(panic);
 enum Color { Red, Blue }
 struct Pos { x: i64, y: i64 }
 

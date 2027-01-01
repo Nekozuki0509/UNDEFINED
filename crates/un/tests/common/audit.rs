@@ -14,7 +14,8 @@ pub fn audit(src: &str, sites: &[Site], e: &un::diag::Error) -> String {
         ("別のものに変わって", None),
         ("assert", None),
         ("深すぎ", None),
-        ("終わりの無い", None),
+        ("終わりの無い", Some(Kind::End)),
+        ("整数にできません", Some(Kind::Float)),
         ("添字が範囲の外", Some(Kind::Index)),
         ("範囲から外れて", Some(Kind::Index)),
         ("0 で割って", Some(Kind::Zero)),
@@ -31,11 +32,14 @@ pub fn audit(src: &str, sites: &[Site], e: &un::diag::Error) -> String {
     ];
     let Some((_, kind)) = table.iter().find(|t| e.msg.contains(t.0)) else { return format!("BUG 知らない失敗: {}", e.msg) };
     let Some(kind) = kind else { return "skip".into() };
+    // 呼ぶ側に条件を求めた所なら、守れない呼び出しのほうが「示せない」になっている
+    let asked = |at| sites.iter().any(|c| !c.ok && c.from.as_ref().is_some_and(|f| src_fn(src, f.1) == src_fn(src, at)));
     match sites.iter().find(|s| s.kind == *kind && s.span == e.span) {
         Some(s) if !s.ok => format!("hit {kind:?}"),
-        // 呼ぶ側に条件を求めた所なら、守れない呼び出しのほうが「示せない」になっている
-        Some(s) if sites.iter().any(|c| !c.ok && c.from.as_ref().is_some_and(|f| f.1 == s.span || src_fn(src, f.1) == src_fn(src, s.span))) => format!("hit {kind:?} (呼ぶ側)"),
+        _ if asked(e.span) => format!("hit {kind:?} (呼ぶ側)"),
         Some(_) => format!("BUG 示せたはずの所で失敗: {} {:?}", e.msg, e.span),
+        // 小数からの変換は、大きさも1か所で調べている
+        None if sites.iter().any(|s| s.kind == Kind::Float && !s.ok && e.span.lo <= s.span.lo && s.span.hi <= e.span.hi) => "hit Float".into(),
         None if src[e.span.lo as usize..e.span.hi as usize].chars().all(|c| c.is_alphanumeric() || c == '_') => "skip".into(),
         None => format!("BUG 調べていない所で失敗: {} {:?}", e.msg, e.span),
     }

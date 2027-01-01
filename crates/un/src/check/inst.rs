@@ -134,6 +134,7 @@ impl Checker {
         self.finish(mark, decl)?;
         Ok(FuncH {
             name: f.name.clone(),
+            span: f.span,
             slots: self.vars.len(),
             params: ps.len() + nums,
             tys: self.vars.iter().map(|v| self.inf.full(&v.ty)).collect(),
@@ -189,6 +190,11 @@ impl Checker {
             }
         }
         Ok(())
+    }
+    /// 人が書いた関数の、名前と場所。一度も呼ばれないものを知らせるのに使う
+    pub fn written(&self) -> Vec<(String, Span)> {
+        let made = |f: &Func| f.params.first().is_some_and(|p| p.0 == " from");
+        self.ts.fns.iter().filter(|f| f.decl.body.is_some() && !made(&f.decl)).map(|f| (f.decl.name.clone(), f.decl.span)).collect()
     }
     pub fn check_needs(&mut self) -> Res<()> {
         let old = (self.tps.clone(), self.bounds.clone());

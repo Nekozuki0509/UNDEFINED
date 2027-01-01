@@ -4,5 +4,5 @@ fn main() {
     v.sort();
     let mut rank = Map::new<u64, usize>();
     for v |x| { if !rank.contains(x) { rank.insert(x, rank.len + 1); } }
-    print(a.map(|x| rank[x]).join(" "));
+    print(a.map(|x| rank[x] else { 0 }).join(" "));
 }

@@ -1,3 +1,4 @@
+@file allow(panic);
 //< 3 2
 //< 10 a 20 b 30 c
 //< #.. 7

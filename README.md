@@ -8,7 +8,7 @@
 cargo build --release
 echo "3 1 2 3" | ./target/release/un run crates/un/tests/atcoder/tessoku-book-a24.un
 ./target/release/un check crates/un/tests/ok/flow.un   # 実行せずに型だけ調べる
-./target/release/un prove crates/un/tests/prove/ok/04_lcs.un   # 範囲外や桁あふれが起きないことを、どこまで示せるか (試験中)
+./target/release/un prove crates/un/tests/prove/ok/04_lcs.un   # 範囲外や桁あふれが起きないことを、どこまで示せるか
 cargo test --release
 ```
 
@@ -23,6 +23,27 @@ cargo test --release
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、
 エラーの例は [`crates/un/tests/ng`](crates/un/tests/ng) にあります。
+
+## 実行時エラーと警告
+
+`un run` と `un check` は、失敗しないと示せない所をエラーにします。示せないときは、`else { .. }` で受けるか、`assert(..)` で確かめるか、止まる計算 `+|` `-|` `*|` や一周する計算 `+%` `-%` `*%` を使います。
+
+**示せなければコンパイルエラーになるもの (10種類)**: 添字の範囲外、ゼロ除算、桁あふれ、`usize<0..n>` の範囲、配列の長さ、`Option` の中身、Map のキー、親から子などの型、終わりの無い範囲、小数から整数への変換
+
+**まだ実行時に止まることがあるもの (6種類)**
+
+| | 無くす予定 |
+|---|---|
+| `else` の無い `read` に、合わない入力が来た | 段階4 |
+| `assert` が成り立たない | 残す |
+| 移動した変数を使った | 段階5 |
+| `&mut` の参照の先が、別のものに変わった | 段階5 |
+| 再帰が深すぎる | 残る |
+| 配列が大きすぎて、メモリに入らない | 残る |
+
+`@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。
+
+**警告 (1種類)**: 一度も呼ばれない関数 (中を調べていないため)
 
 ## 中の流れ
 
@@ -45,7 +66,7 @@ cargo test --release
 
 1. 整数・配列・文字列・分岐・ループ・関数
 2. `struct`、enum、union、継承、trait、型の引数
-3. 範囲や添字の証明 ← 今ここ (まだエラーにはしない)
+3. 範囲や添字の証明 ← 今ここ
 4. エラーと副作用の推論
 5. 借用と線形型
 6. 機械語の出力

@@ -1,4 +1,5 @@
 // 配列と、移動・借用・複製
+@file allow(panic);
 fn push_twice(v: &mut Vec<u64>, x: u64) { v.push(x); v.push(x); }
 fn inc(x: &mut u64) { x += 1; }
 fn total(v: &[u64]) -> u64 { v.sum() }

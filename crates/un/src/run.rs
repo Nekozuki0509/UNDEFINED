@@ -757,6 +757,8 @@ impl Vm<'_> {
                 let r = self.range(*t);
                 Value::Int(match op {
                     Op::SAdd => x.saturating_add(y).clamp(r.lo, r.hi),
+                    Op::SSub => x.saturating_sub(y).clamp(r.lo, r.hi),
+                    Op::SMul => x.saturating_mul(y).clamp(r.lo, r.hi),
                     _ => {
                         let n = match op {
                             Op::WAdd => x.wrapping_add(y),
