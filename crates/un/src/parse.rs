@@ -130,22 +130,27 @@ impl Parser<'_> {
                 continue;
             }
             let (attrs, _) = self.attrs()?;
+            let (st, im) = (self.is("struct"), self.is("impl"));
+            self.convert_attrs(&attrs, st, im || (st && !(attrs.from.is_empty() && attrs.into.is_empty())))?;
             if self.is("fn") {
-                let g = self.func(attrs)?;
-                if g.body.is_none() {
-                    return err(g.span, format!("{} の本体がありません", g.name));
+                for g in self.funcs(attrs)? {
+                    if g.body.is_none() {
+                        return err(g.span, format!("{} の本体がありません", g.name));
+                    }
+                    f.funcs.push(g);
                 }
-                f.funcs.push(g);
             } else if self.is("struct") || self.is("enum") {
                 f.types.push(self.type_decl(attrs)?);
             } else if self.eat("trait") {
                 let name = self.name()?;
                 let span = self.prev();
+                let tps = self.tparams()?;
                 let m = self.members(Kind::Trait)?;
-                f.traits.push(TraitDecl { name, span, consts: m.consts, funcs: m.funcs });
+                f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs: m.funcs });
             } else if self.eat("impl") {
                 let tps = self.tparams()?;
-                let tr = (self.name()?, self.prev());
+                let tr = self.trait_ref()?;
+                self.convert_attrs(&attrs, false, tr.0 == "From")?;
                 if !self.eat("for") {
                     return err_help(self.span(), "impl には for が要ります", "型のメソッドは、struct の { } の中に書きます");
                 }
@@ -153,7 +158,7 @@ impl Parser<'_> {
                 let TyK::Name(n, a) = t.k else { return err(t.span, "型の名前が来るはずです") };
                 let target = (n, t.span, a);
                 let m = self.members(Kind::Impl)?;
-                f.impls.push(Impl { tps, tr, target, consts: m.consts, funcs: m.funcs });
+                f.impls.push(Impl { tps, tr, implicit: attrs.implicit, target, consts: m.consts, funcs: m.funcs });
             } else if self.is("const") {
                 f.consts.push(self.const_(attrs)?);
             } else if self.is("union") {
@@ -180,7 +185,13 @@ impl Parser<'_> {
                 "sealed" => a.sealed = true,
                 "final" => a.final_ = true,
                 "override" => a.override_ = true,
-                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override です"),
+                "implicit" => a.implicit = true,
+                "from" | "into" => {
+                    self.want("(")?;
+                    let v = self.list(")", |p| Ok((p.name()?, p.prev())))?;
+                    if n == "from" { a.from.extend(v) } else { a.into.extend(v) }
+                }
+                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit です"),
             }
         }
         // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない
@@ -191,6 +202,16 @@ impl Parser<'_> {
             a.pri = true;
         }
         Ok((a, self.eat("mut")))
+    }
+    /// 変換の印が、付けられない所に付いていないか
+    fn convert_attrs(&self, a: &Attrs, names: bool, implicit: bool) -> Res<()> {
+        if !names && !(a.from.is_empty() && a.into.is_empty()) {
+            return err(self.span(), "@from と @into を付けられるのは、struct とそのフィールドだけです");
+        }
+        if a.implicit && !implicit {
+            return err(self.span(), "@implicit は、@from か @into の付いた struct か、impl From に付けます");
+        }
+        Ok(())
     }
     fn const_(&mut self, attrs: Attrs) -> Res<Const> {
         self.want("const")?;
@@ -211,9 +232,9 @@ impl Parser<'_> {
         let parent = if !is_enum && self.eat(":") { Some(self.ty1()?) } else { None };
         let mut has = vec![];
         if self.eat("has") {
-            has.push((self.name()?, self.prev()));
+            has.push(self.trait_ref()?);
             while self.eat(",") {
-                has.push((self.name()?, self.prev()));
+                has.push(self.trait_ref()?);
             }
         }
         let m = self.members(if is_enum { Kind::Enum } else { Kind::Struct })?;
@@ -248,13 +269,21 @@ impl Parser<'_> {
         self.want_gt()?;
         Ok(v)
     }
+    /// `Show`、`From<Celsius>`
+    fn trait_ref(&mut self) -> Res<TraitRef> {
+        let t = self.ty1()?;
+        match t.k {
+            TyK::Name(n, a) => Ok((n, t.span, a)),
+            _ => err(t.span, "trait の名前が来るはずです"),
+        }
+    }
     /// `has Show + Ord`
-    fn has_list(&mut self) -> Res<Vec<(String, Span)>> {
+    fn has_list(&mut self) -> Res<Vec<TraitRef>> {
         let mut v = vec![];
         if self.eat("has") {
-            v.push((self.name()?, self.prev()));
+            v.push(self.trait_ref()?);
             while self.eat("+") {
-                v.push((self.name()?, self.prev()));
+                v.push(self.trait_ref()?);
             }
         }
         Ok(v)
@@ -279,13 +308,13 @@ impl Parser<'_> {
             }
         }
     }
-    fn field(&mut self, pri: bool) -> Res<Field> {
+    fn field(&mut self, attrs: Attrs) -> Res<Field> {
         let name = self.name()?;
         let span = self.prev();
         self.want(":")?;
         let ty = self.ty()?;
         let default = if self.eat("=") { Some(self.expr()?) } else { None };
-        Ok(Field { name, span, ty, default, pri })
+        Ok(Field { name, span, ty, default, attrs })
     }
     /// 型や trait の `{ .. }` の中
     fn members(&mut self, kind: Kind) -> Res<Members> {
@@ -293,8 +322,9 @@ impl Parser<'_> {
         let mut m = Members::default();
         while !self.eat("}") {
             let (attrs, _) = self.attrs()?;
+            self.convert_attrs(&attrs, matches!(kind, Kind::Struct) && !self.is("fn") && !self.is("const"), false)?;
             if self.is("fn") {
-                m.funcs.push(self.func(attrs)?);
+                m.funcs.extend(self.funcs(attrs)?);
                 continue;
             }
             if self.is("const") {
@@ -305,17 +335,17 @@ impl Parser<'_> {
                 return err(self.span(), "static はまだ使えません");
             }
             match kind {
-                Kind::Struct => m.fields.push(self.field(attrs.pri)?),
+                Kind::Struct => m.fields.push(self.field(attrs)?),
                 Kind::Enum => {
                     let name = self.name()?;
                     let span = self.prev();
                     let (mut fields, mut named) = (vec![], false);
                     if self.eat("(") {
                         let ts = self.list(")", Self::ty)?;
-                        fields = ts.into_iter().enumerate().map(|(i, ty)| Field { name: i.to_string(), span: ty.span, ty, default: None, pri: false }).collect();
+                        fields = ts.into_iter().enumerate().map(|(i, ty)| Field { name: i.to_string(), span: ty.span, ty, default: None, attrs: Attrs::default() }).collect();
                     } else if self.eat("{") {
                         named = true;
-                        fields = self.list("}", |p| p.field(false))?;
+                        fields = self.list("}", |p| p.field(Attrs::default()))?;
                     }
                     m.variants.push(Variant { name, span, fields, named });
                 }
@@ -328,17 +358,42 @@ impl Parser<'_> {
         Ok(m)
     }
 
-    fn func(&mut self, attrs: Attrs) -> Res<Func> {
+    /// 関数1つか、`fn send { (s: &str) { .. } (e: Embed) { .. } }` の並び
+    fn funcs(&mut self, attrs: Attrs) -> Res<Vec<Func>> {
         self.want("fn")?;
         let name = self.name()?;
         let span = self.prev();
+        if !self.eat("{") {
+            return Ok(vec![self.func(name, span, attrs, None)?]);
+        }
+        let mut v: Vec<Func> = vec![];
+        while !self.eat("}") {
+            let span = self.span();
+            let f = self.func(name.clone(), span, attrs.clone(), Some(v.len()))?;
+            if f.many {
+                return err(span, "可変長引数は、引数の型で呼び分ける関数とは一緒に使えません");
+            }
+            v.push(f);
+        }
+        if v.is_empty() {
+            return err(span, format!("{name} の中身がありません"));
+        }
+        Ok(v)
+    }
+    /// 名前の後ろ
+    fn func(&mut self, name: String, span: Span, attrs: Attrs, alt: Option<usize>) -> Res<Func> {
         let mut tps = self.tparams()?;
         self.want("(")?;
-        let mut first = true;
+        let (mut first, mut many) = (true, false);
+        let mut defs = vec![];
         let params = self.list(")", |p| {
             let s = p.span();
             let me = |p: &Self, k| TyExpr { k, span: s.to(p.prev()) };
             let first = std::mem::replace(&mut first, false);
+            if many {
+                return err(s, "可変長引数は、最後に1つだけ書けます");
+            }
+            defs.push(None);
             if first && p.eat("&") {
                 let m = p.eat("mut");
                 p.want("self")?;
@@ -351,7 +406,18 @@ impl Parser<'_> {
             }
             let n = p.name()?;
             p.want(":")?;
-            Ok((n, m, p.ty()?))
+            if p.eat("...") {
+                many = true;
+                let t = p.ty()?;
+                return Ok((n, m, TyExpr { span: t.span, k: TyK::Name("Vec".into(), vec![t]) }));
+            }
+            let t = p.ty()?;
+            if p.eat("=") {
+                *defs.last_mut().unwrap() = Some(p.expr()?);
+            } else if defs.iter().any(Option::is_some) {
+                return err_help(s, format!("{n} に既定値がありません"), "既定値のある引数は、後ろにまとめます");
+            }
+            Ok((n, m, t))
         })?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.where_(&mut tps)?;
@@ -371,7 +437,24 @@ impl Parser<'_> {
         } else {
             Some(self.block()?)
         };
-        Ok(Func { name, span, tps, params, ret, body, attrs })
+        Ok(Func { name, span, tps, params, defs, many, alt, ret, body, attrs })
+    }
+    /// 呼び出しの引数。`tls: true` と `...list` も書ける
+    fn args(&mut self) -> Res<Vec<Expr>> {
+        self.list(")", |p| {
+            let lo = p.span();
+            if p.eat("...") {
+                let e = p.expr()?;
+                return Ok(Expr { span: lo.to(e.span), k: E::Spread(Box::new(e)) });
+            }
+            if matches!(p.peek(), T::Id(x) if !KEYWORDS.contains(&x.as_str())) && *p.peek2() == T::P(":") {
+                let n = p.name()?;
+                p.bump();
+                let e = p.expr()?;
+                return Ok(Expr { span: lo.to(e.span), k: E::Named(n, Box::new(e)) });
+            }
+            p.expr()
+        })
     }
 
     // ---- 型 ----
@@ -855,7 +938,7 @@ impl Parser<'_> {
                     }
                     let ts = self.ty_args();
                     if self.eat("(") {
-                        E::Method(Box::new(e), m, ts, self.list(")", Self::expr)?)
+                        E::Method(Box::new(e), m, ts, self.args()?)
                     } else {
                         E::Member(Box::new(e), m)
                     }
@@ -1024,7 +1107,7 @@ impl Parser<'_> {
                             return Ok(Expr { k, span: lo.to(self.prev()) });
                         }
                         let ts = self.ty_args();
-                        if self.eat("(") { E::Call(x, m, ts, self.list(")", Self::expr)?) } else { E::Path(x, m) }
+                        if self.eat("(") { E::Call(x, m, ts, self.args()?) } else { E::Path(x, m) }
                     } else if self.is("[") && (x == "Vec" || x == "Deque" || x == "Set") {
                         self.bump();
                         self.array(x)?
@@ -1047,7 +1130,7 @@ impl Parser<'_> {
                             }
                         }
                         let ts = self.ty_args();
-                        if self.eat("(") { E::Call(String::new(), x, ts, self.list(")", Self::expr)?) } else { E::Var(x) }
+                        if self.eat("(") { E::Call(String::new(), x, ts, self.args()?) } else { E::Var(x) }
                     }
                 }
             },

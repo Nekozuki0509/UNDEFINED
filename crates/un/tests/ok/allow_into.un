@@ -1,0 +1,14 @@
+// @file allow(into) を書いたファイルでは、From のある変換が .into() なしで動く
+@file allow(into);
+
+struct Meter { n: u64 }
+@from(Meter) struct Length { n: u64 }
+fn show(x: Length) -> u64 { x.n }
+
+fn main() {
+    print(show(Meter { n: 3 }));  //> 3
+    let v: Vec<Length> = Vec[Meter { n: 1 }, Length { n: 2 }];
+    print(v);  //> [Length { n: 1 }, Length { n: 2 }]
+    let o: Option<Length> = Meter { n: 9 };
+    print(o);  //> Some(Length { n: 9 })
+}

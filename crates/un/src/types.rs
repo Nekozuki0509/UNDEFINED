@@ -163,7 +163,7 @@ pub fn str_ref() -> Ty {
 }
 
 /// 型の変数に何が入るかの表。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Infer {
     t: Vec<Option<Ty>>,
     /// 型と trait の名前、そのまま複製できる型か
@@ -189,9 +189,10 @@ impl Infer {
     pub fn get(&self, t: &Ty) -> Ty {
         let mut t = t.clone();
         while let Ty::Var(i) | Ty::IVar(i) = t {
-            match &self.t[i] {
-                Some(u) => t = u.clone(),
-                None => break,
+            // 試しに読んだときの変数は、もう無いことがある
+            match self.t.get(i) {
+                Some(Some(u)) => t = u.clone(),
+                _ => break,
             }
         }
         t

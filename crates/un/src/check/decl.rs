@@ -17,12 +17,16 @@ trait Rem { fn rem(&self, o: &Self) -> Self; }
 trait Neg { fn neg(&self) -> Self; }
 trait Ord { }
 trait Hash { }
+trait From<T> { fn from(x: T) -> Self; }
 ";
 
 #[derive(Default)]
 pub struct Types {
     pub adts: Vec<Adt>,
     pub traits: Vec<Trait>,
+    /// trait の宣言と、型の引数を入れて作った trait の番号
+    trait_decls: Vec<Rc<TraitDecl>>,
+    trait_ids: HashMap<(usize, Vec<Ty>), usize>,
     pub names: HashMap<String, Named>,
     /// メソッドの番号から、名前
     pub sels: Vec<String>,
@@ -75,6 +79,8 @@ pub struct FnInfo {
     pub bounds: Rc<Vec<Bound>>,
     /// 関数自身の、型の引数の数
     pub own: usize,
+    /// 先頭の型の引数のうち、もう決まっているもの。`From<Celsius>` の関数なら Celsius
+    pub fixed: Vec<Ty>,
 }
 
 #[derive(Default)]
@@ -100,7 +106,9 @@ pub struct Adt {
     /// 値の番号。型の引数が違っても同じ
     pub con: usize,
     pub vt: HashMap<usize, usize>,
-    pub statics: HashMap<String, usize>,
+    pub statics: HashMap<String, Vec<usize>>,
+    /// `@implicit` の付いた変換の関数
+    pub implicit: Vec<usize>,
     /// 値と、宣言した型
     pub consts: HashMap<String, (Const, usize)>,
     pub traits: BTreeSet<usize>,
@@ -154,6 +162,7 @@ impl Checker {
                 con,
                 vt: HashMap::new(),
                 statics: HashMap::new(),
+                implicit: vec![],
                 consts: HashMap::new(),
                 traits: BTreeSet::new(),
             });
@@ -169,6 +178,16 @@ impl Checker {
                 return err(c.span, format!("{} は2回定義されています", c.name));
             }
         }
+        for (i, t) in traits.iter().enumerate() {
+            if t.tps.is_empty() {
+                self.build_trait(i, t)?;
+            } else {
+                // 型の引数が決まるまでは、中身を作れない
+                self.ts.traits.push(Trait::default());
+            }
+            self.ts.trait_decls.push(Rc::new(t.clone()));
+        }
+        let made = conversions(f)?;
         for (i, t) in f.types.iter().enumerate() {
             let mark = self.ins.needs.len();
             let (tps, bounds) = self.tparams(&t.tps, &[], &[])?;
@@ -208,9 +227,6 @@ impl Checker {
             order.extend(chain.into_iter().rev());
         }
         self.leave();
-        for (i, t) in traits.iter().enumerate() {
-            self.build_trait(i, t)?;
-        }
         for im in &f.impls {
             if !matches!(self.ts.names.get(&im.tr.0), Some(Named::Trait(_))) {
                 return err(im.tr.1, format!("{} という trait はありません", im.tr.0));
@@ -228,7 +244,7 @@ impl Checker {
             }
         }
         for i in order {
-            let impls: Vec<&Impl> = f.impls.iter().filter(|m| m.target.0 == f.types[i].name).collect();
+            let impls: Vec<&Impl> = f.impls.iter().chain(&made).filter(|m| m.target.0 == f.types[i].name).collect();
             self.build_adt(i, &f.types[i], &impls)?;
         }
         // `has Ord` の型は、フィールドも全部比べられないといけない
@@ -271,16 +287,46 @@ impl Checker {
                 Some((t @ Ty::Adt(i, _), _)) if !self.ts.adts[i].is_enum => b.sup = Some(t),
                 Some((t, s)) => return err_help(s, format!("{} は、型の条件に使えません", self.show(&t)), "struct の名前か、i64 | f64 のような並びを書きます"),
             }
-            for (n, s) in &t.has {
-                match self.ts.names.get(n) {
-                    Some(Named::Trait(k)) => b.has.push(*k),
-                    _ => return err(*s, format!("{n} という trait はありません")),
-                }
+            for r in &t.has {
+                b.has.push(self.trait_ref(r)?);
             }
             bs.push(b);
         }
         self.restore_env(old);
         Ok((out, Rc::new(bs)))
+    }
+    /// `Show` や `From<Celsius>` の番号。型の引数があれば、その型のための trait を作る
+    pub fn trait_ref(&mut self, (n, span, args): &TraitRef) -> Res<usize> {
+        let Some(&Named::Trait(k)) = self.ts.names.get(n) else { return err(*span, format!("{n} という trait はありません")) };
+        let d = self.ts.trait_decls[k].clone();
+        if d.tps.len() != args.len() {
+            return err(*span, format!("{n} の型の引数は {} 個ですが、{} 個書いています", d.tps.len(), args.len()));
+        }
+        if args.is_empty() {
+            return Ok(k);
+        }
+        let args = args.iter().map(|t| self.ty(t)).collect::<Res<Vec<_>>>()?;
+        if args.iter().any(|t| t.any(&|t| matches!(t, Ty::Param(_) | Ty::Var(_)))) {
+            return err(*span, format!("{n} の型の引数には、まだ決まった型しか書けません"));
+        }
+        if let Some(i) = self.ts.trait_ids.get(&(k, args.clone())) {
+            return Ok(*i);
+        }
+        let i = self.ts.traits.len();
+        self.ts.trait_ids.insert((k, args.clone()), i);
+        let show = args.iter().map(|t| self.show(t)).collect::<Vec<_>>().join(", ");
+        self.inf.traits.push(format!("{n}<{show}>"));
+        let tps = Rc::new(d.tps.iter().map(|t| Tp { name: t.name.clone(), num: t.num.as_ref().map(|_| USIZE) }).collect::<Vec<_>>());
+        let bounds = std::mem::replace(&mut self.bounds, Rc::new(vec![Bound::default(); tps.len()]));
+        let old = self.set_env(tps, args.clone());
+        let fixed = std::mem::replace(&mut self.fixed, args);
+        let r = self.build_trait(i, &d);
+        self.fixed = fixed;
+        self.restore_env(old);
+        self.bounds = bounds;
+        self.ts.trait_decls.push(d);
+        r?;
+        Ok(i)
     }
     pub fn set_env(&mut self, tps: Rc<Vec<Tp>>, args: Vec<Ty>) -> (Rc<Vec<Tp>>, Vec<Ty>) {
         (std::mem::replace(&mut self.tps, tps), std::mem::replace(&mut self.targs, args))
@@ -320,7 +366,8 @@ impl Checker {
     pub fn add_fn(&mut self, decl: &Func, self_ty: Option<Ty>, owner: Option<usize>, body: bool) -> Res<usize> {
         let mark = self.ins.needs.len();
         let (tps, bounds) = self.tparams(&decl.tps, &self.tps.clone(), &self.bounds.clone())?;
-        let args = (0..tps.len()).map(Ty::Param).collect();
+        let mut args: Vec<Ty> = (0..tps.len()).map(Ty::Param).collect();
+        args[..self.fixed.len()].clone_from_slice(&self.fixed);
         let old = self.set_env(tps.clone(), args);
         let sig = self.sig(decl, &self_ty)?;
         self.restore_env(old);
@@ -334,8 +381,13 @@ impl Checker {
             n.env = (tps.clone(), bounds.clone());
         }
         self.sigs.push(sig);
-        self.ts.fns.push(FnInfo { decl: Rc::new(decl.clone()), self_ty, owner, body_of: owner.filter(|_| body), tps, bounds, own: decl.tps.len() });
-        Ok(self.sigs.len() - 1)
+        self.ts.fns.push(FnInfo { decl: Rc::new(decl.clone()), self_ty, owner, body_of: owner.filter(|_| body), tps, bounds, own: decl.tps.len(), fixed: self.fixed.clone() });
+        let id = self.sigs.len() - 1;
+        // fn send { .. } の中で、引数の型が同じものは選びようがない
+        if (id - decl.alt.unwrap_or(0)..id).any(|o| self.sigs[o].0 == self.sigs[id].0) {
+            return err_help(decl.span, format!("{} に、引数の型が同じものが2つあります", decl.name), "戻り値の型だけが違うものは選べません");
+        }
+        Ok(id)
     }
     pub fn sig(&mut self, g: &Func, self_ty: &Option<Ty>) -> Res<(Vec<Ty>, Ty)> {
         let old = std::mem::replace(&mut self.self_ty, self_ty.clone());
@@ -351,7 +403,7 @@ impl Checker {
     fn build_trait(&mut self, i: usize, t: &TraitDecl) -> Res<()> {
         let mut out = Trait { consts: t.consts.clone(), ..Trait::default() };
         for g in &t.funcs {
-            if out.methods.iter().any(|m| m.0 == g.name) || out.statics.iter().any(|m| m.0 == g.name) {
+            if !matches!(g.alt, Some(k) if k > 0) && (out.methods.iter().any(|m| m.0 == g.name) || out.statics.iter().any(|m| m.0 == g.name)) {
                 return err(g.span, format!("{} は2回定義されています", g.name));
             }
             if !g.tps.is_empty() {
@@ -371,7 +423,11 @@ impl Checker {
                 out.statics.push((g.name.clone(), id));
             }
         }
-        self.ts.traits.push(out);
+        // 中で別の trait を作ることがあるので、番号を見て入れる
+        while self.ts.traits.len() <= i {
+            self.ts.traits.push(Trait::default());
+        }
+        self.ts.traits[i] = out;
         Ok(())
     }
 
@@ -408,17 +464,21 @@ impl Checker {
         // trait
         let inherited = self.ts.adts[i].traits.clone();
         let mut new = BTreeSet::new();
-        for (n, s) in t.has.iter().chain(impls.iter().map(|m| &m.tr)) {
-            let Some(Named::Trait(k)) = self.ts.names.get(n) else { return err(*s, format!("{n} という trait はありません")) };
-            if !new.insert(*k) {
-                return err(*s, format!("{n} は2回付いています"));
+        let mut impl_ids = vec![];
+        for (n, r) in t.has.iter().chain(impls.iter().map(|m| &m.tr)).enumerate() {
+            let k = self.trait_ref(r)?;
+            if !new.insert(k) {
+                return err(r.1, format!("{} は2回付いています", self.inf.traits[k]));
             }
-            self.ts.adts[i].traits.insert(*k);
+            self.ts.adts[i].traits.insert(k);
+            if n >= t.has.len() {
+                impl_ids.push(k);
+            }
         }
         // 本体の中の関数
         for (k, g) in t.funcs.iter().enumerate() {
-            if let Some(h) = t.funcs[..k].iter().find(|h| h.name == g.name) {
-                return err_help(g.span, format!("{} は2回定義されています", h.name), "引数の型で呼び分ける書き方は、まだ使えません");
+            if let (Some(h), false) = (t.funcs[..k].iter().find(|h| h.name == g.name), matches!(g.alt, Some(k) if k > 0)) {
+                return err_help(g.span, format!("{} は2回定義されています", h.name), format!("引数の型で呼び分けるなら、fn {} {{ (..) {{ .. }} (..) {{ .. }} }} とまとめます", h.name));
             }
             let id = self.add_fn(g, Some(me.clone()), Some(i), true)?;
             self.add_method(i, parent.as_ref().map(|p| p.0), g, id)?;
@@ -434,14 +494,15 @@ impl Checker {
             self.ts.adts[i].consts.insert(c.name.clone(), (c.clone(), i));
         }
         // 後から足した trait
-        for m in impls {
-            let Some(&Named::Trait(k)) = self.ts.names.get(&m.tr.0) else { unreachable!() };
+        for (m, k) in impls.iter().zip(impl_ids) {
             // 型の引数の名前は、impl ごとに付けられる
             self.tps = Rc::new(m.tps.iter().zip(self.ts.adts[i].tps.iter()).map(|(a, b)| Tp { name: a.name.clone(), num: b.num.clone() }).collect());
             for g in &m.funcs {
-                let found = self.ts.traits[k].methods.iter().find(|x| x.0 == g.name).cloned();
-                let st = self.ts.traits[k].statics.iter().find(|x| x.0 == g.name).cloned();
                 let id = self.add_fn(g, Some(me.clone()), Some(i), false)?;
+                let found: Vec<_> = self.ts.traits[k].methods.iter().filter(|x| x.0 == g.name).cloned().collect();
+                let found = self.same_params(id, &found.iter().map(|x| x.2).collect::<Vec<_>>(), &me)?.map(|n| found[n].clone());
+                let st: Vec<_> = self.ts.traits[k].statics.iter().filter(|x| x.0 == g.name).cloned().collect();
+                let st = self.same_params(id, &st.iter().map(|x| x.1).collect::<Vec<_>>(), &me)?.map(|n| st[n].clone());
                 match (found, st) {
                     (Some((_, sel, of)), _) => {
                         self.same_sig(id, of, &me)?;
@@ -449,7 +510,10 @@ impl Checker {
                     }
                     (_, Some((_, of))) => {
                         self.same_sig(id, of, &me)?;
-                        self.ts.adts[i].statics.insert(g.name.clone(), id);
+                        self.add_static(i, &g.name, id);
+                        if m.implicit {
+                            self.ts.adts[i].implicit.push(id);
+                        }
                     }
                     _ => return err(g.span, format!("{} に {} という関数はありません", m.tr.0, g.name)),
                 }
@@ -463,6 +527,12 @@ impl Checker {
         }
         // 足りないものを、trait の既定の本体で埋める
         for &k in new.difference(&inherited) {
+            for (n, of) in self.ts.traits[k].statics.clone() {
+                let want = self.sig_as(of, &me)?;
+                if !self.ts.adts[i].statics.get(&n).is_some_and(|v| v.iter().any(|f| self.sigs[*f] == want)) {
+                    return err(t.span, format!("{} に、{} の {n} がありません", t.name, self.inf.traits[k]));
+                }
+            }
             let tn = &self.inf.traits[k];
             let tr = &self.ts.traits[k];
             let a = &mut self.ts.adts[i];
@@ -474,11 +544,6 @@ impl Checker {
                     return err_help(t.span, format!("{} に、{tn} の {n} がありません", t.name), format!("@override fn {n}(..) を書きます"));
                 }
                 a.vt.insert(*sel, *id);
-            }
-            for (n, _) in &tr.statics {
-                if !a.statics.contains_key(n) {
-                    return err(t.span, format!("{} に、{tn} の {n} がありません", t.name));
-                }
             }
             for c in &tr.consts {
                 if !a.consts.contains_key(&c.name) {
@@ -509,7 +574,7 @@ impl Checker {
                 if has_range(&f.ty) {
                     return err(f.ty.span, "フィールドの範囲は、証明ができる段階3からです");
                 }
-                Ok(FieldT { name: f.name.clone(), ty, expr: f.ty.clone(), default: f.default.clone(), pri: f.pri, owner })
+                Ok(FieldT { name: f.name.clone(), ty, expr: f.ty.clone(), default: f.default.clone(), pri: f.attrs.pri, owner })
             })
             .collect()
     }
@@ -521,14 +586,15 @@ impl Checker {
             if g.body.is_none() {
                 return err(g.span, format!("{} の本体がありません", g.name));
             }
-            let of = self.ts.adts[i].traits.iter().find_map(|k| self.ts.traits[*k].statics.iter().find(|s| s.0 == g.name).map(|s| s.1));
+            let of: Vec<usize> = self.ts.adts[i].traits.iter().flat_map(|k| self.ts.traits[*k].statics.iter().filter(|s| s.0 == g.name).map(|s| s.1)).collect();
+            let of = self.same_params(id, &of, &me)?.map(|k| of[k]);
             if of.is_some() != g.attrs.override_ {
                 return if of.is_some() { err_help(g.span, format!("{} は trait の関数です", g.name), "@override を付けます") } else { err(g.span, format!("上書きする元の {} がありません", g.name)) };
             }
             if let Some(of) = of {
                 self.same_sig(id, of, &me)?;
             }
-            self.ts.adts[i].statics.insert(g.name.clone(), id);
+            self.add_static(i, &g.name, id);
             return Ok(());
         }
         // 上書きする相手: 親のメソッドと、付いている trait のメソッド
@@ -542,6 +608,18 @@ impl Checker {
                     to.push((*s, *f));
                 }
             }
+        }
+        // 呼び分けるものが並んでいるときは、引数の型が同じものだけが相手になる
+        let mut same = vec![];
+        for (s, f) in &to {
+            if self.sig_as(*f, &me)?.0 == self.sigs[id].0 {
+                same.push((*s, *f));
+            }
+        }
+        if !same.is_empty() {
+            to = same;
+        } else if to.len() > 1 || g.alt.is_some() {
+            to.retain(|_| !g.attrs.override_);
         }
         if to.is_empty() {
             if g.attrs.override_ {
@@ -569,6 +647,22 @@ impl Checker {
         }
         Ok(())
     }
+    /// 持ち主の型が同じものは足し、親のものは隠す。
+    fn add_static(&mut self, i: usize, n: &str, id: usize) {
+        let mut v = self.ts.adts[i].statics.remove(n).unwrap_or_default();
+        v.retain(|f| self.ts.fns[*f].owner == Some(i));
+        v.push(id);
+        self.ts.adts[i].statics.insert(n.into(), v);
+    }
+    /// 候補のうち、引数の型が同じもの。1つしか候補が無ければ、それを返して、違いは後で知らせる
+    fn same_params(&mut self, id: usize, cands: &[usize], me: &Ty) -> Res<Option<usize>> {
+        for (k, of) in cands.iter().enumerate() {
+            if self.sig_as(*of, me)?.0 == self.sigs[id].0 {
+                return Ok(Some(k));
+            }
+        }
+        Ok((cands.len() == 1).then_some(0))
+    }
     /// 元の関数と、引数と戻り値の型が同じか。
     fn same_sig(&mut self, id: usize, of: usize, me: &Ty) -> Res<()> {
         let mine = self.ts.fns[id].decl.clone();
@@ -586,7 +680,7 @@ impl Checker {
         let info = self.ts.fns[of].clone();
         let args = match (info.owner, me) {
             (Some(o), Ty::Adt(i, a) | Ty::Dyn(i, a)) => self.lift(*i, a, o).unwrap_or_default(),
-            _ => vec![],
+            _ => info.fixed.clone(),
         };
         let old = self.set_env(info.tps.clone(), args);
         let r = self.sig(&info.decl, &Some(me.clone()));
@@ -599,6 +693,70 @@ impl Checker {
         v.sort();
         v.first().map(|s| self.ts.sels[*s].clone())
     }
+}
+
+/// `@from(Account)` と `@into(Theirs)` から、変換の関数を作る。
+fn conversions(f: &File) -> Res<Vec<Impl>> {
+    let find = |n: &str, s: Span| match f.types.iter().find(|t| t.name == n) {
+        Some(t) if t.is_enum => err(s, format!("{n} は enum なので、同じ名前を写すことができません")),
+        Some(t) if !t.tps.is_empty() => err(s, format!("{n} は型の引数を持つので、まだ使えません")),
+        Some(t) => Ok(t),
+        None => err(s, format!("{n} という struct はありません")),
+    };
+    let mut out = vec![];
+    for t in &f.types {
+        for (n, s) in &t.attrs.from {
+            out.push(conversion(f, find(n, *s)?, find(&t.name, *s)?, *s, t.attrs.implicit)?);
+        }
+        for (n, s) in &t.attrs.into {
+            out.push(conversion(f, find(&t.name, *s)?, find(n, *s)?, *s, t.attrs.implicit)?);
+        }
+    }
+    Ok(out)
+}
+/// 同じ名前のフィールドを写す `impl From<a> for z`。
+fn conversion(f: &File, a: &TypeDecl, z: &TypeDecl, span: Span, implicit: bool) -> Res<Impl> {
+    fn all<'a>(f: &'a File, t: &'a TypeDecl) -> Vec<&'a Field> {
+        let mut v = match &t.parent {
+            Some(TyExpr { k: TyK::Name(n, _), .. }) => f.types.iter().find(|p| p.name == *n && p.name != t.name).map_or(vec![], |p| all(f, p)),
+            _ => vec![],
+        };
+        v.extend(&t.fields);
+        v
+    }
+    let from = all(f, a);
+    let (mut pats, mut inits) = (vec![], vec![]);
+    for (k, g) in all(f, z).into_iter().enumerate() {
+        // 名前が違うときは、どちらの側に書いてもよい
+        let want = g.attrs.from.first().map_or(&g.name, |x| &x.0);
+        let src = from.iter().find(|h| h.attrs.into.iter().any(|x| x.0 == g.name)).or_else(|| from.iter().find(|h| h.name == *want));
+        let Some(h) = src else {
+            if g.default.is_some() {
+                continue;
+            }
+            return err_help(span, format!("{} に {want} がないので、{} の {} を埋められません", a.name, z.name, g.name), "名前が違うなら、フィールドに @from(元の名前) を付けます");
+        };
+        let tmp = format!(" {k}");
+        pats.push((h.name.clone(), span, Pat { k: P::Bind(tmp.clone(), false), span }));
+        inits.push((g.name.clone(), span, Expr { k: E::Var(tmp), span }));
+    }
+    let name = |n: &str| TyExpr { k: TyK::Name(n.into(), vec![]), span };
+    let pat = Pat { k: P::Con(Some(String::new()), a.name.clone(), PArgs::Named(pats, true)), span };
+    let take = Stmt { k: S::Let(pat, None, Some(Expr { k: E::Var(" from".into()), span })), span };
+    let make = Expr { k: E::New(None, "Self".into(), vec![], inits, None), span };
+    let g = Func {
+        name: "from".into(),
+        span,
+        tps: vec![],
+        params: vec![(" from".into(), false, name(&a.name))],
+        defs: vec![None],
+        many: false,
+        alt: None,
+        ret: Some(name("Self")),
+        body: Some(Block { stmts: vec![take], last: Some(Box::new(make)), span }),
+        attrs: Attrs::default(),
+    };
+    Ok(Impl { tps: vec![], tr: ("From".into(), span, vec![name(&a.name)]), implicit, target: (z.name.clone(), span, vec![]), consts: vec![], funcs: vec![g] })
 }
 
 pub fn is_method(g: &Func) -> bool {

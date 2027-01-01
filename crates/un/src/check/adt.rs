@@ -80,7 +80,7 @@ impl Checker {
     pub fn dyn_ty(&mut self, t: &TyExpr) -> Res<Ty> {
         let TyK::Name(n, a) = &t.k else { return err(t.span, "dyn の後には、struct か trait の名前を書きます") };
         match self.ts.names.get(n) {
-            Some(Named::Trait(i)) if a.is_empty() => Ok(Ty::DynT(*i)),
+            Some(Named::Trait(_)) => Ok(Ty::DynT(self.trait_ref(&(n.clone(), t.span, a.clone()))?)),
             Some(&Named::Adt(i)) if !self.ts.adts[i].is_enum => {
                 let a = a.iter().map(|t| self.ty(t)).collect::<Res<_>>()?;
                 Ok(Ty::Dyn(i, Rc::new(self.adt_args(i, a, t.span)?)))
@@ -190,7 +190,7 @@ impl Checker {
 
     // ---- 値を作る ----
     /// 定数や既定値のように、周りの変数が見えない所の式を読む。`env` は、書いてある宣言の型の引数
-    fn outside<X>(&mut self, span: Span, env: (Rc<Vec<Tp>>, Vec<Ty>), f: impl FnOnce(&mut Self) -> Res<X>) -> Res<X> {
+    pub fn outside<X>(&mut self, span: Span, env: (Rc<Vec<Tp>>, Vec<Ty>), f: impl FnOnce(&mut Self) -> Res<X>) -> Res<X> {
         self.ts.depth += 1;
         if self.ts.depth > 50 {
             return err(span, "定数か既定値が、自分自身を使っています");
@@ -396,101 +396,141 @@ impl Checker {
     pub fn has_methods(t: &Ty) -> bool {
         matches!(t, Ty::Adt(..) | Ty::Dyn(..) | Ty::DynT(_) | Ty::Param(_))
     }
-    fn trait_method(&self, k: usize, name: &str) -> Option<Target> {
-        self.ts.traits[k].methods.iter().find(|m| m.0 == name).map(|(_, s, f)| Target::Virt(*s, *f))
+    fn trait_methods(&self, k: usize, name: &str) -> Vec<Target> {
+        self.ts.traits[k].methods.iter().filter(|m| m.0 == name).map(|(_, s, f)| Target::Virt(*s, *f)).collect()
     }
-    fn find_method(&self, t: &Ty, name: &str, span: Span) -> Res<Target> {
+    /// 名前の合うメソッドを、優先する順のまとまりで返す。無ければエラー
+    fn find_methods(&self, t: &Ty, name: &str, span: Span) -> Res<Vec<Vec<Target>>> {
         let none = || err(span, format!("{} に {name} というメソッドはありません", self.show(t)));
+        let some = |v: Vec<Target>| if v.is_empty() { none() } else { Ok(vec![v]) };
         match t {
-            Ty::DynT(k) => return self.trait_method(*k, name).map_or_else(none, Ok),
+            Ty::DynT(k) => return some(self.trait_methods(*k, name)),
             // 型の引数には、条件に書いたものだけがある
             Ty::Param(k) => {
                 let b = &self.bounds[*k];
                 let (x, n) = name.split_once("::").unwrap_or(("", name));
-                let mut v: Vec<Target> = b.has.iter().filter(|k| x.is_empty() || self.inf.traits[**k] == x).filter_map(|k| self.trait_method(*k, n)).collect();
+                let mut v: Vec<Target> = b.has.iter().filter(|k| x.is_empty() || self.inf.traits[**k] == x).flat_map(|k| self.trait_methods(*k, n)).collect();
+                let mut rest = vec![];
                 if let Some(s) = &b.sup
-                    && let Ok(m) = self.find_method(s, name, span)
+                    && let Ok(mut m) = self.find_methods(s, name, span)
                 {
-                    v.push(m);
+                    v.append(&mut m.remove(0));
+                    rest = m;
                 }
-                return match v[..] {
-                    [m] => Ok(m),
-                    [] => err_help(span, format!("{} に {name} というメソッドがあるとは限りません", self.show(t)), format!("<{} has ..> のように、使う trait を書きます", self.show(t))),
-                    _ => err_help(span, format!("{name} の候補が2つ以上あります"), format!("x.型かtraitの名前::{name}() と書きます")),
-                };
+                if v.is_empty() {
+                    return err_help(span, format!("{} に {name} というメソッドがあるとは限りません", self.show(t)), format!("<{} has ..> のように、使う trait を書きます", self.show(t)));
+                }
+                rest.insert(0, v);
+                return Ok(rest);
             }
             _ => {}
         }
         let (Ty::Adt(i, _) | Ty::Dyn(i, _)) = t else { return none() };
         if let Some((x, n)) = name.split_once("::") {
             // d.Cry::cry() のように、どちらのものかを書いたとき
-            return match self.ts.names.get(x) {
-                Some(Named::Trait(k)) if self.ts.adts[*i].traits.contains(k) => match self.ts.traits[*k].methods.iter().find(|m| m.0 == n) {
-                    Some((_, s, _)) => Ok(Target::Virt(*s, self.ts.adts[*i].vt[s])),
-                    None => err(span, format!("{x} に {n} というメソッドはありません")),
-                },
-                Some(Named::Adt(p)) if self.is_child(*i, *p) => match self.pick(*p, n, span)? {
-                    Some((s, _)) => Ok(Target::Virt(s, self.ts.adts[*i].vt[&s])),
-                    None => err(span, format!("{x} に {n} というメソッドはありません")),
-                },
-                _ => err(span, format!("{} は {x} を持っていません", self.show(t))),
+            let vt = &self.ts.adts[*i].vt;
+            let v: Vec<Target> = match self.ts.names.get(x) {
+                Some(Named::Trait(k)) if self.ts.adts[*i].traits.contains(k) => self.ts.traits[*k].methods.iter().filter(|m| m.0 == n).map(|(_, s, _)| Target::Virt(*s, vt[s])).collect(),
+                Some(Named::Adt(p)) if self.is_child(*i, *p) => {
+                    let v = self.ranked(*p, n, span)?;
+                    if !v.is_empty() {
+                        return Ok(v.into_iter().map(|v| v.into_iter().map(|(s, _)| Target::Virt(s, vt[&s])).collect()).collect());
+                    }
+                    vec![]
+                }
+                _ => return err(span, format!("{} は {x} を持っていません", self.show(t))),
             };
+            return if v.is_empty() { err(span, format!("{x} に {n} というメソッドはありません")) } else { Ok(vec![v]) };
         }
-        match self.pick(*i, name, span)? {
-            Some((s, f)) => Ok(Target::Virt(s, f)),
-            None if self.ts.adts[*i].statics.contains_key(name) => err_help(span, format!("{name} は self を取らない関数です"), format!("{}::{name}(..) と書きます", self.ts.adts[*i].name)),
-            None => none(),
+        let all = self.ranked(*i, name, span)?;
+        if all.is_empty() {
+            return if self.ts.adts[*i].statics.contains_key(name) { err_help(span, format!("{name} は self を取らない関数です"), format!("{}::{name}(..) と書きます", self.ts.adts[*i].name)) } else { none() };
         }
+        Ok(all.into_iter().map(|v| v.into_iter().map(|(s, f)| Target::Virt(s, f)).collect()).collect())
     }
-    /// 名前からメソッドを1つに決める。その型の本体に書いたものが最優先
-    fn pick(&self, i: usize, name: &str, span: Span) -> Res<Option<(usize, usize)>> {
-        let a = &self.ts.adts[i];
-        let mut v: Vec<(usize, usize)> = a.vt.iter().filter(|(s, _)| self.ts.sels[**s] == name).map(|(s, f)| (*s, *f)).collect();
+    /// `picks` を優先する順に分ける。その型自身の本体に書いたものが最優先
+    fn ranked(&self, i: usize, name: &str, span: Span) -> Res<Vec<Vec<(usize, usize)>>> {
+        let (mine, rest): (Vec<_>, Vec<_>) = self.picks(i, name, span)?.into_iter().partition(|(_, f)| self.ts.fns[*f].body_of == Some(i));
+        Ok([mine, rest].into_iter().filter(|v| !v.is_empty()).collect())
+    }
+    /// 名前の合うメソッドの番号と関数。同じ関数は1つにまとめる
+    fn picks(&self, i: usize, name: &str, span: Span) -> Res<Vec<(usize, usize)>> {
+        let mut v: Vec<(usize, usize)> = self.ts.adts[i].vt.iter().filter(|(s, _)| self.ts.sels[**s] == name).map(|(s, f)| (*s, *f)).collect();
         v.sort();
         // 親の pri は、親の中でだけ見える
-        let all = v.clone();
+        let all = v.len();
         v.retain(|(_, f)| !self.ts.fns[*f].decl.attrs.pri || self.owner == self.ts.fns[*f].body_of);
-        if v.is_empty() && !all.is_empty() {
+        if v.is_empty() && all > 0 {
             return err(span, format!("{name} は pri なので、外からは呼べません"));
         }
-        if let Some(x) = v.iter().find(|(_, f)| self.ts.fns[*f].body_of == Some(i)) {
-            return Ok(Some(*x));
-        }
-        if v.len() > 1 && v.iter().any(|x| x.1 != v[0].1) {
-            return err_help(span, format!("{name} の候補が2つ以上あります"), format!("x.型かtraitの名前::{name}() と書きます"));
-        }
-        Ok(v.first().copied())
+        let mut seen = vec![];
+        v.retain(|(_, f)| !seen.contains(f) && {
+            seen.push(*f);
+            true
+        });
+        Ok(v)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn user_method(&mut self, r: R, t: &Ty, name: &str, ts: &[TyExpr], args: &[Expr], span: Span, want_super: bool) -> Res<R> {
-        let target = if want_super {
+        let known = self.recall(span).filter(|_| !want_super).and_then(|s| match t {
+            Ty::Adt(i, _) | Ty::Dyn(i, _) => self.ts.adts[*i].vt.get(&s).map(|f| Target::Virt(s, *f)),
+            _ => None,
+        });
+        let tiers = if let Some(k) = known {
+            vec![vec![k]]
+        } else if want_super {
             let Some((p, _)) = self.owner.and_then(|i| self.ts.adts[i].parent.clone()) else { return err(span, "super は、継承した struct のメソッドの中だけで使えます") };
-            match self.pick(p, name, span)? {
-                Some((_, f)) if self.ts.fns[f].decl.body.is_none() => return err(span, format!("親の {name} には本体がありません")),
-                Some((_, f)) => Target::Fixed(f),
-                None => return err(span, format!("親に {name} というメソッドはありません")),
+            let v = self.ranked(p, name, span)?;
+            if v.is_empty() {
+                return err(span, format!("親に {name} というメソッドはありません"));
             }
+            v.into_iter().map(|v| v.into_iter().map(|(_, f)| Target::Fixed(f)).collect()).collect()
         } else {
-            self.find_method(t, name, span)?
+            self.find_methods(t, name, span)?
         };
+        let sup = self.as_sup(t);
+        let owner_of = |c: &Self, f: usize| match (c.ts.fns[f].owner, &sup) {
+            (Some(o), Ty::Adt(i, a) | Ty::Dyn(i, a)) => c.lift(*i, a, o).unwrap_or_default(),
+            _ => vec![],
+        };
+        let one = tiers.iter().map(Vec::len).sum::<usize>() == 1;
+        let (mut target, mut first) = (None, None);
+        for v in &tiers {
+            let c: Vec<Cand> = v.iter().map(|(Target::Virt(_, f) | Target::Fixed(f))| Cand { id: *f, owner: owner_of(self, *f), me: matches!(t, Ty::Param(_)).then(|| t.clone()) }).collect();
+            if one {
+                target = Some(v[0]);
+                break;
+            }
+            match self.choose_strict(&c, ts, args, name, span) {
+                Ok(k) => {
+                    target = Some(v[k]);
+                    break;
+                }
+                Err(e) => {
+                    first.get_or_insert(e);
+                }
+            }
+        }
+        let Some(target) = target else { return Err(first.unwrap()) };
+        if let Target::Virt(s, _) = target {
+            self.remember(span, s);
+        }
         let (Target::Virt(_, f) | Target::Fixed(f)) = target;
+        if want_super && self.ts.fns[f].decl.body.is_none() {
+            return err(span, format!("親の {name} には本体がありません"));
+        }
         if let (Ty::DynT(_), true) = (t, mentions_self(&self.ts.fns[f].decl)) {
             return err(span, format!("{name} は Self を使うので、dyn からは呼べません"));
         }
-        let owner = match (self.ts.fns[f].owner, &self.as_sup(t)) {
-            (Some(o), Ty::Adt(i, a) | Ty::Dyn(i, a)) => self.lift(*i, a, o).unwrap_or_default(),
-            _ => vec![],
-        };
-        let targs = self.fn_args(f, owner, ts, span)?;
+        let targs = self.fn_args(f, owner_of(self, f), ts, span)?;
         // `T has Show` の T なら、trait の中の Self は T のこと
         let (ps, ret) = match (t, self.ts.fns[f].owner) {
             (Ty::Param(_), None) => self.sig_as(f, t)?,
             _ => self.sig_of(f, &targs),
         };
         let (pre, me) = self.receiver(r, f, name, span)?;
-        let mut hs = vec![me];
-        hs.extend(self.args(&ps[1..], args, name, span)?);
+        let hs = self.args_for(f, &targs, &ps, Some(me), args, span)?;
         let h = match target {
             Target::Virt(s, f) if self.ts.fns[f].own == 0 => H::Virt(s, hs, span),
             _ => self.call_h(f, targs, hs, span),
@@ -554,11 +594,14 @@ impl Checker {
         let Some(t) = self.path_ty(q, span)? else { return Ok(None) };
         if let Ty::Param(k) = t {
             // T::create() は、条件の trait から探す
-            let b = self.bounds[k].clone();
-            let id = b.has.iter().find_map(|k| self.ts.traits[*k].statics.iter().find(|s| s.0 == f).map(|s| s.1));
-            let Some(id) = id else { return err(span, format!("{q}::{f} があるとは限りません")) };
+            let v: Vec<Cand> = self.bounds[k].has.iter().flat_map(|k| self.ts.traits[*k].statics.iter().filter(|s| s.0 == f).map(|s| Cand { id: s.1, owner: vec![], me: Some(t.clone()) })).collect();
+            if v.is_empty() {
+                return err(span, format!("{q}::{f} があるとは限りません"));
+            }
+            let id = v[if v.len() == 1 { 0 } else { self.choose_strict(&v, ts, args, f, span)? }].id;
+            self.remember(span, id);
             let (ps, r) = self.sig_as(id, &t)?;
-            self.args(&ps, args, f, span)?;
+            self.args_for(id, &[], &ps, None, args, span)?;
             return Ok(Some(val(unit_h(), r)));
         }
         let Ty::Adt(i, a) = t else { return err(span, format!("{}::{f} が見つかりません", self.show(&t))) };
@@ -570,11 +613,21 @@ impl Checker {
             }
             return Ok(Some(self.variant_value((i, a.to_vec()), f, args, span)?));
         }
-        let Some(&id) = self.ts.adts[i].statics.get(f) else {
-            if self.pick(i, f, span)?.is_some() {
+        let Some(v) = self.ts.adts[i].statics.get(f).cloned() else {
+            if !self.picks(i, f, span)?.is_empty() {
                 return err_help(span, format!("{f} はメソッドです"), format!("x.{f}(..) と書きます"));
             }
             return err(span, format!("{}::{f} が見つかりません", self.ts.adts[i].name));
+        };
+        let v: Vec<Cand> = v.into_iter().map(|id| Cand { id, owner: self.ts.fns[id].owner.and_then(|o| self.lift(i, &a, o)).unwrap_or_default(), me: None }).collect();
+        // T::create() だったなら、選んであった trait の関数を使う
+        let id = match self.recall(span).filter(|_| self.tps.iter().any(|t| t.name == q)) {
+            Some(of) => {
+                let want = self.sig_as(of, &Ty::Adt(i, a.clone()))?;
+                let same = v.iter().find(|c| self.sig_of(c.id, &c.owner) == want);
+                same.unwrap_or(&v[0]).id
+            }
+            None => v[self.choose(&v, ts, args, f, span)?].id,
         };
         if self.ts.fns[id].decl.attrs.pri && self.owner != self.ts.fns[id].body_of {
             return err(span, format!("{f} は pri なので、外からは呼べません"));
@@ -582,7 +635,7 @@ impl Checker {
         let owner = self.ts.fns[id].owner.and_then(|o| self.lift(i, &a, o)).unwrap_or_default();
         let targs = self.fn_args(id, owner, ts, span)?;
         let (ps, r) = self.sig_of(id, &targs);
-        let hs = self.args(&ps, args, f, span)?;
+        let hs = self.args_for(id, &targs, &ps, None, args, span)?;
         Ok(Some(val(self.call_h(id, targs, hs, span), r)))
     }
     /// `Skill::Divine`、`Session::MAX`
