@@ -1,0 +1,11 @@
+fn main() {
+    read { n: usize, s: usize, a: [usize; n] };
+    let mut v = [false; s + 1];
+    v[0] = true;
+    for a |x| {
+        for (0..=s).rev() |i| {
+            if v[i] && x + i <= s { v[x + i] = true; }
+        }
+    }
+    print(if v[s] { "Yes" } else { "No" });
+}

@@ -1,0 +1,9 @@
+fn main() {
+    read { mut n: [char] };
+    n.sort();
+    // 0 でない最初の数字を、先頭に持ってくる
+    let mut i = 0;
+    while n[i] == '0' { i += 1; }
+    n.swap(0, i);
+    print(n.join(""));
+}

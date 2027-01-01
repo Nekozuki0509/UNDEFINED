@@ -1,0 +1,15 @@
+fn main() {
+    read { t: usize };
+    for 0..t |_| {
+        read { n: usize, d: [(u64, u64); n] };
+        let mut v = [|i| (d[i].1, d[i].0); n];
+        v.sort();
+        let mut w = Vec[0u64];
+        for (&v, 0..) |x, i| { w.push(w[i] + x.1); }
+        let mut p = Vec[0u64];
+        for (v.rev(), 0..) |x, i| { p.push(p[i] + x.0); }
+        let mut i = 0;
+        while i < n && w[n - i] > p[i] { i += 1; }
+        print(n - i);
+    }
+}

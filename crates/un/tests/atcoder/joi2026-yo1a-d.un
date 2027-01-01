@@ -1,0 +1,15 @@
+fn main() {
+    read { n: usize, c: [[char; n]; n] };
+    for &c |row| {
+        if same(row) { print("Yes"); return; }
+    }
+    for 0..n |j| {
+        if same(&[|i| c[i][j]; n]) { print("Yes"); return; }
+    }
+    print("No");
+}
+
+fn same(v: &[char]) -> bool {
+    for v |x| { if x != v[0] { return false; } }
+    true
+}

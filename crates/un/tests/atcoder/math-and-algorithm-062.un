@@ -1,0 +1,18 @@
+fn main() {
+    read { n: usize, k: usize, a: [usize - 1; n] };
+    let mut visited = [false; n];
+    let mut path = Vec[0usize];
+    let mut now = 0;
+    visited[0] = true;
+    while path.len <= k {
+        now = a[now];
+        if visited[now] {
+            let i = path.find(now) else { return };
+            print(path[(k - i) % (path.len - i) + i] + 1);
+            return;
+        }
+        path.push(now);
+        visited[now] = true;
+    }
+    print(now + 1);
+}

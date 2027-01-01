@@ -1,0 +1,29 @@
+//! 型の検査で見つかるもの。1つの関数が1つの例で、`//! ` の行でそのエラーが出る
+let x = 5; x = 6;  //! x は書き換えられません
+let x: u8 = 300;  //! 300 は u8 に収まりません
+let x: int = 3;  //! int という型はありません
+let v = Vec::new();  //! 型が決まりません
+let v = Vec[Vec[1]]; let w = v[0];  //! v の要素は移動できません
+let s: String = "a"; let t: &str = s; let u: String = t;  //! String が必要ですが、&str です
+let x: f64 = 1.5; let y: i64 = x;  //! i64 が必要ですが、f64 です
+let x: u64 = 1; let y: f64 = x;  //! f64 が必要ですが、u64 です
+let x = Some(3); print(x + 1);  //! 数が必要ですが
+let y = Some(3) match { Some(a) => a };  //! None の場合がありません
+let x = 3 match { 1 => "a", 2 => "b" };  //! 残りの場合がありません
+let t: u64; if true { t = 1; } print(t);  //! まだ値が入っていないかもしれません
+let t: u64; t = 1; t = 2;  //! t は書き換えられません
+let v = Vec[1]; v.push(2);  //! v は書き換えられません
+let mut a = 1; let v = Vec[&mut a];  //! &mut を他の型の中に入れるのは
+let x: u8 = 200; let y: i8 = -3; let z = x + y;  //! 結果の型を書いてください
+for 0..3 |Some(x)| { }  //! 必ず当てはまるパターンだけ
+match 3 { 1 => 2, else => 3 };  //! match の対象がありません
+let s = "あい"; print(s[0]);  //! [ ] は使えません
+let x = if true { 1 } else { "a" };  //! 必要ですが、&str です
+return; print(1);  //! この文には来ません
+break;  //! ループの外では使えません
+read { n: usize } else { print(1); };  //! この先へ進めません
+read { n: usize }; n += 1;  //! n は書き換えられません
+let g = Vec[Vec[1]]; for g[0] |x| { }  //! g の要素は移動できません
+let v = Vec[1]; for &mut v |x| { }  //! v は書き換えられません
+let g = Vec[Some(Vec[1])]; g[0] match { Some(v) => print(v), None => {} }  //! g の要素は移動できません
+let x = 1.5 as% u8;  //! as% は整数どうしだけです

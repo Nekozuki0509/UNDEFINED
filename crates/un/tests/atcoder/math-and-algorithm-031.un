@@ -1,0 +1,9 @@
+fn main() {
+    read { n: usize, a: [u64; n] };
+    let mut dp = Vec[0, a[0], a[1]];
+    for &a[2..] |x| {
+        let k = dp.len;
+        dp.push(max(dp[k - 2], dp[k - 3]) + x);
+    }
+    print(max(dp[n], dp[n - 1]));
+}

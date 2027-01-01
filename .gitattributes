@@ -1,0 +1,2 @@
+# 専用の色分けが無いので、近い Rust として色を付ける
+*.un linguist-language=Rust

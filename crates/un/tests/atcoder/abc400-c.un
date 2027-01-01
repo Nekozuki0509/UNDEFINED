@@ -1,0 +1,11 @@
+fn main() {
+    read { n: u64 };
+    let mut an = 0u64;
+    let mut i = 1u64;
+    while i * i * 2 <= n {
+        let mut k = n / (i * i);
+        while k > 1 { k /= 2; an += 1; }
+        i += 2;
+    }
+    print(an);
+}
