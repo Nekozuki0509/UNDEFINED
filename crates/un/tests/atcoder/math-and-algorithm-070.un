@@ -1,0 +1,16 @@
+fn main() {
+    read { n: usize, t: usize, p: [(i64, i64); n] };
+    let mut an = i64::MAX;
+    for p |(lx, _)| { for p |(rx, _)| { for p |(_, ly)| { for p |(_, ry)| {
+        if count(&p, lx, rx, ly, ry) >= t { an = min(an, (rx - lx) * (ry - ly)); }
+    } } } }
+    print(an);
+}
+
+fn count(p: &[(i64, i64)], lx: i64, rx: i64, ly: i64, ry: i64) -> usize {
+    let mut cnt = 0;
+    for p |(x, y)| {
+        if lx <= x && x <= rx && ly <= y && y <= ry { cnt += 1; }
+    }
+    cnt
+}

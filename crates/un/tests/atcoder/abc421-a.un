@@ -1,0 +1,4 @@
+fn main() {
+    read { n: usize, s: [String; n], x: usize - 1, y: String };
+    print(if s[x] == y { "Yes" } else { "No" });
+}

@@ -1,0 +1,17 @@
+fn main() {
+    read { n: usize, m: usize, e: [(usize<1..=n>, usize<1..=n>); m] };
+    let mut g = [Vec::new<usize>(); n + 1];
+    for e |(a, b)| { g[a].push(b); g[b].push(a); }
+    let mut dist = [120u64; n + 1];
+    let mut q = Deque[1usize];
+    dist[1] = 0;
+    while q.pop_front() |pos| {
+        for g[pos] |i| {
+            if dist[i] > dist[pos] + 1 {
+                dist[i] = dist[pos] + 1;
+                q.push(i);
+            }
+        }
+    }
+    print(dist[1..].join("\n"));
+}

@@ -1,0 +1,18 @@
+fn main() {
+    read { n: usize, a: [u64; n] };
+    let mut l = Vec::new<u64>();
+    for a |x| {
+        let i = lower(&l, x);
+        if i == l.len { l.push(x); } else { l[i] = x; }
+    }
+    print(l.len);
+}
+
+fn lower(a: &[u64], x: u64) -> usize {
+    let (mut l, mut r) = (0, a.len);
+    while l < r {
+        let m = (l + r) / 2;
+        if a[m] < x { l = m + 1; } else { r = m; }
+    }
+    l
+}

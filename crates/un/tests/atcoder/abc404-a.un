@@ -1,0 +1,6 @@
+fn main() {
+    read { s: [char] };
+    for "abcdefghijklmnopqrstuvwxyz".chars() |c| {
+        if !s.contains(c) { print(c); return; }
+    }
+}

@@ -1,0 +1,189 @@
+//! 型の検査が終わった後の木。変数は番号になり、暗黙の変換は全部書き出してある。
+//! 実行部分はこれだけを見ればよく、型のことはほとんど知らなくてよい。
+
+use crate::ast::Op;
+use crate::diag::Span;
+use crate::run::Value;
+
+/// 検査が終わってから決まる型への参照。`Program::ints` などの番号。
+pub type TyId = usize;
+
+#[derive(Debug)]
+pub enum H {
+    Const(Value),
+    /// 場所から読む(複製か借用)
+    Read(Place),
+    /// 変数から移動する。複製できる型だったときは、ただ読む
+    Take(usize, TyId, Span),
+    /// `&mut` の参照を作る
+    RefMut(Place),
+    Len(Place),
+    Bin(Op, Box<H>, Box<H>, Span),
+    /// 一周する計算(`+%` など)と、上限で止まる `+|`
+    Wrap(Op, Box<H>, Box<H>, TyId),
+    /// ビットの結合。最後は右側の型
+    BitCat(Box<H>, Box<H>, TyId),
+    BitNot(Box<H>, TyId),
+    Not(Box<H>),
+    Neg(Box<H>),
+    /// 型に収まるかを調べる
+    Fit(Box<H>, TyId, Span),
+    /// `usize<1..=n>` の範囲に入るかを調べる
+    InRange(Box<H>, Box<H>, Box<H>, bool, Span),
+    /// 配列の長さが合うかを調べる。`[[T; 2]; 3]` なら `[3, 2]`
+    HasLen(Box<H>, Vec<H>, Span),
+    ToF(Box<H>),
+    /// 小数を整数に切り捨てる
+    ToInt(Box<H>, Span),
+    Some(Box<H>),
+    /// `Option` の中身を取り出す。無ければ失敗
+    Unwrap(Box<H>, Span),
+    /// 中で失敗したら、代わりを使う
+    Else(Box<H>, Box<H>),
+    Tup(Vec<H>),
+    List(Vec<H>),
+    Fill(Box<H>, Box<H>, Span),
+    FillFn(usize, Box<H>, Box<H>, Span),
+    Range(Box<H>, Option<Box<H>>, bool),
+    Fmt(Vec<H>),
+    Method(M, Vec<H>, Span),
+    /// 最初の場所を書き換えるメソッド
+    MutMethod(M, Place, Vec<H>, Span),
+    Call(usize, Vec<H>, Span),
+    Print(Vec<H>),
+    Block(Vec<H>),
+    Store(Place, Box<H>),
+    Bind(PatH, Box<H>),
+    Is(Box<H>, PatH),
+    If(Box<H>, Box<H>, Box<H>),
+    /// 取り出せたら束縛して実行する。1つ目の bool は `Option` かどうか
+    IfBind(Box<H>, bool, PatH, Box<H>, Box<H>),
+    Match(Box<H>, Vec<(Option<PatH>, Option<H>, H)>, Span),
+    While(Box<H>, Box<H>, Box<H>, usize),
+    /// `while q.pop() |x|`
+    WhileBind(Box<H>, bool, PatH, Box<H>, Box<H>, usize),
+    For(Vec<H>, PatH, Box<H>, usize),
+    Break(usize, Box<H>),
+    Continue(usize),
+    Return(Box<H>),
+    Assert(Box<H>, Span),
+    /// 変数の番号、型、読み方
+    ReadVar(usize, ReadTy, Span),
+}
+
+/// 変数から始まる場所。`a[i].0` なら `a` に `[i]` と `.0` が続く。
+#[derive(Debug)]
+pub struct Place {
+    pub root: Root,
+    pub proj: Vec<Proj>,
+}
+
+#[derive(Debug)]
+pub enum Root {
+    Slot(usize, Span),
+    /// 式の結果。読むだけ
+    Temp(Box<H>),
+}
+
+#[derive(Debug)]
+pub enum Proj {
+    Index(H, Span),
+    Field(usize),
+}
+
+#[derive(Debug)]
+pub enum PatH {
+    Wild,
+    Bind(usize),
+    Lit(Value),
+    Range(i128, i128),
+    Tup(Vec<PatH>),
+    Some(Box<PatH>),
+    None,
+    Or(Vec<PatH>),
+}
+
+/// `read` の型。
+#[derive(Debug)]
+pub enum ReadTy {
+    /// 型、`<lo..hi>` の範囲、`- 1` で引く数
+    Int(TyId, Option<Box<(H, H, bool)>>, Option<Box<H>>),
+    F64,
+    Char,
+    Str,
+    /// 1語を文字の並びとして読む `[char]`
+    Chars,
+    Tup(Vec<ReadTy>),
+    Arr(Box<ReadTy>, Box<H>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum M {
+    // 読むだけ
+    Abs,
+    Pow,
+    Min,
+    Max,
+    Sqrt,
+    Floor,
+    Ceil,
+    Round,
+    ToString,
+    ToDigit,
+    Code,
+    Chars,
+    Bytes,
+    Split,
+    Trim,
+    Parse,
+    StartsWith,
+    Contains,
+    Find,
+    Get,
+    First,
+    Last,
+    Sum,
+    Join,
+    Rev,
+    Pad,
+    Slice,
+    Cat,
+    // 書き換える
+    Push,
+    PushFront,
+    Pop,
+    PopFront,
+    Insert,
+    Remove,
+    Clear,
+    Truncate,
+    Swap,
+    Sort,
+    Reverse,
+}
+
+#[derive(Debug)]
+pub struct FuncH {
+    pub name: String,
+    pub slots: usize,
+    pub params: usize,
+    pub body: H,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct IntRange {
+    pub lo: i128,
+    pub hi: i128,
+    pub bits: u32,
+    pub signed: bool,
+}
+
+#[derive(Debug)]
+pub struct Program {
+    pub funcs: Vec<FuncH>,
+    pub main: usize,
+    /// `TyId` から、整数の範囲と名前
+    pub ints: Vec<Option<(IntRange, String)>>,
+    /// `TyId` から、複製できる型かどうか
+    pub copy: Vec<bool>,
+}

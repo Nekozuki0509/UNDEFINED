@@ -1,0 +1,4 @@
+fn main() {
+    read { a: u64, b: u64, c: u64, d: u64 };
+    print(if (c, d) < (a, b) { "Yes" } else { "No" });
+}

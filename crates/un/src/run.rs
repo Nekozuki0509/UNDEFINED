@@ -1,0 +1,957 @@
+//! 実行。`hir` を木のまま順にたどる(遅いが、単純で正しさを確かめやすい)。
+//!
+//! 配列や文字列は `Rc` で持ち、書き換えるときに他で使われていれば複製する。
+//! なので `let b = a.clone()` は安く、書き換えが他の変数に漏れることはない。
+
+use crate::ast::Op;
+use crate::diag::{Error, Span};
+use crate::hir::*;
+use std::cmp::Ordering;
+use std::collections::VecDeque;
+use std::io::Write;
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Int(i128),
+    F64(f64),
+    Bool(bool),
+    Char(char),
+    Str(Rc<String>),
+    Arr(Rc<VecDeque<Value>>),
+    Tup(Rc<Vec<Value>>),
+    None,
+    Some(Rc<Value>),
+    /// 始まり、終わり(無ければ終わらない)、逆順か
+    Range(i128, Option<i128>, bool),
+    /// 変数の番地と、そこからの道
+    Ref(Rc<(usize, Vec<usize>)>),
+    /// 移動した後の変数
+    Moved,
+}
+
+impl Value {
+    pub fn unit() -> Value {
+        thread_local!(static U: Rc<Vec<Value>> = Rc::new(vec![]));
+        Value::Tup(U.with(|u| u.clone()))
+    }
+    pub fn str(s: &str) -> Value {
+        Value::Str(Rc::new(s.into()))
+    }
+    fn arr(v: impl IntoIterator<Item = Value>) -> Value {
+        Value::Arr(Rc::new(v.into_iter().collect()))
+    }
+    fn int(&self) -> i128 {
+        if let Value::Int(n) = self { *n } else { unreachable!("整数のはず: {self:?}") }
+    }
+    fn f64(&self) -> f64 {
+        if let Value::F64(n) = self { *n } else { unreachable!("f64 のはず: {self:?}") }
+    }
+    fn bool(&self) -> bool {
+        if let Value::Bool(n) = self { *n } else { unreachable!("bool のはず: {self:?}") }
+    }
+    fn s(&self) -> &str {
+        if let Value::Str(s) = self { s } else { unreachable!("文字列のはず: {self:?}") }
+    }
+    fn a(&self) -> &VecDeque<Value> {
+        if let Value::Arr(a) = self { a } else { unreachable!("配列のはず: {self:?}") }
+    }
+    fn arr_mut(&mut self) -> &mut VecDeque<Value> {
+        if let Value::Arr(a) = self { Rc::make_mut(a) } else { unreachable!("配列のはず: {self:?}") }
+    }
+    fn opt(v: Option<Value>) -> Value {
+        v.map_or(Value::None, |v| Value::Some(Rc::new(v)))
+    }
+    fn cmp(&self, o: &Value) -> Ordering {
+        use Value::*;
+        match (self, o) {
+            (Int(a), Int(b)) => a.cmp(b),
+            (F64(a), F64(b)) => a.total_cmp(b),
+            (Bool(a), Bool(b)) => a.cmp(b),
+            (Char(a), Char(b)) => a.cmp(b),
+            (Str(a), Str(b)) => a.cmp(b),
+            (Arr(a), Arr(b)) => lex_cmp(a.iter(), b.iter()),
+            (Tup(a), Tup(b)) => lex_cmp(a.iter(), b.iter()),
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (Some(a), Some(b)) => a.cmp(b),
+            (Range(a, b, c), Range(x, y, z)) => (a, b, c).cmp(&(x, y, z)),
+            _ => unreachable!("比べられない値: {self:?} {o:?}"),
+        }
+    }
+}
+fn lex_cmp<'a>(a: impl Iterator<Item = &'a Value>, mut b: impl Iterator<Item = &'a Value>) -> Ordering {
+    for x in a {
+        match b.next() {
+            None => return Ordering::Greater,
+            Some(y) => match x.cmp(y) {
+                Ordering::Equal => {}
+                o => return o,
+            },
+        }
+    }
+    if b.next().is_some() { Ordering::Less } else { Ordering::Equal }
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let list = |f: &mut std::fmt::Formatter, v: &mut dyn Iterator<Item = &Value>| -> std::fmt::Result {
+            for (i, x) in v.enumerate() {
+                write!(f, "{}{x}", if i > 0 { ", " } else { "" })?;
+            }
+            Ok(())
+        };
+        match self {
+            Value::Int(n) => write!(f, "{n}"),
+            Value::F64(n) => write!(f, "{n}"),
+            Value::Bool(n) => write!(f, "{n}"),
+            Value::Char(n) => write!(f, "{n}"),
+            Value::Str(n) => write!(f, "{n}"),
+            Value::Arr(a) => {
+                write!(f, "[")?;
+                list(f, &mut a.iter())?;
+                write!(f, "]")
+            }
+            Value::Tup(a) => {
+                write!(f, "(")?;
+                list(f, &mut a.iter())?;
+                write!(f, ")")
+            }
+            Value::None => write!(f, "None"),
+            Value::Some(x) => write!(f, "Some({x})"),
+            Value::Range(a, b, _) => write!(f, "{a}..{}", b.map_or(String::new(), |b| b.to_string())),
+            Value::Ref(_) | Value::Moved => write!(f, "?"),
+        }
+    }
+}
+
+/// 式の途中で流れが変わるとき。
+enum Ctl {
+    Break(usize, Value),
+    Continue(usize),
+    Return(Value),
+    /// 失敗。`else { .. }` があればそこで受け、無ければ panic になる
+    Fail(Box<Error>),
+    Panic(Box<Error>),
+}
+type R = Result<Value, Ctl>;
+
+fn fail<X>(span: Span, msg: String) -> Result<X, Ctl> {
+    Err(Ctl::Fail(Box::new(Error { span, msg, help: None })))
+}
+
+pub struct Vm<'a> {
+    p: &'a Program,
+    stack: Vec<Value>,
+    base: usize,
+    /// スタックの始まりの番地と、使ってよい大きさ
+    top: usize,
+    limit: usize,
+    input: Box<dyn Iterator<Item = String> + 'a>,
+    out: &'a mut dyn Write,
+}
+
+/// `a[i].0[j]` のような道の、長さの上限。検査のときに調べてある
+pub const MAX_PROJ: usize = 8;
+
+/// `stack` は、使ってよいスタックの大きさ。越えたら、突然落ちる代わりにエラーにする。
+pub fn run<'a>(p: &'a Program, input: &'a str, out: &'a mut dyn Write, stack: usize) -> Result<(), Box<Error>> {
+    let input = Box::new(input.split_ascii_whitespace().map(String::from));
+    let mut vm = Vm { p, stack: vec![], base: 0, top: here(), limit: stack, input, out };
+    match vm.call(p.main, vec![], Span::default()) {
+        Ok(_) => Ok(()),
+        Err(Ctl::Panic(e) | Ctl::Fail(e)) => Err(e),
+        Err(_) => unreachable!("ループの外の break"),
+    }
+}
+
+/// 今のスタックの、おおよその番地。
+#[inline(never)]
+fn here() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&x) as *const u8 as usize
+}
+
+impl Vm<'_> {
+    fn call(&mut self, f: usize, args: Vec<Value>, span: Span) -> R {
+        let fun = &self.p.funcs[f];
+        if self.top.abs_diff(here()) > self.limit {
+            return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None })));
+        }
+        let old = std::mem::replace(&mut self.base, self.stack.len());
+        debug_assert_eq!(args.len(), fun.params);
+        self.stack.extend(args);
+        self.stack.resize(self.base + fun.slots, Value::Moved);
+        let r = self.eval(&fun.body);
+        self.stack.truncate(self.base);
+        self.base = old;
+        match r {
+            Err(Ctl::Return(v)) => Ok(v),
+            // 関数の中の失敗は、呼んだ側の else では受けない
+            Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            r => r,
+        }
+    }
+
+    // ---- 場所 ----
+    /// 場所を、変数の番地と道に直す。添字の式はここで計算する。
+    fn resolve(&mut self, p: &Place) -> Result<(usize, Vec<usize>, Vec<Span>), Ctl> {
+        let Root::Slot(i, span) = p.root else { unreachable!("一時的な値への書き込み") };
+        let (mut at, mut path) = (self.base + i, vec![]);
+        match &self.stack[at] {
+            Value::Ref(r) => {
+                path = r.1.clone();
+                at = r.0;
+            }
+            Value::Moved => return fail(span, "この変数は、もう移動しています".into()),
+            _ => {}
+        }
+        let mut spans = vec![span; path.len()];
+        for x in &p.proj {
+            match x {
+                Proj::Index(h, s) => {
+                    let n = self.eval(h)?.int();
+                    // 負の数は、必ず範囲外になる大きな数に直す
+                    path.push(usize::try_from(n).unwrap_or(usize::MAX));
+                    spans.push(*s);
+                }
+                Proj::Field(n) => {
+                    path.push(*n);
+                    spans.push(span);
+                }
+            }
+        }
+        Ok((at, path, spans))
+    }
+    fn with_mut<X>(&mut self, p: &Place, f: impl FnOnce(&mut Value) -> X) -> Result<X, Ctl> {
+        let (at, path, spans) = self.resolve(p)?;
+        let mut v = &mut self.stack[at];
+        for (i, s) in path.into_iter().zip(spans) {
+            v = match v {
+                Value::Tup(t) => &mut Rc::make_mut(t)[i],
+                Value::Arr(a) => {
+                    let n = a.len();
+                    match Rc::make_mut(a).get_mut(i) {
+                        Some(v) => v,
+                        None => return out_of_range(i, n, s),
+                    }
+                }
+                _ => unreachable!("場所をたどれない"),
+            };
+        }
+        Ok(f(v))
+    }
+    fn with<X>(&mut self, p: &Place, f: impl FnOnce(&Value) -> X) -> Result<X, Ctl> {
+        // よくある形を先に済ませる
+        if let Root::Temp(h) = &p.root {
+            let mut v = self.eval(h)?;
+            for x in &p.proj {
+                v = match x {
+                    Proj::Field(i) => match &v {
+                        Value::Tup(t) => t[*i].clone(),
+                        _ => unreachable!(),
+                    },
+                    Proj::Index(h, s) => {
+                        let i = self.eval(h)?.int();
+                        at(&v, i, *s)?.clone()
+                    }
+                };
+            }
+            return Ok(f(self.follow(&v, Span::default())?));
+        }
+        let Root::Slot(i, span) = p.root else { unreachable!() };
+        let slot = self.base + i;
+        if p.proj.is_empty() {
+            let v = &self.stack[slot];
+            return match v {
+                Value::Moved => moved(span),
+                Value::Ref(_) => Ok(f(self.follow(v, span)?)),
+                v => Ok(f(v)),
+            };
+        }
+        let mut idx = [0i128; MAX_PROJ];
+        for (k, x) in p.proj.iter().enumerate() {
+            idx[k] = match x {
+                Proj::Index(h, _) => self.eval(h)?.int(),
+                Proj::Field(i) => *i as i128,
+            };
+        }
+        let mut v = &self.stack[slot];
+        if let Value::Moved = v {
+            return moved(span);
+        }
+        for (x, i) in p.proj.iter().zip(idx) {
+            v = self.follow(v, span)?;
+            v = match (x, v) {
+                (Proj::Field(i), Value::Tup(t)) => &t[*i],
+                (Proj::Index(_, s), v) => at(v, i, *s)?,
+                _ => unreachable!("場所をたどれない"),
+            };
+        }
+        Ok(f(self.follow(v, span)?))
+    }
+    fn follow<'b>(&'b self, v: &'b Value, span: Span) -> Result<&'b Value, Ctl> {
+        let Value::Ref(r) = v else { return Ok(v) };
+        let mut v = &self.stack[r.0];
+        for i in &r.1 {
+            v = match v {
+                Value::Tup(t) => &t[*i],
+                Value::Arr(_) => at(v, *i as i128, span)?,
+                _ => return moved(span),
+            };
+        }
+        Ok(v)
+    }
+    fn range(&self, t: TyId) -> IntRange {
+        self.p.ints[t].as_ref().expect("整数の型").0
+    }
+
+    // ---- 式 ----
+    fn eval(&mut self, h: &H) -> R {
+        Ok(match h {
+            H::Const(v) => v.clone(),
+            H::Read(p) => self.with(p, Value::clone)?,
+            H::Take(i, t, span) => {
+                let at = self.base + i;
+                if self.p.copy[*t] {
+                    self.stack[at].clone()
+                } else {
+                    match std::mem::replace(&mut self.stack[at], Value::Moved) {
+                        Value::Moved => return moved(*span),
+                        v => v,
+                    }
+                }
+            }
+            H::RefMut(p) => {
+                let (at, path, spans) = self.resolve(p)?;
+                // 参照を作る時点で、範囲の中かを調べておく
+                let mut v = &self.stack[at];
+                for (i, s) in path.iter().zip(spans) {
+                    v = match v {
+                        Value::Tup(t) => &t[*i],
+                        v => self::at(v, *i as i128, s)?,
+                    };
+                }
+                Value::Ref(Rc::new((at, path)))
+            }
+            H::Len(p) => Value::Int(self.with(p, |v| match v {
+                Value::Str(s) => s.len(),
+                v => v.a().len(),
+            })? as i128),
+            H::Bin(op, a, c, span) => {
+                if let Op::And | Op::Or = op {
+                    let x = self.eval(a)?.bool();
+                    return if x == (*op == Op::And) { self.eval(c) } else { Ok(Value::Bool(x)) };
+                }
+                let (x, y) = (self.eval(a)?, self.eval(c)?);
+                self.bin(*op, x, y, *span)?
+            }
+            H::Wrap(op, a, c, t) => {
+                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
+                let r = self.range(*t);
+                Value::Int(match op {
+                    Op::SAdd => x.saturating_add(y).clamp(r.lo, r.hi),
+                    _ => {
+                        let n = match op {
+                            Op::WAdd => x.wrapping_add(y),
+                            Op::WSub => x.wrapping_sub(y),
+                            _ => x.wrapping_mul(y),
+                        };
+                        wrap(n, r)
+                    }
+                })
+            }
+            H::BitCat(a, c, t) => {
+                let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
+                let bits = self.range(*t).bits;
+                Value::Int((x << bits) | (y & ((1 << bits) - 1)))
+            }
+            H::BitNot(a, t) => {
+                let r = self.range(*t);
+                let x = self.eval(a)?.int();
+                Value::Int(if r.signed { !x } else { r.hi - x })
+            }
+            H::Not(a) => Value::Bool(!self.eval(a)?.bool()),
+            H::Neg(a) => match self.eval(a)? {
+                Value::F64(x) => Value::F64(-x),
+                // 読み込める一番小さい値だけは、符号を変えると収まらない
+                x => Value::Int(x.int().saturating_neg()),
+            },
+            H::Fit(a, t, span) => {
+                let v = self.eval(a)?;
+                let Value::Int(n) = v else { return Ok(v) };
+                let r = self.range(*t);
+                if n < r.lo || n > r.hi {
+                    let name = &self.p.ints[*t].as_ref().unwrap().1;
+                    return fail(*span, format!("結果の {n} が {name} に収まりません"));
+                }
+                v
+            }
+            H::InRange(a, lo, hi, incl, span) => {
+                let v = self.eval(a)?;
+                let (lo, hi) = (self.eval(lo)?.int(), self.eval(hi)?.int() - !*incl as i128);
+                if v.int() < lo || v.int() > hi {
+                    return fail(*span, format!("{v} が {lo}..={hi} に入っていません"));
+                }
+                v
+            }
+            H::HasLen(a, dims, span) => {
+                let v = self.eval(a)?;
+                let mut ns = vec![];
+                for d in dims {
+                    ns.push(self.eval(d)?.int());
+                }
+                let n = has_len(self.follow(&v, *span)?, &ns);
+                if let Some((want, got)) = n {
+                    return fail(*span, format!("長さ {want} の配列のはずですが、{got} 個あります"));
+                }
+                v
+            }
+            H::ToF(a) => match self.eval(a)? {
+                Value::Int(n) => Value::F64(n as f64),
+                v => v,
+            },
+            H::ToInt(a, span) => {
+                let x = self.eval(a)?.f64();
+                if !x.is_finite() {
+                    return fail(*span, format!("{x} は整数にできません"));
+                }
+                Value::Int(x as i128)
+            }
+            H::Some(a) => Value::Some(Rc::new(self.eval(a)?)),
+            H::Unwrap(a, span) => match self.eval(a)? {
+                Value::Some(v) => (*v).clone(),
+                _ => return fail(*span, "値がありません (None)".into()),
+            },
+            H::Else(a, e) => match self.eval(a) {
+                Err(Ctl::Fail(_)) => self.eval(e)?,
+                r => r?,
+            },
+            H::Tup(v) => Value::Tup(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
+            H::List(v) => Value::Arr(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
+            H::Fill(v, n, span) => {
+                let v = self.eval(v)?;
+                let n = self.size(n, *span)?;
+                Value::Arr(Rc::new(vec![v; n].into()))
+            }
+            H::FillFn(i, v, n, span) => {
+                let n = self.size(n, *span)?;
+                let mut out = VecDeque::with_capacity(n);
+                for k in 0..n {
+                    let at = self.base + i;
+                    self.stack[at] = Value::Int(k as i128);
+                    out.push_back(self.eval(v)?);
+                }
+                Value::Arr(Rc::new(out))
+            }
+            H::Range(a, z, incl) => {
+                let a = self.eval(a)?.int();
+                let z = match z {
+                    Some(z) => Some(self.eval(z)?.int().saturating_add(*incl as i128)),
+                    None => None,
+                };
+                Value::Range(a, z, false)
+            }
+            H::Fmt(v) => {
+                let mut s = String::new();
+                for h in v {
+                    s += &self.eval(h)?.to_string();
+                }
+                Value::Str(Rc::new(s))
+            }
+            H::Print(v) => {
+                let mut s = String::new();
+                for (i, h) in v.iter().enumerate() {
+                    if i > 0 {
+                        s.push(' ');
+                    }
+                    s += &self.eval(h)?.to_string();
+                }
+                s.push('\n');
+                // 出力先が閉じられていたら、黙って続ける
+                let _ = self.out.write_all(s.as_bytes());
+                Value::unit()
+            }
+            H::Method(m, v, span) => {
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
+                }
+                self.method(*m, a, *span)?
+            }
+            H::MutMethod(m, p, v, span) => {
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
+                }
+                self.with_mut(p, |x| mut_method(*m, x, a, *span))??
+            }
+            H::Call(f, v, span) => {
+                let mut a = Vec::with_capacity(v.len());
+                for h in v {
+                    a.push(self.eval(h)?);
+                }
+                self.call(*f, a, *span)?
+            }
+            H::Block(v) => {
+                let (last, init) = v.split_last().unwrap();
+                for h in init {
+                    self.eval(h)?;
+                }
+                self.eval(last)?
+            }
+            H::Store(p, v) => {
+                let v = self.eval(v)?;
+                if let (Root::Slot(i, _), true) = (&p.root, p.proj.is_empty()) {
+                    let at = self.base + i;
+                    if !matches!(self.stack[at], Value::Ref(_)) {
+                        self.stack[at] = v;
+                        return Ok(Value::unit());
+                    }
+                }
+                self.with_mut(p, |x| *x = v)?;
+                Value::unit()
+            }
+            H::Bind(p, v) => {
+                let v = self.eval(v)?;
+                let ok = self.bind(p, &v);
+                debug_assert!(ok);
+                Value::unit()
+            }
+            H::Is(a, p) => {
+                let v = self.eval(a)?;
+                Value::Bool(self.bind(p, &v))
+            }
+            H::If(c, t, e) => {
+                if self.eval(c)?.bool() {
+                    self.eval(t)?
+                } else {
+                    self.eval(e)?
+                }
+            }
+            H::IfBind(c, opt, p, t, e) => {
+                let v = self.eval(c)?;
+                if self.bind_opt(*opt, p, v) { self.eval(t)? } else { self.eval(e)? }
+            }
+            H::Match(s, arms, _) => {
+                let v = self.eval(s)?;
+                for (p, g, h) in arms {
+                    if p.as_ref().is_none_or(|p| self.bind(p, &v)) {
+                        let ok = match g {
+                            Some(g) => self.eval(g)?.bool(),
+                            None => true,
+                        };
+                        if ok {
+                            return self.eval(h);
+                        }
+                    }
+                }
+                unreachable!("match を全部すり抜けた")
+            }
+            H::While(c, body, e, id) => {
+                while self.eval(c)?.bool() {
+                    if let Some(v) = self.body(body, *id)? {
+                        return Ok(v);
+                    }
+                }
+                self.eval(e)?
+            }
+            H::WhileBind(c, opt, p, body, e, id) => {
+                loop {
+                    let v = self.eval(c)?;
+                    if !self.bind_opt(*opt, p, v) {
+                        break;
+                    }
+                    if let Some(v) = self.body(body, *id)? {
+                        return Ok(v);
+                    }
+                }
+                self.eval(e)?
+            }
+            H::For(its, p, body, id) => {
+                let mut vs = vec![];
+                for h in its {
+                    vs.push(self.eval(h)?);
+                }
+                // 短いほうで止まる。pad だけなら、一番長いものに合わせる
+                let len = vs.iter().filter_map(count).min().or_else(|| vs.iter().filter_map(padded).max());
+                let mut k = 0;
+                while len.is_none_or(|n| k < n) {
+                    let v = if let [v] = &vs[..] { nth(v, k) } else { Value::Tup(Rc::new(vs.iter().map(|v| nth(v, k)).collect())) };
+                    self.bind(p, &v);
+                    if self.body(body, *id)?.is_some() {
+                        break;
+                    }
+                    k += 1;
+                }
+                Value::unit()
+            }
+            H::Break(id, v) => return Err(Ctl::Break(*id, self.eval(v)?)),
+            H::Continue(id) => return Err(Ctl::Continue(*id)),
+            H::Return(v) => return Err(Ctl::Return(self.eval(v)?)),
+            H::Assert(c, span) => {
+                if !self.eval(c)?.bool() {
+                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: "assert が成り立ちません".into(), help: None })));
+                }
+                Value::unit()
+            }
+            H::ReadVar(i, t, span) => {
+                let v = self.read(t, *span)?;
+                let at = self.base + i;
+                self.stack[at] = v;
+                Value::unit()
+            }
+        })
+    }
+    /// ループの中身を1回。`break` されたら、その値を返す。
+    fn body(&mut self, h: &H, id: usize) -> Result<Option<Value>, Ctl> {
+        match self.eval(h) {
+            Ok(_) => Ok(None),
+            Err(Ctl::Break(i, v)) if i == id => Ok(Some(v)),
+            Err(Ctl::Continue(i)) if i == id => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    fn size(&mut self, h: &H, span: Span) -> Result<usize, Ctl> {
+        let n = self.eval(h)?.int();
+        match usize::try_from(n) {
+            Ok(n) if n <= 1 << 40 => Ok(n),
+            _ => fail(span, format!("配列の長さが {n} になっています")),
+        }
+    }
+    fn bind_opt(&mut self, opt: bool, p: &PatH, v: Value) -> bool {
+        match (opt, v) {
+            (false, v) => self.bind(p, &v),
+            (true, Value::Some(v)) => self.bind(p, &v),
+            _ => false,
+        }
+    }
+    /// パターンに当てる。当てはまったら変数に入れる。
+    fn bind(&mut self, p: &PatH, v: &Value) -> bool {
+        match (p, v) {
+            (PatH::Wild, _) => true,
+            (PatH::Bind(i), v) => {
+                let at = self.base + i;
+                self.stack[at] = v.clone();
+                true
+            }
+            (PatH::Lit(x), v) => x.cmp(v) == Ordering::Equal,
+            (PatH::Range(a, z), Value::Int(n)) => (a..=z).contains(&n),
+            (PatH::Tup(ps), Value::Tup(vs)) => ps.iter().zip(vs.iter()).all(|(p, v)| self.bind(p, v)),
+            (PatH::Some(p), Value::Some(v)) => self.bind(p, v),
+            (PatH::None, Value::None) => true,
+            (PatH::Or(ps), v) => ps.iter().any(|p| self.bind(p, v)),
+            _ => false,
+        }
+    }
+
+    fn bin(&self, op: Op, x: Value, y: Value, span: Span) -> R {
+        use Op::*;
+        if let (Value::Int(a), Value::Int(c)) = (&x, &y) {
+            let (a, c) = (*a, *c);
+            let r = match op {
+                Add => a.checked_add(c),
+                Sub => a.checked_sub(c),
+                Mul => a.checked_mul(c),
+                Div | Rem if c == 0 => return fail(span, "0 で割っています".into()),
+                // 余りは必ず0以上
+                Div => a.checked_div_euclid(c),
+                Rem => a.checked_rem_euclid(c),
+                BitAnd => Some(a & c),
+                BitOr => Some(a | c),
+                BitXor => Some(a ^ c),
+                Shl if (0..127).contains(&c) => a.checked_mul(1 << c),
+                Shr if c >= 0 => Some(a >> c.min(127)),
+                Shl | Shr => None,
+                Eq => return Ok(Value::Bool(a == c)),
+                Ne => return Ok(Value::Bool(a != c)),
+                Lt => return Ok(Value::Bool(a < c)),
+                Le => return Ok(Value::Bool(a <= c)),
+                Gt => return Ok(Value::Bool(a > c)),
+                Ge => return Ok(Value::Bool(a >= c)),
+                _ => unreachable!(),
+            };
+            return match r {
+                Some(n) => Ok(Value::Int(n)),
+                None => fail(span, "計算の途中で128ビットを超えました".into()),
+            };
+        }
+        if let (Value::F64(a), Value::F64(c)) = (&x, &y) {
+            return Ok(match op {
+                Add => Value::F64(a + c),
+                Sub => Value::F64(a - c),
+                Mul => Value::F64(a * c),
+                Div => Value::F64(a / c),
+                Rem => Value::F64(a.rem_euclid(*c)),
+                Eq => Value::Bool(a == c),
+                Ne => Value::Bool(a != c),
+                Lt => Value::Bool(a < c),
+                Le => Value::Bool(a <= c),
+                Gt => Value::Bool(a > c),
+                Ge => Value::Bool(a >= c),
+                _ => unreachable!(),
+            });
+        }
+        let o = x.cmp(&y);
+        Ok(Value::Bool(match op {
+            Eq => o.is_eq(),
+            Ne => o.is_ne(),
+            Lt => o.is_lt(),
+            Le => o.is_le(),
+            Gt => o.is_gt(),
+            Ge => o.is_ge(),
+            _ => unreachable!(),
+        }))
+    }
+
+    fn method(&self, m: M, mut a: Vec<Value>, span: Span) -> R {
+        let x = a.remove(0);
+        Ok(match m {
+            M::Abs => match x {
+                Value::F64(n) => Value::F64(n.abs()),
+                x => Value::Int(x.int().saturating_abs()),
+            },
+            M::Pow => match u32::try_from(a[0].int()).ok().and_then(|n| x.int().checked_pow(n)) {
+                Some(n) => Value::Int(n),
+                None => return fail(span, "計算の途中で128ビットを超えました".into()),
+            },
+            M::Min | M::Max => {
+                let want = if m == M::Min { Ordering::Less } else { Ordering::Greater };
+                if let Some(y) = a.pop() {
+                    return Ok(if y.cmp(&x) == want { y } else { x });
+                }
+                let mut it = x.a().iter();
+                let first = it.next().cloned();
+                Value::opt(first.map(|f| it.fold(f, |b, v| if v.cmp(&b) == want { v.clone() } else { b })))
+            }
+            M::Sqrt => Value::F64(x.f64().sqrt()),
+            M::Floor => Value::F64(x.f64().floor()),
+            M::Ceil => Value::F64(x.f64().ceil()),
+            M::Round => Value::F64(x.f64().round()),
+            M::ToString => Value::Str(Rc::new(x.to_string())),
+            M::ToDigit | M::Code => {
+                let Value::Char(c) = x else { unreachable!() };
+                if m == M::Code { Value::Int(c as i128) } else { Value::opt(c.to_digit(10).map(|d| Value::Int(d as i128))) }
+            }
+            M::Chars => Value::arr(x.s().chars().map(Value::Char)),
+            M::Bytes => Value::arr(x.s().bytes().map(|b| Value::Int(b as i128))),
+            M::Split => Value::arr(x.s().split(a[0].s()).map(Value::str)),
+            M::Trim => Value::str(x.s().trim()),
+            M::StartsWith => Value::Bool(x.s().starts_with(a[0].s())),
+            M::Parse => Value::opt(match a[0].int() {
+                -1 => x.s().parse().ok().map(Value::F64),
+                t => {
+                    let r = self.range(t as usize);
+                    x.s().parse().ok().filter(|n| (r.lo..=r.hi).contains(n)).map(Value::Int)
+                }
+            }),
+            M::Contains => match &x {
+                Value::Str(s) => Value::Bool(s.contains(a[0].s())),
+                x => Value::Bool(x.a().iter().any(|v| v.cmp(&a[0]).is_eq())),
+            },
+            M::Find => Value::opt(x.a().iter().position(|v| v.cmp(&a[0]).is_eq()).map(|i| Value::Int(i as i128))),
+            M::Get => Value::opt(usize::try_from(a[0].int()).ok().and_then(|i| x.a().get(i)).cloned()),
+            M::First => Value::opt(x.a().front().cloned()),
+            M::Last => Value::opt(x.a().back().cloned()),
+            M::Sum => match x.a().front() {
+                Some(Value::F64(_)) => Value::F64(x.a().iter().map(Value::f64).sum()),
+                _ => match x.a().iter().try_fold(0i128, |s, v| s.checked_add(v.int())) {
+                    Some(n) => Value::Int(n),
+                    None => return fail(span, "計算の途中で128ビットを超えました".into()),
+                },
+            },
+            M::Join => Value::Str(Rc::new(x.a().iter().map(|v| v.to_string()).collect::<Vec<_>>().join(a[0].s()))),
+            M::Rev => match x {
+                Value::Range(_, None, _) => return fail(span, "終わりの無い範囲は、逆向きに回せません".into()),
+                Value::Range(lo, hi, r) => Value::Range(lo, hi, !r),
+                x => Value::arr(x.a().iter().rev().cloned()),
+            },
+            // 足りない分をこの値で埋める。for の長さは短いほうに合うので、終わりの無い並びとして扱う
+            M::Pad => Value::Tup(Rc::new(vec![x, a.pop().unwrap()])),
+            M::Slice => {
+                let n = x.a().len() as i128;
+                let lo = a[0].int();
+                let hi = match &a[1] {
+                    Value::None => n,
+                    v => v.int() + a[2].bool() as i128,
+                };
+                if lo < 0 || hi < lo || hi > n {
+                    return fail(span, format!("{lo}..{hi} は、長さ {n} の配列の範囲から外れています"));
+                }
+                Value::arr(x.a().range(lo as usize..hi as usize).cloned())
+            }
+            M::Cat => match (x, a.pop().unwrap()) {
+                (Value::Str(mut s), t) => {
+                    Rc::make_mut(&mut s).push_str(t.s());
+                    Value::Str(s)
+                }
+                (Value::Arr(mut s), t) => {
+                    Rc::make_mut(&mut s).extend(t.a().iter().cloned());
+                    Value::Arr(s)
+                }
+                _ => unreachable!(),
+            },
+            _ => unreachable!("{m:?}"),
+        })
+    }
+
+    // ---- 入力 ----
+    fn word(&mut self, span: Span) -> Result<String, Ctl> {
+        match self.input.next() {
+            Some(w) => Ok(w),
+            None => fail(span, "入力が足りません".into()),
+        }
+    }
+    fn read(&mut self, t: &ReadTy, span: Span) -> R {
+        Ok(match t {
+            ReadTy::Int(id, r, minus) => {
+                let w = self.word(span)?;
+                let Ok(n) = w.parse::<i128>() else { return fail(span, format!("{w} は整数として読めません")) };
+                let ir = self.range(*id);
+                let name = &self.p.ints[*id].as_ref().unwrap().1;
+                if n < ir.lo || n > ir.hi {
+                    return fail(span, format!("入力の {n} が {name} に収まりません"));
+                }
+                if let Some(r) = r {
+                    let (lo, hi) = (self.eval(&r.0)?.int(), self.eval(&r.1)?.int() - !r.2 as i128);
+                    if n < lo || n > hi {
+                        return fail(span, format!("入力の {n} が {lo}..={hi} に入っていません"));
+                    }
+                }
+                let n = match minus {
+                    Some(m) => n - self.eval(m)?.int(),
+                    None => n,
+                };
+                if n < ir.lo {
+                    return fail(span, format!("引いた結果の {n} が {name} に収まりません"));
+                }
+                Value::Int(n)
+            }
+            ReadTy::F64 => {
+                let w = self.word(span)?;
+                match w.parse() {
+                    Ok(n) => Value::F64(n),
+                    Err(_) => return fail(span, format!("{w} は数として読めません")),
+                }
+            }
+            ReadTy::Char => {
+                let w = self.word(span)?;
+                let mut c = w.chars();
+                match (c.next(), c.next()) {
+                    (Some(c), None) => Value::Char(c),
+                    _ => return fail(span, format!("{w} は1文字ではありません")),
+                }
+            }
+            ReadTy::Str => Value::Str(Rc::new(self.word(span)?)),
+            ReadTy::Chars => Value::arr(self.word(span)?.chars().map(Value::Char)),
+            ReadTy::Tup(v) => Value::Tup(Rc::new(v.iter().map(|t| self.read(t, span)).collect::<Result<_, _>>()?)),
+            ReadTy::Arr(t, n) => {
+                let n = self.size(n, span)?;
+                let mut v = VecDeque::new();
+                for _ in 0..n {
+                    v.push_back(self.read(t, span)?);
+                }
+                Value::Arr(Rc::new(v))
+            }
+        })
+    }
+}
+
+fn moved<X>(span: Span) -> Result<X, Ctl> {
+    Err(Ctl::Panic(Box::new(Error {
+        span,
+        msg: "この変数は、もう別の所へ移動しています".into(),
+        help: Some("移動させたくないときは、& で借りるか .clone() で複製します".into()),
+    })))
+}
+fn out_of_range<X>(i: usize, n: usize, span: Span) -> Result<X, Ctl> {
+    let i = if i == usize::MAX { "負の数".to_string() } else { i.to_string() };
+    fail(span, format!("添字が範囲の外です。長さは {n}、添字は {i}"))
+}
+fn at(v: &Value, i: i128, span: Span) -> Result<&Value, Ctl> {
+    let a = v.a();
+    match usize::try_from(i).ok().and_then(|i| a.get(i)) {
+        Some(v) => Ok(v),
+        None => fail(span, format!("添字が範囲の外です。長さは {}、添字は {i}", a.len())),
+    }
+}
+/// 長さの違う所があれば、あるべき長さと実際の長さを返す。
+fn has_len(v: &Value, dims: &[i128]) -> Option<(i128, i128)> {
+    let (&want, rest) = dims.split_first()?;
+    let n = v.a().len() as i128;
+    if n != want {
+        return Some((want, n));
+    }
+    if rest.is_empty() { None } else { v.a().iter().find_map(|v| has_len(v, rest)) }
+}
+fn wrap(n: i128, r: IntRange) -> i128 {
+    if r.bits >= 127 {
+        return n;
+    }
+    let m = n & ((1 << r.bits) - 1);
+    if r.signed && m >> (r.bits - 1) == 1 { m - (1 << r.bits) } else { m }
+}
+/// `for` で回せる回数。終わりが無ければ `None`
+fn count(v: &Value) -> Option<i128> {
+    match v {
+        Value::Arr(a) => Some(a.len() as i128),
+        Value::Range(a, z, _) => z.map(|z| z.saturating_sub(*a).max(0)),
+        _ => None,
+    }
+}
+fn padded(v: &Value) -> Option<i128> {
+    if let Value::Tup(t) = v { count(&t[0]) } else { None }
+}
+fn nth(v: &Value, k: i128) -> Value {
+    match v {
+        Value::Arr(a) => a[k as usize].clone(),
+        Value::Range(a, _, false) => Value::Int(a + k),
+        Value::Range(_, z, true) => Value::Int(z.expect("終わりの無い範囲の rev") - 1 - k),
+        // pad: 配列と、足りないときの値
+        Value::Tup(t) => t[0].a().get(k as usize).unwrap_or(&t[1]).clone(),
+        _ => unreachable!("for で回せない値: {v:?}"),
+    }
+}
+
+fn mut_method(m: M, x: &mut Value, mut a: Vec<Value>, span: Span) -> R {
+    if let Value::Str(s) = x {
+        match (m, a.pop().unwrap()) {
+            (M::Push, Value::Char(c)) => Rc::make_mut(s).push(c),
+            (M::Cat, t) => Rc::make_mut(s).push_str(t.s()),
+            _ => unreachable!(),
+        }
+        return Ok(Value::unit());
+    }
+    let v = x.arr_mut();
+    let n = v.len();
+    let ix = |k: usize, end: usize| -> Result<usize, Ctl> {
+        let i = a[k].int();
+        usize::try_from(i).ok().filter(|i| *i < end).map_or_else(|| fail(span, format!("添字が範囲の外です。長さは {n}、添字は {i}")), Ok)
+    };
+    match m {
+        M::Pop => return Ok(Value::opt(v.pop_back())),
+        M::PopFront => return Ok(Value::opt(v.pop_front())),
+        M::Remove => {
+            let i = ix(0, n)?;
+            return Ok(v.remove(i).unwrap());
+        }
+        M::Swap => {
+            let (i, j) = (ix(0, n)?, ix(1, n)?);
+            v.swap(i, j);
+        }
+        M::Insert => {
+            let i = ix(0, n + 1)?;
+            v.insert(i, a.pop().unwrap());
+        }
+        M::Push => v.push_back(a.pop().unwrap()),
+        M::PushFront => v.push_front(a.pop().unwrap()),
+        M::Clear => v.clear(),
+        M::Truncate => v.truncate(a[0].int().clamp(0, n as i128) as usize),
+        M::Sort => v.make_contiguous().sort_by(Value::cmp),
+        M::Reverse => v.make_contiguous().reverse(),
+        M::Cat => v.extend(a[0].a().iter().cloned()),
+        _ => unreachable!("{m:?}"),
+    }
+    Ok(Value::unit())
+}

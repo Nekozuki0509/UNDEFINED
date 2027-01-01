@@ -1,0 +1,12 @@
+fn main() {
+    read { n: usize, m: usize, b: [i64; n], w: [i64; m] };
+    b.sort();
+    b.reverse();
+    w.sort();
+    w.reverse();
+    let mut an = 0;
+    for (b, w.pad(0)) |x, y| {
+        an += max(x + max(y, 0), 0);
+    }
+    print(an);
+}
