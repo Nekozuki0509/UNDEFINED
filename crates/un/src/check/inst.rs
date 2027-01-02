@@ -112,7 +112,13 @@ impl Checker {
         self.scopes = vec![HashMap::new()];
         let mark = self.tys.len();
         for ((n, m, _), t) in f.params.iter().zip(&ps) {
-            let i = self.declare(n, t.clone(), *m, f.span);
+            let mut t = t.clone();
+            if let Ty::Fn(.., e) = &mut t
+                && e.0.iter().any(|i| is_slot(*i) || is_open(*i))
+            {
+                *e = Fx::new(e.0.iter().copied().chain([local(slot(f.at[self.vars.len()]))]));
+            }
+            let i = self.declare(n, t, *m, f.span);
             self.vars[i].at = Some(f.at[i]);
         }
         for i in first..first + nums {

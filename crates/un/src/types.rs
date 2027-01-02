@@ -94,12 +94,18 @@ pub fn of_arg(k: usize) -> usize {
 pub fn slot(s: Span) -> usize {
     (1 << 62) + ((s.lo as usize) << 31) + s.hi as usize
 }
+/// 引数で受け取った関数の型に付ける、その関数の中だけの `slot`。
+/// `Vec[g, |x| ..]` のように、引数と同じ型の所へ別の関数を入れても、渡されたもののエラーとは混ざらない。
+/// 番号が `slot` より小さいので、`flow` はこちらに足す
+pub fn local(s: usize) -> usize {
+    s - (1 << 62) + (1 << 61)
+}
 pub fn is_slot(i: usize) -> bool {
-    (1 << 62..ANY / 2).contains(&i)
+    (1 << 61..ANY / 2).contains(&i)
 }
 /// `slot` の逆
 pub fn slot_span(i: usize) -> Span {
-    let i = i - (1 << 62);
+    let i = if i < 1 << 62 { i - (1 << 61) } else { i - (1 << 62) };
     Span { lo: (i >> 31) as u32, hi: (i & ((1 << 31) - 1)) as u32 }
 }
 /// 名前を書かないと受けられないエラーの番号は、型の番号にこれを足したもの

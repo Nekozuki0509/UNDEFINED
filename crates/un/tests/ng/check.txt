@@ -105,3 +105,4 @@ error A { } fn g() -> u8 { fail A { } } @try(|e| print(y)) fn f() -> u8 { let y 
 @with("{f(1)}") fn f(x: u8) -> u8 { x } fn main() { }  //! @with の { } に書けるのは、引数とそのフィールドだけです
 @with(3) fn f(x: u8) -> u8 { x } fn main() { }  //! @with には、".." の文字列を書きます
 trait T { @with("a") fn f(&self); } fn main() { }  //! 本体の無い関数に、@with と @try は付けられません
+error A { } fn f(g: fn(u8) -> u8) -> u8 { let v = Vec[g, |y| if y == 3 { fail A { } } else { y }]; v[1](3)? } fn main() { print(f(|x| x)); }  //! f は失敗するかもしれません (A)
