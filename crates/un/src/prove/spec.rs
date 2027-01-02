@@ -47,13 +47,13 @@ pub enum Part {
 
 impl<'a> Cx<'a> {
     /// struct を `deep` 段まで開く。呼ぶ側と呼ばれる側で、同じ形にするため
-    fn unfold(&mut self, v: &mut V, deep: usize) {
+    fn unfold(&mut self, st: &mut St, v: &mut V, deep: usize) {
         if deep == 0 {
             return;
         }
-        self.open(v);
+        self.open(st, v);
         if let V::Tup(f) | V::Obj(_, f) = v {
-            Rc::make_mut(f).iter_mut().for_each(|v| self.unfold(v, deep - 1));
+            Rc::make_mut(f).iter_mut().for_each(|v| self.unfold(st, v, deep - 1));
         }
     }
     /// 引数の値から、呼ばれる側の変数の並びを作る。
@@ -63,13 +63,13 @@ impl<'a> Cx<'a> {
         s.read.clear();
         for (i, v) in vals.into_iter().enumerate() {
             let mut v = self.typed(v, &f.tys[i]);
-            self.unfold(&mut v, 2);
+            self.unfold(&mut s, &mut v, 2);
             s.env.insert(i, v);
         }
         s
     }
     /// 候補を全部並べる。`now` の中の値を、`from` の中の値と比べる
-    fn all_cands(&self, now: &BTreeMap<usize, V>, from: &BTreeMap<usize, V>, same: bool) -> Vec<Cand> {
+    pub fn all_cands(&self, now: &BTreeMap<usize, V>, from: &BTreeMap<usize, V>, same: bool) -> Vec<Cand> {
         let mut src: Vec<(Src, i128)> = vec![];
         for n in self.all_consts {
             for d in [-1, 0, 1] {
@@ -112,7 +112,7 @@ impl<'a> Cx<'a> {
         out
     }
     /// 候補のうち、`now` で成り立つと示せるもの。
-    fn sift(&mut self, now: &St, from: &St, c: Vec<Cand>) -> Vec<Cand> {
+    pub fn sift(&mut self, now: &St, from: &St, c: Vec<Cand>) -> Vec<Cand> {
         let mut ok = vec![false; c.len()];
         let (mut at, mut goals) = (vec![], vec![]);
         let mut groups: BTreeMap<(usize, Vec<usize>), Vec<usize>> = BTreeMap::new();
@@ -172,7 +172,7 @@ impl<'a> Cx<'a> {
         c.into_iter().zip(ok).filter(|x| x.1).map(|x| x.0).collect()
     }
     /// 条件を仮定する。
-    fn grant(&mut self, now: &mut St, from: &St, c: &[Cand]) {
+    pub fn grant(&mut self, now: &mut St, from: &St, c: &[Cand]) {
         for x in c.iter().filter(|x| !c.iter().any(|y| y.covers(x))) {
             match x {
                 Cand::Elem(slot, path, k, up, src, d) => {
@@ -252,7 +252,7 @@ impl<'a> Cx<'a> {
         let mut now = st.clone();
         now.env.retain(|i, _| *i < self.f.params && matches!(self.f.tys[*i], Ty::Mut(_)));
         let mut v = self.typed(v, &self.f.ret.clone());
-        self.unfold(&mut v, 2);
+        self.unfold(&mut now, &mut v, 2);
         now.env.insert(RET, v);
         let old = self.specs[self.id].borrow().post.clone();
         let c = old.clone().unwrap_or_else(|| self.all_cands(&now.env, &from.env, false));
@@ -267,6 +267,9 @@ impl<'a> Cx<'a> {
     pub fn before(&mut self, st: &mut St, f: usize, vals: &[V], span: Span) -> St {
         let func: &'a FuncH = &self.p.funcs[f];
         let call = self.frame(st, func, vals.to_vec());
+        // 開いた struct について言えることは、呼ぶ側でも使う
+        st.known = call.known.clone();
+        st.dead |= call.dead;
         if self.live && !self.report && !st.dead {
             let old = self.specs[f].borrow().pre.clone();
             if old.as_ref().is_none_or(|o| !o.is_empty()) {
@@ -301,11 +304,11 @@ impl<'a> Cx<'a> {
         now.env.clear();
         for (k, slot, path) in outs {
             let mut v = self.cell(st, *slot, path);
-            self.unfold(&mut v, 2);
+            self.unfold(&mut now, &mut v, 2);
             now.env.insert(*k, v);
         }
         let mut ret = ret;
-        self.unfold(&mut ret, 2);
+        self.unfold(&mut now, &mut ret, 2);
         now.env.insert(RET, ret);
         self.grant(&mut now, call, &post);
         st.known = now.known;

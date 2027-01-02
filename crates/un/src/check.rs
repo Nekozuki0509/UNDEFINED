@@ -115,6 +115,7 @@ impl Checker {
             soft: None,
             origin: None,
             hook: None,
+            aliases: HashMap::new(),
             file_hook: f.hook.clone().map(Rc::new),
             hooks: BTreeMap::new(),
             marks: vec![],
@@ -159,9 +160,10 @@ impl Checker {
         let tys = c.tys.iter().map(|t| t.0.clone()).collect();
         let funcs = i.funcs.into_iter().map(|f| f.expect("読み終えた関数")).collect();
         let adts = (c.ts.adts.iter())
-            .map(|a| {
+            .enumerate()
+            .map(|(i, a)| {
                 let tys = |f: &[decl::FieldT]| f.iter().map(|f| f.ty.clone()).collect();
-                Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), names: a.fields.iter().map(|f| f.name.clone()).collect(), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
+                Layout { is_enum: a.is_enum, plain: i > fail::PARSE && !a.is_enum, parent: a.parent.clone(), has_kids: !a.kids.is_empty(), con: a.con, fields: tys(&a.fields), names: a.fields.iter().map(|f| f.name.clone()).collect(), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
             })
             .collect();
         let steps = f.steps.unwrap_or(crate::prove::STEPS);
@@ -260,6 +262,8 @@ struct Checker {
     soft: Option<Rc<BTreeSet<usize>>>,
     /// 次に読む腕の対象が、受けたエラーの入った変数なら、そのエラー
     origin: Option<Rc<BTreeSet<usize>>>,
+    /// `a[f(x)] += 1` の途中で、場所を入れた変数。元の場所に範囲が書いてあれば、その型
+    aliases: HashMap<usize, (TyExpr, (Rc<Vec<Tp>>, Vec<Ty>))>,
     /// 今の関数の `?` に入れる処理と、その中から見える名前
     hook: Option<(Rc<Hook>, HashMap<String, usize>)>,
     file_hook: Option<Rc<Hook>>,
@@ -450,16 +454,83 @@ impl Checker {
             }
             TyK::Tup(v) | TyK::Name(_, v) if v.iter().any(has_range) => err(t.span, "今は、入れ子の中の範囲は read だけで使えます"),
             TyK::Arr(e, _) | TyK::Ref(e, _) if has_range(e) => err(t.span, "今は、入れ子の中の範囲は read だけで使えます"),
-            _ => {
-                let mut dims = vec![];
-                let mut t = if let TyK::Ref(t, _) = &t.k { t } else { t };
-                while let TyK::Arr(e, Some(n)) = &t.k {
-                    dims.push(self.int(n)?);
-                    t = e;
-                }
-                Ok(if dims.is_empty() { h } else { H::HasLen(b(h), dims, t.span) })
-            }
+            _ => self.lens(t, h),
         }
+    }
+    /// `[[T; 2]; n]` の長さが合うかを調べる
+    fn lens(&mut self, t: &TyExpr, h: H) -> Res<H> {
+        let mut dims = vec![];
+        let mut t = if let TyK::Ref(t, _) = &t.k { t } else { t };
+        while let TyK::Arr(e, Some(n)) = &t.k {
+            dims.push(self.int(n)?);
+            t = e;
+        }
+        Ok(if dims.is_empty() { h } else { H::HasLen(b(h), dims, t.span) })
+    }
+    /// 型に書いた範囲に、`h` の中の整数が全部入るかを調べる
+    fn all_in(&mut self, t: &TyExpr, h: H, span: Span) -> Res<H> {
+        Ok(match self.ranges(t)? {
+            Ranges::Free => h,
+            Ranges::Int(lo, hi, incl) => H::InRange(b(h), lo, hi, incl, span),
+            r => H::AllIn(b(h), r, span),
+        })
+    }
+    fn ranges(&mut self, t: &TyExpr) -> Res<Ranges> {
+        Ok(match &t.k {
+            _ if !has_range(t) => Ranges::Free,
+            TyK::Ranged(_, lo, hi, incl) => Ranges::Int(b(self.int(lo)?), b(self.int(hi)?), *incl),
+            TyK::Arr(e, _) => Ranges::Each(Box::new(self.ranges(e)?)),
+            TyK::Name(_, v) => Ranges::Each(Box::new(self.ranges(&v[0])?)),
+            TyK::Tup(v) => Ranges::Tup(v.iter().map(|t| self.ranges(t)).collect::<Res<_>>()?),
+            _ => Ranges::Free,
+        })
+    }
+    /// この場所の型として、フィールドの宣言に書いてあるもの。範囲が無ければ `None`。後ろは、読むときの型の引数
+    #[allow(clippy::type_complexity)]
+    fn written_at(&self, p: &Place) -> Option<(TyExpr, (Rc<Vec<Tp>>, Vec<Ty>))> {
+        let Root::Slot(i, _) = p.root else { return None };
+        let mut t = self.unref(&self.vars[i].ty);
+        // `self.a[f(x)] += 1` の途中なら、元の場所のもの
+        let mut w = self.aliases.get(&i).filter(|_| self.vars[i].name.is_empty() && self.vars[i].at.is_none()).cloned();
+        for x in &p.proj {
+            let (up, now) = (w.take(), self.inf.full(&t));
+            match (x, &now) {
+                (Proj::Field(k), Ty::Adt(i, a) | Ty::Dyn(i, a)) => {
+                    let f = self.ts.adts[*i].fields.get(*k)?;
+                    w = Some((f.expr.clone(), self.field_env(f, *i, a)));
+                    t = f.ty.subst(a);
+                }
+                (Proj::Field(k), Ty::Tup(v)) => {
+                    t = v.get(*k)?.clone();
+                    w = up.and_then(|(e, env)| if let TyK::Tup(v) = e.k { Some((v.get(*k)?.clone(), env)) } else { None });
+                }
+                (Proj::Field(_), _) => return None,
+                (_, now) => {
+                    t = if let Ty::Map(_, v) = now { (**v).clone() } else { self.elem(now)? };
+                    w = up.and_then(|(e, env)| match e.k {
+                        TyK::Arr(e, _) => Some((*e, env)),
+                        TyK::Name(_, v) => Some((v.first()?.clone(), env)),
+                        _ => None,
+                    });
+                }
+            }
+            t = self.unref(&t);
+        }
+        w.filter(|w| has_range(&w.0))
+    }
+    /// 範囲を書いたフィールドに入れる値を、調べる形にする。`each` なら、配列に足す要素
+    fn guard(&mut self, p: &Place, h: H, each: bool, span: Span) -> Res<H> {
+        let Some((t, env)) = self.written_at(p) else { return Ok(h) };
+        let t = match t.k {
+            TyK::Arr(e, _) if each => *e,
+            TyK::Name(_, v) if each => v[0].clone(),
+            _ => t,
+        };
+        self.outside(span, env, |s| s.all_in(&t, h, span))
+    }
+    /// `&mut` で渡すと、範囲から外れた値を入れられても気づけない
+    fn no_range(&self, p: &Place, span: Span) -> Res<()> {
+        if self.written_at(p).is_some() { err_help(span, "範囲を書いたフィールドは、&mut で借りられません", "struct のメソッドの中で、直接書き換えます") } else { Ok(()) }
     }
     fn id(&mut self, t: &Ty, span: Span) -> TyId {
         self.tys.push((t.clone(), span));
@@ -502,7 +573,10 @@ impl Checker {
         }
         match via {
             Via::Shared => Ok((H::Read(p), Ty::Ref(rc(ty)))),
-            Via::Mut => Ok((H::RefMut(p), Ty::Mut(rc(ty)))),
+            Via::Mut => {
+                self.no_range(&p, span)?;
+                Ok((H::RefMut(p), Ty::Mut(rc(ty))))
+            }
             Via::Own if self.allow_clone => Ok((H::Read(p), ty)),
             Via::Own => match p {
                 Place { root: Root::Slot(i, _), proj } if proj.is_empty() => {
@@ -570,7 +644,10 @@ impl Checker {
         }
         if let Ty::Mut(inner) = &want {
             return match r {
-                R::Pl { p, ty, via: Via::Mut, .. } if self.view_mut(&ty, inner) => Ok(H::RefMut(p)),
+                R::Pl { p, ty, via: Via::Mut, .. } if self.view_mut(&ty, inner) => {
+                    self.no_range(&p, span)?;
+                    Ok(H::RefMut(p))
+                }
                 R::Pl { ty, .. } => self.mismatch(span, &want, &ty),
                 r => {
                     let (h, t) = self.value(r, span)?;
@@ -978,6 +1055,7 @@ impl Checker {
             },
             E::Ref(a, true) => {
                 let (p, t) = self.place_mut(a)?;
+                self.no_range(&p, span)?;
                 val(H::RefMut(p), Ty::Mut(rc(t)))
             }
             E::Bin(op, x, y) => self.bin(*op, x, y, span, want.as_ref())?,
@@ -1476,7 +1554,10 @@ impl Checker {
         let (out, moves) = self.rows(arms, &t, via, &mut ty, &mut all, whole)?;
         let subj = match (place, temp) {
             (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
-            (Some((p, ..)), _) if via == Via::Mut => H::RefMut(p),
+            (Some((p, ..)), _) if via == Via::Mut => {
+                self.no_range(&p, s.span)?;
+                H::RefMut(p)
+            }
             (Some((p, ..)), _) => H::Read(p),
             (_, h) => h.unwrap(),
         };
@@ -2043,7 +2124,11 @@ impl Checker {
         if let Some(t) = self.elem(&t).filter(|_| k == Sort) {
             self.need(&t, "Ord", span, "大小を比べられない型です");
         }
-        let hs = args.iter().zip(&params).map(|(a, t)| self.to(a, t)).collect::<Res<_>>()?;
+        let mut hs = args.iter().zip(&params).map(|(a, t)| self.to(a, t)).collect::<Res<Vec<_>>>()?;
+        if let Push | PushFront | Insert = k {
+            let x = hs.pop().unwrap();
+            hs.push(self.guard(&p, x, true, args.last().unwrap().span)?);
+        }
         Ok(val(H::MutMethod(k, p, hs, span), r))
     }
     fn need_mut(&self, mutable: bool, name: &str, span: Span) -> Res<()> {
@@ -2311,7 +2396,9 @@ impl Checker {
             }
             let mut out = vec![H::Bind(PatH::Tup((0..ps.len()).map(|i| PatH::Bind(base + i)).collect()), b(h))];
             for (i, (p, _)) in ps.into_iter().enumerate() {
-                out.push(H::Store(p, b(H::Read(Place { root: Root::Slot(base + i, span), proj: vec![] }))));
+                let h = H::Read(Place { root: Root::Slot(base + i, span), proj: vec![] });
+                let h = self.guard(&p, h, false, ls[i].span)?;
+                out.push(H::Store(p, b(h)));
             }
             out.push(unit_h());
             return Ok(H::Block(out));
@@ -2348,6 +2435,7 @@ impl Checker {
             // 右辺を先に見る。`x = f(x)` で x を移動してから入れ直せる
             let (p, t) = self.place_mut(l)?;
             let h = self.to(r, &t)?;
+            let h = self.guard(&p, h, false, r.span)?;
             // 配列は長さが決まっているので、違う長さのものは入れられない
             if let Ty::Arr(_) = self.inf.get(&t) {
                 let (old, ..) = self.place_mut(l)?;
@@ -2363,6 +2451,10 @@ impl Checker {
             self.id(&t, l.span);
             self.vars.push(Var { name: String::new(), ty: t, mutable: false, at: None, errs: None });
             let slot = self.vars.len() - 1;
+            self.aliases.remove(&slot);
+            if let Some(w) = self.written_at(&p) {
+                self.aliases.insert(slot, w);
+            }
             return self.scoped(|c| {
                 c.scopes.last_mut().unwrap().insert(" place".into(), slot);
                 let l = Expr { k: E::Var(" place".into()), span: l.span };
@@ -2382,9 +2474,11 @@ impl Checker {
             if !ok {
                 return err(span, format!("{} に {} はつなげません", self.show(&t), self.show(&rt)));
             }
-            return Ok(H::MutMethod(M::Cat, p, vec![H::Read(rp)], span));
+            let h = self.guard(&p, H::Read(rp), false, r.span)?;
+            return Ok(H::MutMethod(M::Cat, p, vec![h], span));
         }
         let h = self.to(&e, &t)?;
+        let h = self.guard(&p, h, false, span)?;
         Ok(H::Store(p, b(h)))
     }
 }

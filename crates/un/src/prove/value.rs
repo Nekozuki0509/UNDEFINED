@@ -295,31 +295,38 @@ impl Cx<'_> {
         self.fields(t).and_then(|f| f.get(i).cloned()).unwrap_or(Ty::Never)
     }
     /// struct の中を1段だけ開く。
-    pub fn open(&mut self, v: &mut V) {
+    pub fn open(&mut self, st: &mut St, v: &mut V) {
         if let V::Any(t) = v
             && let Some(f) = self.fields(t)
         {
+            let t = &t.clone();
             let n = nums(t).len();
             let mut f: Vec<V> = f.iter().map(|t| self.fresh(t)).collect();
             if n > 0 {
                 f.push(V::Nums(Rc::new((0..n).map(|_| self.free()).collect())));
             }
             *v = V::Obj(None, Rc::new(f));
+            self.know(st, v, t, None);
         }
     }
     /// `Dsu<n>` の型の変数なら、値の中の数は、今の n と同じ。
-    pub fn number(&mut self, st: &St, v: &mut V, t: &Ty) {
+    pub fn number(&mut self, st: &mut St, v: &mut V, t: &Ty) {
         let n = nums(t);
         if n.is_empty() {
             return;
         }
-        self.open(v);
+        self.open(st, v);
         if let V::Obj(_, f) = v
             && let Some(V::Nums(x)) = Rc::make_mut(f).last_mut()
         {
             for (x, i) in Rc::make_mut(x).iter_mut().zip(n) {
-                if let Some(V::Int(l)) = st.env.get(&i) {
-                    *x = l.clone();
+                if let Some(V::Int(l)) = st.env.get(&i).cloned()
+                    && l != *x
+                {
+                    // 前の番号で言っていたことも使えるように、つないでおく
+                    let same = self.eq(x, &l);
+                    st.assume(same);
+                    *x = l;
                 }
             }
         }
@@ -599,7 +606,7 @@ impl Cx<'_> {
                 .iter()
                 .map(|v| {
                     let mut v = (*v).clone();
-                    self.open(&mut v);
+                    self.open(&mut sts[0].clone(), &mut v);
                     v
                 })
                 .collect();

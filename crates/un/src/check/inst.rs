@@ -383,6 +383,7 @@ impl Checker {
         Ok((k, nums))
     }
     fn intern_con(&mut self, i: usize, v: Option<usize>, args: Vec<Ty>, span: Span) -> Res<(Rc<Con>, Nums)> {
+        let ty = Ty::Adt(i, Rc::new(split_rts(&args).0));
         let (adt, slots) = self.intern_adt(i, args, span)?;
         let nums = slots.len();
         if let Some(c) = self.ins.cons.get(&(adt, v)) {
@@ -391,11 +392,11 @@ impl Checker {
         let a = &self.ts.adts[i];
         let names = |f: &[FieldT]| Shape::Named(f.iter().map(|f| f.name.clone()).collect());
         let c = Rc::new(match v {
-            None => Con { id: a.con, adt, name: a.name.clone(), shape: names(&a.fields), nums },
+            None => Con { id: a.con, ty: Some(ty), adt, name: a.name.clone(), shape: names(&a.fields), nums },
             Some(k) => {
                 let v = &a.variants[k];
                 let shape = if v.named { names(&v.fields) } else if v.fields.is_empty() { Shape::Unit } else { Shape::Tuple };
-                Con { id: v.con, adt, name: v.name.clone(), shape, nums }
+                Con { id: v.con, ty: None, adt, name: v.name.clone(), shape, nums }
             }
         });
         self.ins.cons.insert((adt, v), c.clone());

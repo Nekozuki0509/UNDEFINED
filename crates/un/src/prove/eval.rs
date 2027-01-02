@@ -304,6 +304,10 @@ impl<'a> Cx<'a> {
                 self.check(st, Kind::Range, *span, g);
                 V::Int(x)
             }
+            H::AllIn(a, r, span) => {
+                let v = self.eval(st, a);
+                self.all_in(st, &v, r, *span)
+            }
             H::Reinterpret(a, t, span) => {
                 let x = self.int(st, a);
                 let r = self.range(*t);
@@ -350,7 +354,11 @@ impl<'a> Cx<'a> {
                     let n = n.iter().map(|i| if let V::Int(l) = self.slot(st, *i) { l } else { self.free() }).collect();
                     f.push(V::Nums(Rc::new(n)));
                 }
-                V::Obj(o.map(|o| o.0.id), Rc::new(f))
+                let v = V::Obj(o.map(|o| o.0.id), Rc::new(f));
+                if let Some(t) = o.and_then(|o| o.0.ty.as_ref()) {
+                    self.hold(st, &v, t);
+                }
+                v
             }
             H::Case(a, id, span) => match self.eval(st, a) {
                 V::Obj(Some(c), f) if c == *id => f[0].clone(),
@@ -613,6 +621,55 @@ impl<'a> Cx<'a> {
         self.check(st, Kind::Len, span, g);
         Sh::Arr(Len::Is(d.clone()), Rc::new(self.sized(st, &e, rest, span)))
     }
+    /// 中の整数が、書いた範囲に入るか。入ると確かめた後の値を返す
+    fn all_in(&mut self, st: &mut St, v: &V, r: &'a Ranges, span: Span) -> V {
+        match (r, v) {
+            (Ranges::Free, v) => v.clone(),
+            (Ranges::Int(lo, hi, incl), v) => {
+                let (lo, hi) = (self.int(st, lo), self.int(st, hi));
+                let hi = self.plus(&hi, *incl as i128);
+                let g = match v {
+                    V::Int(x) => self.within(&lo, x, &hi),
+                    _ => self.flag(),
+                };
+                self.check(st, Kind::Range, span, g);
+                v.clone()
+            }
+            (Ranges::Tup(rs), V::Tup(v)) if v.len() == rs.len() => V::Tup(Rc::new(v.iter().zip(rs).map(|(v, r)| self.all_in(st, v, r, span)).collect())),
+            (Ranges::Each(r), V::Arr(n, sh)) => V::Arr(n.clone(), Rc::new(self.each_in(st, sh, r, span))),
+            _ => {
+                let f = self.flag();
+                self.check(st, Kind::Range, span, f);
+                v.clone()
+            }
+        }
+    }
+    fn each_in(&mut self, st: &mut St, sh: &Sh, r: &'a Ranges, span: Span) -> Sh {
+        let sh = cycle::spread(sh);
+        match (r, &sh) {
+            (Ranges::Free, _) | (_, Sh::Bot | Sh::Int { bot: true, .. }) => sh,
+            (Ranges::Int(lo, hi, incl), Sh::Int { ty, facts, .. }) => {
+                let (lo, hi) = (self.int(st, lo), self.int(st, hi));
+                let top = self.plus(&hi, *incl as i128);
+                // どれか1つの要素で調べる。通れば、どの要素にも言える
+                let mut s = st.clone();
+                let V::Int(x) = self.one(&mut s, &sh) else { unreachable!() };
+                let g = self.within(&lo, &x, &top);
+                self.check(&mut s, Kind::Range, span, g);
+                let mut facts = facts.clone();
+                let last = self.plus(&top, -1);
+                facts.extend([(false, lo), (true, last)]);
+                Sh::Int { ty: *ty, bot: false, facts }
+            }
+            (Ranges::Tup(rs), Sh::Tup(v)) if v.len() == rs.len() => Sh::Tup(v.iter().zip(rs).map(|(s, r)| self.each_in(st, s, r, span)).collect()),
+            (Ranges::Each(r), Sh::Arr(n, e)) => Sh::Arr(n.clone(), Rc::new(self.each_in(st, e, r, span))),
+            _ => {
+                let f = self.flag();
+                self.check(st, Kind::Range, span, f);
+                sh
+            }
+        }
+    }
     /// 結果が型に収まるか。
     fn fit(&mut self, st: &mut St, a: &'a H, t: TyId, span: Span) -> V {
         let r = self.range(t);
@@ -655,7 +712,11 @@ impl<'a> Cx<'a> {
         }
         let t = self.f.tys[i].clone();
         if let Some(mut v) = st.env.get(&i).cloned() {
+            let old = v.clone();
             self.number(st, &mut v, &t);
+            if v != old {
+                st.env.insert(i, v.clone());
+            }
             return v;
         }
         let v = self.fresh(&t);
@@ -666,17 +727,17 @@ impl<'a> Cx<'a> {
     pub fn cell(&mut self, st: &mut St, i: usize, path: &[usize]) -> V {
         let mut root = self.slot(st, i);
         let leak = matches!(st.env.get(&i), Some(V::Leak(_)));
-        let v = self.dig(&mut root, path);
+        let v = self.dig(st, &mut root, path);
         if !leak {
             st.env.insert(i, root);
         }
         v
     }
-    fn dig(&mut self, v: &mut V, path: &[usize]) -> V {
+    fn dig(&mut self, st: &mut St, v: &mut V, path: &[usize]) -> V {
         let Some((k, rest)) = path.split_first() else { return v.clone() };
-        self.open(v);
+        self.open(st, v);
         match v {
-            V::Tup(f) | V::Obj(_, f) if *k < f.len() => self.dig(&mut Rc::make_mut(f)[*k], rest),
+            V::Tup(f) | V::Obj(_, f) if *k < f.len() => self.dig(st, &mut Rc::make_mut(f)[*k], rest),
             _ => UNKNOWN,
         }
     }
@@ -694,7 +755,7 @@ impl<'a> Cx<'a> {
             v = match x {
                 Proj::Field(k) => {
                     key.push(Step::Field(*k));
-                    self.dig(&mut v, &[*k])
+                    self.dig(st, &mut v, &[*k])
                 }
                 Proj::Index(h, span) => {
                     let (sh, i) = self.at(st, v, h, *span);
@@ -796,7 +857,7 @@ impl<'a> Cx<'a> {
             return v;
         }
         let mut v = self.one(st, sh);
-        self.open(&mut v);
+        self.open(st, &mut v);
         if !st.dead {
             st.read.push((r, key.to_vec(), v.clone()));
         }
@@ -826,13 +887,15 @@ impl<'a> Cx<'a> {
         };
         match x {
             Proj::Field(k) => {
-                self.open(v);
+                self.open(st, v);
                 key.push(Step::Field(*k));
+                let whole = t;
                 let t = self.field_ty(t, *k);
                 match v {
                     V::Tup(x) | V::Obj(_, x) if *k < x.len() => self.change(st, root, &mut Rc::make_mut(x)[*k], &t, rest, key, notes, f),
                     _ => self.change(st, root, &mut UNKNOWN.clone(), &t, rest, key, notes, f),
                 }
+                self.hold(st, v, whole);
             }
             Proj::Index(h, span) => {
                 let (sh, i) = self.at(st, v.clone(), h, *span);
@@ -887,7 +950,7 @@ impl<'a> Cx<'a> {
                 (How::Keys | How::Elems, Some(V::Map(t, k, _))) => Some((t.clone(), k.clone())),
                 _ => None,
             };
-            self.blur(&mut v, &t, path, *how);
+            self.blur(st, &mut v, &t, path, *how);
             if let (Some((t, k)), Some(x)) = (old, cycle::at_path_mut(&mut v, path)) {
                 let sh = Rc::new(Sh::Any(Self::elem(&t)));
                 *x = V::Map(t, if *how == How::Keys { Rc::new(self.grown(st, &k, None)) } else { k }, sh);
@@ -897,12 +960,16 @@ impl<'a> Cx<'a> {
         }
         self.tick(st);
     }
-    pub fn blur(&mut self, v: &mut V, t: &Ty, path: &[usize], how: How) {
+    pub fn blur(&mut self, st: &mut St, v: &mut V, t: &Ty, path: &[usize], how: How) {
         if let Some((k, rest)) = path.split_first() {
-            self.open(v);
+            self.open(st, v);
+            let whole = t;
             let t = self.field_ty(t, *k);
             match v {
-                V::Tup(f) | V::Obj(_, f) if *k < f.len() => self.blur(&mut Rc::make_mut(f)[*k], &t, rest, how),
+                V::Tup(f) | V::Obj(_, f) if *k < f.len() => {
+                    self.blur(st, &mut Rc::make_mut(f)[*k], &t, rest, how);
+                    self.know(st, v, whole, Some(*k));
+                }
                 _ => *v = UNKNOWN,
             }
             return;
@@ -915,9 +982,15 @@ impl<'a> Cx<'a> {
             (V::Tup(f) | V::Obj(None, f), _) if let Some(ts) = self.fields(t) => {
                 let mut g = f.clone();
                 for (v, t) in Rc::make_mut(&mut g).iter_mut().zip(&ts) {
-                    self.blur(v, t, &[], how);
+                    self.blur(st, v, t, &[], how);
                 }
-                if let V::Tup(_) = v { V::Tup(g) } else { V::Obj(None, g) }
+                if let V::Tup(_) = v {
+                    V::Tup(g)
+                } else {
+                    let mut x = V::Obj(None, g);
+                    self.know(st, &mut x, t, None);
+                    x
+                }
             }
             _ => self.fresh(t),
         };
@@ -969,7 +1042,7 @@ impl<'a> Cx<'a> {
             PatH::Obj(ids, ps) => {
                 let mut v = v;
                 let c = self.is_a(&v, ids);
-                self.open(&mut v);
+                self.open(st, &mut v);
                 let mut f = vec![c];
                 for (i, p) in ps {
                     f.push(self.pat(st, p, part(&v, *i)));
@@ -1240,10 +1313,12 @@ impl<'a> Cx<'a> {
             }
         }
         // 書き換えられる引数
-        let mut m = Mods::new();
+        let (mut m, mut raw) = (Mods::new(), Mods::new());
         for (a, k) in &hit {
             let (i, proj) = borrowed(a, &self.f.tys).unwrap();
             let f: Vec<usize> = proj.iter().map_while(|x| if let Proj::Field(i) = x { Some(*i) } else { None }).collect();
+            // フィールドだけを渡したなら、呼ばれる側は struct のことを知らずに書き換える
+            let m = if proj.iter().any(|x| matches!(x, Proj::Field(_))) { &mut raw } else { &mut m };
             for (path, how) in on_arg(self.p, self.eff, h, *k) {
                 if f.len() < proj.len() {
                     m.insert((i, f.clone(), inner(proj)));
@@ -1273,16 +1348,24 @@ impl<'a> Cx<'a> {
             vals.resize(self.p.funcs[*f].params, UNKNOWN);
             calls.push(self.before(st, *f, &vals, *span));
         }
+        self.mute = true;
+        self.havoc(st, &raw);
+        self.mute = false;
         self.havoc(st, &m);
         // 型の引数ごとに型が違うことがあるので、仮想呼び出しでは数と真偽だけを信じる
         let ret = match fs.first().map(|f| &self.p.funcs[*f].ret) {
             Some(t) if matches!(h, H::Call(..)) || matches!(t, Ty::Int(_) | Ty::Bool) => self.fresh(&t.clone()),
             _ => UNKNOWN,
         };
-        match fs[..] {
+        let ret = match fs[..] {
             [f] if !matches!(h, H::CallV(..)) => self.after(st, f, &calls[0], ret, &spec::outs(&hit, &self.f.tys)),
             _ => ret,
+        };
+        for (a, _) in hit {
+            let (i, proj) = borrowed(a, &self.f.tys).unwrap();
+            self.hold_along(st, i, proj);
         }
+        ret
     }
 
     // ---- 入力 ----
