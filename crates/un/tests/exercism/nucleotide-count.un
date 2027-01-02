@@ -1,0 +1,32 @@
+error Bad { }
+
+fn nucleotide_counts(strand: &str) -> Map<char, u64> {
+    let mut m: Map<char, u64> = Map['A': 0, 'C': 0, 'G': 0, 'T': 0];
+    for strand.chars() |c| {
+        if !m.contains(c) { fail Bad { }; }
+        m.entry(c).or_insert(0) += 1;
+    }
+    m
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty strand
+    if nucleotide_counts("") |x| { print(x); } else { print("error"); }
+    //> {A: 0, C: 0, G: 0, T: 0}
+    // can count one nucleotide in single-character input
+    if nucleotide_counts("G") |x| { print(x); } else { print("error"); }
+    //> {A: 0, C: 0, G: 1, T: 0}
+    // strand with repeated nucleotide
+    if nucleotide_counts("GGGGGGG") |x| { print(x); } else { print("error"); }
+    //> {A: 0, C: 0, G: 7, T: 0}
+    // strand with multiple nucleotides
+    if nucleotide_counts("AGCTTTTCATTCTGACTGCAACGGGCAATATGTCTCTGTGTGGATTAAAAAAAGAGTGTCTGATAGCAGC") |x| { print(x); } else { print("error"); }
+    //> {A: 20, C: 12, G: 17, T: 21}
+    // strand with invalid nucleotides
+    if nucleotide_counts("AGXXACT") |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+}

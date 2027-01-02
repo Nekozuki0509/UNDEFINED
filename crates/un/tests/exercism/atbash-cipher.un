@@ -1,0 +1,59 @@
+fn turn(s: &str) -> Vec<char> {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).map(|c| {
+        if c.is_alphabetic() && c >= 'a' && c <= 'z' { (('a' as u8) +| (('z' as u8) -| (c as u8 else { 0 }))) as char } else { c }
+    })
+}
+fn encode(phrase: &str) -> String { turn(phrase).chunks(5).map(|v| v.join("")).join(" ") }
+fn decode(phrase: &str) -> String { turn(phrase).join("") }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // encode yes
+    print(encode("yes"));
+    //> bvh
+    // encode no
+    print(encode("no"));
+    //> ml
+    // encode OMG
+    print(encode("OMG"));
+    //> lnt
+    // encode spaces
+    print(encode("O M G"));
+    //> lnt
+    // encode mindblowingly
+    print(encode("mindblowingly"));
+    //> nrmwy oldrm tob
+    // encode numbers
+    print(encode("Testing,1 2 3, testing."));
+    //> gvhgr mt123 gvhgr mt
+    // encode deep thought
+    print(encode("Truth is fiction."));
+    //> gifgs rhurx grlm
+    // encode all the letters
+    print(encode("The quick brown fox jumps over the lazy dog."));
+    //> gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt
+    // decode exercism
+    print(decode("vcvix rhn"));
+    //> exercism
+    // decode a sentence
+    print(decode("zmlyh gzxov rhlug vmzhg vkkrm thglm v"));
+    //> anobstacleisoftenasteppingstone
+}
+fn cases_1() {
+    // decode numbers
+    print(decode("gvhgr mt123 gvhgr mt"));
+    //> testing123testing
+    // decode all the letters
+    print(decode("gsvjf rxpyi ldmul cqfnk hlevi gsvoz abwlt"));
+    //> thequickbrownfoxjumpsoverthelazydog
+    // decode with too many spaces
+    print(decode("vc vix    r hn"));
+    //> exercism
+    // decode with no spaces
+    print(decode("zmlyhgzxovrhlugvmzhgvkkrmthglmv"));
+    //> anobstacleisoftenasteppingstone
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

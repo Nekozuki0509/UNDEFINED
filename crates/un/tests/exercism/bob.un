@@ -1,0 +1,103 @@
+fn response(hey_bob: &str) -> String {
+    let s = hey_bob.trim();
+    let ask = s.ends_with("?");
+    let yell = s.to_uppercase() == s && s.to_lowercase() != s;
+    if {
+        s.is_empty() => "Fine. Be that way!",
+        ask && yell => "Calm down, I know what I'm doing!",
+        ask => "Sure.",
+        yell => "Whoa, chill out!",
+        else => "Whatever.",
+    }
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // asking a question
+    print(response("Does this cryogenic chamber make me look fat?"));
+    //> Sure.
+    // shouting
+    print(response("WATCH OUT!"));
+    //> Whoa, chill out!
+    // forceful question
+    print(response("WHAT'S GOING ON?"));
+    //> Calm down, I know what I'm doing!
+    // silence
+    print(response(""));
+    //> Fine. Be that way!
+    // stating something
+    print(response("Tom-ay-to, tom-aaaah-to."));
+    //> Whatever.
+    // asking a numeric question
+    print(response("You are, what, like 15?"));
+    //> Sure.
+    // asking gibberish
+    print(response("fffbbcbeab?"));
+    //> Sure.
+    // question with no letters
+    print(response("4?"));
+    //> Sure.
+    // non-letters with question
+    print(response(":) ?"));
+    //> Sure.
+    // prattling on
+    print(response("Wait! Hang on. Are you going to be OK?"));
+    //> Sure.
+}
+fn cases_1() {
+    // ending with whitespace
+    print(response("Okay if like my  spacebar  quite a bit?   "));
+    //> Sure.
+    // multiple line question
+    print(response("\nDoes this cryogenic chamber make\n me look fat?"));
+    //> Sure.
+    // shouting gibberish
+    print(response("FCECDFCAAB"));
+    //> Whoa, chill out!
+    // shouting a statement containing a question mark
+    print(response("DO LIONS EAT PEOPLE? AHHHHH."));
+    //> Whoa, chill out!
+    // shouting numbers
+    print(response("1, 2, 3 GO!"));
+    //> Whoa, chill out!
+    // shouting with special characters
+    print(response("ZOMG THE %^*@#$(*^ ZOMBIES ARE COMING!!11!!1!"));
+    //> Whoa, chill out!
+    // shouting with no exclamation mark
+    print(response("I HATE THE DENTIST"));
+    //> Whoa, chill out!
+    // prolonged silence
+    print(response("          "));
+    //> Fine. Be that way!
+    // alternate silence
+    print(response("\t\t\t\t\t\t\t\t\t\t"));
+    //> Fine. Be that way!
+    // other whitespace
+    print(response("\n\r \t"));
+    //> Fine. Be that way!
+}
+fn cases_2() {
+    // talking forcefully
+    print(response("Hi there!"));
+    //> Whatever.
+    // using acronyms in regular speech
+    print(response("It's OK if you don't want to go work for NASA."));
+    //> Whatever.
+    // no letters
+    print(response("1, 2, 3"));
+    //> Whatever.
+    // statement containing question mark
+    print(response("Ending with ? means a question."));
+    //> Whatever.
+    // starting with whitespace
+    print(response("         hmmmmmmm..."));
+    //> Whatever.
+    // non-question ending with whitespace
+    print(response("This is a statement ending with whitespace      "));
+    //> Whatever.
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

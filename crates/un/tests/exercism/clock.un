@@ -1,0 +1,187 @@
+struct Clock has Show {
+    at: i64,
+    fn new(hour: i64, minute: i64) -> Self { Self { at: (hour *| 60 +| minute) % 1440 } }
+    @override fn show(&self) -> String { "{self.at / 60:02}:{self.at % 60:02}" }
+}
+fn create(hour: i64, minute: i64) -> Clock { Clock::new(hour, minute) }
+fn add(hour: i64, minute: i64, value: i64) -> Clock { Clock::new(hour, minute +| value) }
+fn subtract(hour: i64, minute: i64, value: i64) -> Clock { Clock::new(hour, minute -| value) }
+fn equal(clock1: (i64, i64), clock2: (i64, i64)) -> bool { create(clock1.0, clock1.1) == create(clock2.0, clock2.1) }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // on the hour
+    print(create(8, 0));
+    //> 08:00
+    // past the hour
+    print(create(11, 9));
+    //> 11:09
+    // midnight is zero hours
+    print(create(24, 0));
+    //> 00:00
+    // hour rolls over
+    print(create(25, 0));
+    //> 01:00
+    // hour rolls over continuously
+    print(create(100, 0));
+    //> 04:00
+    // sixty minutes is next hour
+    print(create(1, 60));
+    //> 02:00
+    // minutes roll over
+    print(create(0, 160));
+    //> 02:40
+    // minutes roll over continuously
+    print(create(0, 1723));
+    //> 04:43
+    // hour and minutes roll over
+    print(create(25, 160));
+    //> 03:40
+    // hour and minutes roll over continuously
+    print(create(201, 3001));
+    //> 11:01
+}
+fn cases_1() {
+    // hour and minutes roll over to exactly midnight
+    print(create(72, 8640));
+    //> 00:00
+    // negative hour
+    print(create(-1, 15));
+    //> 23:15
+    // negative hour rolls over
+    print(create(-25, 0));
+    //> 23:00
+    // negative hour rolls over continuously
+    print(create(-91, 0));
+    //> 05:00
+    // negative minutes
+    print(create(1, -40));
+    //> 00:20
+    // negative minutes roll over
+    print(create(1, -160));
+    //> 22:20
+    // negative minutes roll over continuously
+    print(create(1, -4820));
+    //> 16:40
+    // negative sixty minutes is previous hour
+    print(create(2, -60));
+    //> 01:00
+    // negative hour and minutes both roll over
+    print(create(-25, -160));
+    //> 20:20
+    // negative hour and minutes both roll over continuously
+    print(create(-121, -5810));
+    //> 22:10
+}
+fn cases_2() {
+    // add minutes
+    print(add(10, 0, 3));
+    //> 10:03
+    // add no minutes
+    print(add(6, 41, 0));
+    //> 06:41
+    // add to next hour
+    print(add(0, 45, 40));
+    //> 01:25
+    // add more than one hour
+    print(add(10, 0, 61));
+    //> 11:01
+    // add more than two hours with carry
+    print(add(0, 45, 160));
+    //> 03:25
+    // add across midnight
+    print(add(23, 59, 2));
+    //> 00:01
+    // add more than one day (1500 min = 25 hrs)
+    print(add(5, 32, 1500));
+    //> 06:32
+    // add more than two days
+    print(add(1, 1, 3500));
+    //> 11:21
+    // subtract minutes
+    print(subtract(10, 3, 3));
+    //> 10:00
+    // subtract to previous hour
+    print(subtract(10, 3, 30));
+    //> 09:33
+}
+fn cases_3() {
+    // subtract more than an hour
+    print(subtract(10, 3, 70));
+    //> 08:53
+    // subtract across midnight
+    print(subtract(0, 3, 4));
+    //> 23:59
+    // subtract more than two hours
+    print(subtract(0, 0, 160));
+    //> 21:20
+    // subtract more than two hours with borrow
+    print(subtract(6, 15, 160));
+    //> 03:35
+    // subtract more than one day (1500 min = 25 hrs)
+    print(subtract(5, 32, 1500));
+    //> 04:32
+    // subtract more than two days
+    print(subtract(2, 20, 3000));
+    //> 00:20
+    // clocks with same time
+    print(equal((15, 37), (15, 37)));
+    //> true
+    // clocks a minute apart
+    print(equal((15, 36), (15, 37)));
+    //> false
+    // clocks an hour apart
+    print(equal((14, 37), (15, 37)));
+    //> false
+    // clocks with hour overflow
+    print(equal((10, 37), (34, 37)));
+    //> true
+}
+fn cases_4() {
+    // clocks with hour overflow by several days
+    print(equal((3, 11), (99, 11)));
+    //> true
+    // clocks with negative hour
+    print(equal((22, 40), (-2, 40)));
+    //> true
+    // clocks with negative hour that wraps
+    print(equal((17, 3), (-31, 3)));
+    //> true
+    // clocks with negative hour that wraps multiple times
+    print(equal((13, 49), (-83, 49)));
+    //> true
+    // clocks with minute overflow
+    print(equal((0, 1), (0, 1441)));
+    //> true
+    // clocks with minute overflow by several days
+    print(equal((2, 2), (2, 4322)));
+    //> true
+    // clocks with negative minute
+    print(equal((2, 40), (3, -20)));
+    //> true
+    // clocks with negative minute that wraps
+    print(equal((4, 10), (5, -1490)));
+    //> true
+    // clocks with negative minute that wraps multiple times
+    print(equal((6, 15), (6, -4305)));
+    //> true
+    // clocks with negative hours and minutes
+    print(equal((7, 32), (-12, -268)));
+    //> true
+}
+fn cases_5() {
+    // clocks with negative hours and minutes that wrap
+    print(equal((18, 7), (-54, -11513)));
+    //> true
+    // full clock and zeroed clock
+    print(equal((24, 0), (0, 0)));
+    //> true
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+    cases_3();
+    cases_4();
+    cases_5();
+}

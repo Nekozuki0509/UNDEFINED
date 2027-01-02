@@ -439,6 +439,11 @@ impl Checker {
             self.now.extend(all);
             return Ok(val(H::Pass(b(h), hop), t));
         }
+        // 渡された関数は、今ある呼び出しでは失敗しなくても、失敗を伝える ? のまま。Option の ? にはならない
+        if self.open_call == Some(a.span) {
+            self.tries.push((at, true));
+            return Ok(val(h, t));
+        }
         if let Ty::Opt(x) = self.inf.get(&t) {
             if !self.can_return {
                 return err_help(span, "ここでは Option に ? を使えません", "else で受けるか、for で書きます");

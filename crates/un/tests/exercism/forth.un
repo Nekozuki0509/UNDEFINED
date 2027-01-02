@@ -1,0 +1,238 @@
+error Bad { }
+
+struct Machine {
+    stack: Vec<i64>,
+    words: Map<String, Vec<String>>,
+
+    fn new() -> Self { Self { stack: Vec[], words: Map::new() } }
+    fn pop(&mut self) -> i64 { self.stack.pop() else { fail Bad { } } }
+    fn line(&mut self, text: &str) {
+        let ws = text.to_lowercase().split_whitespace();
+        if ws.first() == Some(":") {
+            let name = ws.get(1) else { fail Bad { } };
+            if name.parse<i64>() |_| { fail Bad { }; } else { }
+            if ws.len < 3 { fail Bad { }; }
+            // 決めた時の意味に開いておく
+            let body = ws[2..ws.len - 1].flat_map(|w| if self.words.get(w) |b| { b.clone() } else { Vec[w.to_string()] });
+            self.words.insert(name.to_string(), body);
+            return;
+        }
+        for ws |w| {
+            if self.words.get(w) |body| { for body |b| { self.step(&b)?; } }
+            else { self.step(&w)?; }
+        }
+    }
+    fn step(&mut self, w: &str) {
+        if w.parse<i64>() |n| { self.stack.push(n); return; } else { }
+        w match {
+            "+" | "-" | "*" | "/" | "swap" | "over" => {
+                let b = self.pop()?;
+                let a = self.pop()?;
+                w match {
+                    "+" => self.stack.push(a +| b),
+                    "-" => self.stack.push(a -| b),
+                    "*" => self.stack.push(a *| b),
+                    "/" => { if b == 0 { fail Bad { }; } self.stack.push(a / b else { fail Bad { } }); }
+                    "swap" => { self.stack.push(b); self.stack.push(a); }
+                    _ => { self.stack.push(a); self.stack.push(b); self.stack.push(a); }
+                }
+            }
+            "dup" => { let a = self.pop()?; self.stack.push(a); self.stack.push(a); }
+            "drop" => { self.pop()?; }
+            _ => fail Bad { },
+        }
+    }
+}
+fn evaluate(instructions: &[String]) -> Vec<i64> {
+    let mut m = Machine::new();
+    for instructions |l| { m.line(l)?; }
+    m.stack.clone()
+}
+fn evaluate_both(a: &[String], b: &[String]) -> Vec<Vec<i64>> { Vec[evaluate(a) else { Vec[] }, evaluate(b) else { Vec[] }] }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // numbers just get pushed onto the stack
+    if evaluate(&["1 2 3 4 5"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 3, 4, 5]
+    // pushes negative numbers onto the stack
+    if evaluate(&["-1 -2 -3 -4 -5"]) |x| { print(x); } else { print("error"); }
+    //> [-1, -2, -3, -4, -5]
+    // can add two numbers
+    if evaluate(&["1 2 +"]) |x| { print(x); } else { print("error"); }
+    //> [3]
+    // errors if there is nothing on the stack
+    if evaluate(&["+"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 +"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // more than two values on the stack
+    if evaluate(&["1 2 3 +"]) |x| { print(x); } else { print("error"); }
+    //> [1, 5]
+    // can subtract two numbers
+    if evaluate(&["3 4 -"]) |x| { print(x); } else { print("error"); }
+    //> [-1]
+    // errors if there is nothing on the stack
+    if evaluate(&["-"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 -"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // more than two values on the stack
+    if evaluate(&["1 12 3 -"]) |x| { print(x); } else { print("error"); }
+    //> [1, 9]
+}
+fn cases_1() {
+    // can multiply two numbers
+    if evaluate(&["2 4 *"]) |x| { print(x); } else { print("error"); }
+    //> [8]
+    // errors if there is nothing on the stack
+    if evaluate(&["*"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 *"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // more than two values on the stack
+    if evaluate(&["1 2 3 *"]) |x| { print(x); } else { print("error"); }
+    //> [1, 6]
+    // can divide two numbers
+    if evaluate(&["12 3 /"]) |x| { print(x); } else { print("error"); }
+    //> [4]
+    // performs integer division
+    if evaluate(&["8 3 /"]) |x| { print(x); } else { print("error"); }
+    //> [2]
+    // errors if dividing by zero
+    if evaluate(&["4 0 /"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is nothing on the stack
+    if evaluate(&["/"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 /"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // more than two values on the stack
+    if evaluate(&["1 12 3 /"]) |x| { print(x); } else { print("error"); }
+    //> [1, 4]
+}
+fn cases_2() {
+    // addition and subtraction
+    if evaluate(&["1 2 + 4 -"]) |x| { print(x); } else { print("error"); }
+    //> [-1]
+    // multiplication and division
+    if evaluate(&["2 4 * 3 /"]) |x| { print(x); } else { print("error"); }
+    //> [2]
+    // multiplication and addition
+    if evaluate(&["1 3 4 * +"]) |x| { print(x); } else { print("error"); }
+    //> [13]
+    // addition and multiplication
+    if evaluate(&["1 3 4 + *"]) |x| { print(x); } else { print("error"); }
+    //> [7]
+    // copies a value on the stack
+    if evaluate(&["1 dup"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1]
+    // copies the top value on the stack
+    if evaluate(&["1 2 dup"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 2]
+    // errors if there is nothing on the stack
+    if evaluate(&["dup"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // removes the top value on the stack if it is the only one
+    if evaluate(&["1 drop"]) |x| { print(x); } else { print("error"); }
+    //> []
+    // removes the top value on the stack if it is not the only one
+    if evaluate(&["1 2 drop"]) |x| { print(x); } else { print("error"); }
+    //> [1]
+    // errors if there is nothing on the stack
+    if evaluate(&["drop"]) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn cases_3() {
+    // swaps the top two values on the stack if they are the only ones
+    if evaluate(&["1 2 swap"]) |x| { print(x); } else { print("error"); }
+    //> [2, 1]
+    // swaps the top two values on the stack if they are not the only ones
+    if evaluate(&["1 2 3 swap"]) |x| { print(x); } else { print("error"); }
+    //> [1, 3, 2]
+    // errors if there is nothing on the stack
+    if evaluate(&["swap"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 swap"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // copies the second element if there are only two
+    if evaluate(&["1 2 over"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 1]
+    // copies the second element if there are more than two
+    if evaluate(&["1 2 3 over"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 3, 2]
+    // errors if there is nothing on the stack
+    if evaluate(&["over"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if there is only one value on the stack
+    if evaluate(&["1 over"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // can consist of built-in words
+    if evaluate(&[": dup-twice dup dup ;", "1 dup-twice"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 1]
+    // execute in the right order
+    if evaluate(&[": countup 1 2 3 ;", "countup"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 3]
+}
+fn cases_4() {
+    // can override other user-defined words
+    if evaluate(&[": foo dup ;", ": foo dup dup ;", "1 foo"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 1]
+    // can override built-in words
+    if evaluate(&[": swap dup ;", "1 swap"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1]
+    // can override built-in operators
+    if evaluate(&[": + * ;", "3 4 +"]) |x| { print(x); } else { print("error"); }
+    //> [12]
+    // can use different words with the same name
+    if evaluate(&[": foo 5 ;", ": bar foo ;", ": foo 6 ;", "bar foo"]) |x| { print(x); } else { print("error"); }
+    //> [5, 6]
+    // can define word that uses word with the same name
+    if evaluate(&[": foo 10 ;", ": foo foo 1 + ;", "foo"]) |x| { print(x); } else { print("error"); }
+    //> [11]
+    // cannot redefine non-negative numbers
+    if evaluate(&[": 1 2 ;"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // cannot redefine negative numbers
+    if evaluate(&[": -1 2 ;"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // errors if executing a non-existent word
+    if evaluate(&["foo"]) |x| { print(x); } else { print("error"); }
+    //> error
+    // only defines locally
+    print(evaluate_both(&[": + - ;", "1 1 +"], &["1 1 +"]));
+    //> [[0], [2]]
+    // DUP is case-insensitive
+    if evaluate(&["1 DUP Dup dup"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 1, 1]
+}
+fn cases_5() {
+    // DROP is case-insensitive
+    if evaluate(&["1 2 3 4 DROP Drop drop"]) |x| { print(x); } else { print("error"); }
+    //> [1]
+    // SWAP is case-insensitive
+    if evaluate(&["1 2 SWAP 3 Swap 4 swap"]) |x| { print(x); } else { print("error"); }
+    //> [2, 3, 4, 1]
+    // OVER is case-insensitive
+    if evaluate(&["1 2 OVER Over over"]) |x| { print(x); } else { print("error"); }
+    //> [1, 2, 1, 2, 1]
+    // user-defined words are case-insensitive
+    if evaluate(&[": foo dup ;", "1 FOO Foo foo"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 1, 1]
+    // definitions are case-insensitive
+    if evaluate(&[": SWAP DUP Dup dup ;", "1 swap"]) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 1, 1]
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+    cases_3();
+    cases_4();
+    cases_5();
+}

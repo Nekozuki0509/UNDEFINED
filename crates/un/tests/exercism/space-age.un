@@ -1,0 +1,50 @@
+error NotPlanet { name: String }
+
+fn age(planet: &str, seconds: f64) -> String {
+    let year = planet match {
+        "Mercury" => 0.2408467,
+        "Venus" => 0.61519726,
+        "Earth" => 1.0,
+        "Mars" => 1.8808158,
+        "Jupiter" => 11.862615,
+        "Saturn" => 29.447498,
+        "Uranus" => 84.016846,
+        "Neptune" => 164.79132,
+        _ => fail NotPlanet { name: planet.to_string() },
+    };
+    "{seconds / 31557600.0 / year:.2}"
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // age on Earth
+    if age("Earth", 1000000000.0) |x| { print(x); } else { print("error"); }
+    //> 31.69
+    // age on Mercury
+    if age("Mercury", 2134835688.0) |x| { print(x); } else { print("error"); }
+    //> 280.88
+    // age on Venus
+    if age("Venus", 189839836.0) |x| { print(x); } else { print("error"); }
+    //> 9.78
+    // age on Mars
+    if age("Mars", 2129871239.0) |x| { print(x); } else { print("error"); }
+    //> 35.88
+    // age on Jupiter
+    if age("Jupiter", 901876382.0) |x| { print(x); } else { print("error"); }
+    //> 2.41
+    // age on Saturn
+    if age("Saturn", 2000000000.0) |x| { print(x); } else { print("error"); }
+    //> 2.15
+    // age on Uranus
+    if age("Uranus", 1210123456.0) |x| { print(x); } else { print("error"); }
+    //> 0.46
+    // age on Neptune
+    if age("Neptune", 1821023456.0) |x| { print(x); } else { print("error"); }
+    //> 0.35
+    // invalid planet causes error
+    if age("Sun", 680804807.0) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+}

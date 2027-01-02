@@ -1,0 +1,38 @@
+struct Item { weight: usize, value: u64 }
+
+fn best(maximum_weight: usize, items: &[(usize, u64)]) -> u64 {
+    let mut dp: Vec<u64> = Vec[0; maximum_weight + 1];
+    for items |w, v| {
+        for (0..dp.len).rev() |i| { if i >= w { dp[i] = max(dp[i], dp[i - w] +| v); } }
+    }
+    dp[maximum_weight]
+}
+// case maximumValue: best(maximumWeight, [(i['weight'], i['value']) for i in items])
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no items
+    print(best(100, &[]));
+    //> 0
+    // one item, too heavy
+    print(best(10, &[(100, 1)]));
+    //> 0
+    // five items (cannot be greedy by weight)
+    print(best(10, &[(2, 5), (2, 5), (2, 5), (2, 5), (10, 21)]));
+    //> 21
+    // five items (cannot be greedy by value)
+    print(best(10, &[(2, 20), (2, 20), (2, 20), (2, 20), (10, 50)]));
+    //> 80
+    // example knapsack
+    print(best(10, &[(5, 10), (4, 40), (6, 30), (4, 50)]));
+    //> 90
+    // 8 items
+    print(best(104, &[(25, 350), (35, 400), (45, 450), (5, 20), (25, 70), (3, 8), (2, 5), (2, 5)]));
+    //> 900
+    // 15 items
+    print(best(750, &[(70, 135), (73, 139), (77, 149), (80, 150), (82, 156), (87, 163), (90, 173), (94, 184), (98, 192), (106, 201), (110, 210), (113, 214), (115, 221), (118, 229), (120, 240)]));
+    //> 1458
+}
+fn main() {
+    cases_0();
+}

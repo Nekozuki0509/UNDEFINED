@@ -1,0 +1,39 @@
+fn rows(count: usize) -> Vec<Vec<u64>> {
+    let mut out: Vec<Vec<u64>> = Vec[];
+    for 0..count |_| {
+        let next = if out.last() |r| { (Vec[0] ++ r).zip(&(r ++ Vec[0])).map(|(a, b)| a +| b) } else { Vec[1] };
+        out.push(next);
+    }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // zero rows
+    print(rows(0));
+    //> []
+    // single row
+    print(rows(1));
+    //> [[1]]
+    // two rows
+    print(rows(2));
+    //> [[1], [1, 1]]
+    // three rows
+    print(rows(3));
+    //> [[1], [1, 1], [1, 2, 1]]
+    // four rows
+    print(rows(4));
+    //> [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1]]
+    // five rows
+    print(rows(5));
+    //> [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1], [1, 4, 6, 4, 1]]
+    // six rows
+    print(rows(6));
+    //> [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1], [1, 4, 6, 4, 1], [1, 5, 10, 10, 5, 1]]
+    // ten rows
+    print(rows(10));
+    //> [[1], [1, 1], [1, 2, 1], [1, 3, 3, 1], [1, 4, 6, 4, 1], [1, 5, 10, 10, 5, 1], [1, 6, 15, 20, 15, 6, 1], [1, 7, 21, 35, 35, 21, 7, 1], [1, 8, 28, 56, 70, 56, 28, 8, 1], [1, 9, 36, 84, 126, 126, 84, 36, 9, 1]]
+}
+fn main() {
+    cases_0();
+}

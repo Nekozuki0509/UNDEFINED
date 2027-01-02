@@ -1,0 +1,34 @@
+error Bad { }
+
+fn prime(number: u64) -> u64 {
+    if number == 0 { fail Bad { }; }
+    let mut found: Vec<u64> = Vec[];
+    let mut n = 2;
+    loop {
+        if found.take_while(|p| p *| p <= n).all(|p| n % p != 0) { found.push(n); }
+        if found.len >= number { return n; }
+        n += 1;
+    }
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // first prime
+    if prime(1) |x| { print(x); } else { print("error"); }
+    //> 2
+    // second prime
+    if prime(2) |x| { print(x); } else { print("error"); }
+    //> 3
+    // sixth prime
+    if prime(6) |x| { print(x); } else { print("error"); }
+    //> 13
+    // big prime
+    if prime(10001) |x| { print(x); } else { print("error"); }
+    //> 104743
+    // there is no zeroth prime
+    if prime(0) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+}

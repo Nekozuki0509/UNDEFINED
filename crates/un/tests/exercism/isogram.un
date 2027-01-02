@@ -1,0 +1,56 @@
+fn is_isogram(phrase: &str) -> bool {
+    let s = phrase.to_lowercase().chars().filter(|c| c.is_alphabetic());
+    s.unique().len == s.len
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty string
+    print(is_isogram(""));
+    //> true
+    // isogram with only lower case characters
+    print(is_isogram("isogram"));
+    //> true
+    // word with one duplicated character
+    print(is_isogram("eleven"));
+    //> false
+    // word with one duplicated character from the end of the alphabet
+    print(is_isogram("zzyzx"));
+    //> false
+    // longest reported english isogram
+    print(is_isogram("subdermatoglyphic"));
+    //> true
+    // word with duplicated character in mixed case
+    print(is_isogram("Alphabet"));
+    //> false
+    // word with duplicated character in mixed case, lowercase first
+    print(is_isogram("alphAbet"));
+    //> false
+    // hypothetical isogrammic word with hyphen
+    print(is_isogram("thumbscrew-japingly"));
+    //> true
+    // hypothetical word with duplicated character following hyphen
+    print(is_isogram("thumbscrew-jappingly"));
+    //> false
+    // isogram with duplicated hyphen
+    print(is_isogram("six-year-old"));
+    //> true
+}
+fn cases_1() {
+    // made-up name that is an isogram
+    print(is_isogram("Emily Jung Schwartzkopf"));
+    //> true
+    // duplicated character in the middle
+    print(is_isogram("accentor"));
+    //> false
+    // same first and last characters
+    print(is_isogram("angola"));
+    //> false
+    // word with duplicated character and with two hyphens
+    print(is_isogram("up-to-date"));
+    //> false
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

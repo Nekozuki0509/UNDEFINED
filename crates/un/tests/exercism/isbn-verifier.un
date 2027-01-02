@@ -1,0 +1,88 @@
+fn is_valid(isbn: &str) -> bool {
+    let s = isbn.chars().filter(|c| c != '-');
+    if s.len != 10 { return false; }
+    let mut sum = 0;
+    for &s.enumerate() |i, c| {
+        let d = if { i == 9 && c == 'X' => 10, else => c.to_digit() else { return false } };
+        // 重みは10から1まで
+        let weighted: i64<0..=100> = (10 - i) * d;
+        sum += weighted;
+    }
+    sum % 11 == 0
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // valid ISBN
+    print(is_valid("3-598-21508-8"));
+    //> true
+    // invalid ISBN check digit
+    print(is_valid("3-598-21508-9"));
+    //> false
+    // valid ISBN with a check digit of 10
+    print(is_valid("3-598-21507-X"));
+    //> true
+    // check digit is a character other than X
+    print(is_valid("3-598-21507-A"));
+    //> false
+    // invalid check digit in ISBN is not treated as zero
+    print(is_valid("4-598-21507-B"));
+    //> false
+    // invalid character in ISBN is not treated as zero
+    print(is_valid("3-598-P1581-X"));
+    //> false
+    // X is only valid as a check digit
+    print(is_valid("3-598-2X507-9"));
+    //> false
+    // only one check digit is allowed
+    print(is_valid("3-598-21508-96"));
+    //> false
+    // X is not substituted by the value 10
+    print(is_valid("3-598-2X507-5"));
+    //> false
+    // valid ISBN without separating dashes
+    print(is_valid("3598215088"));
+    //> true
+}
+fn cases_1() {
+    // ISBN without separating dashes and X as check digit
+    print(is_valid("359821507X"));
+    //> true
+    // ISBN without check digit and dashes
+    print(is_valid("359821507"));
+    //> false
+    // too long ISBN and no dashes
+    print(is_valid("3598215078X"));
+    //> false
+    // too short ISBN
+    print(is_valid("00"));
+    //> false
+    // ISBN without check digit
+    print(is_valid("3-598-21507"));
+    //> false
+    // check digit of X should not be used for 0
+    print(is_valid("3-598-21515-X"));
+    //> false
+    // empty ISBN
+    print(is_valid(""));
+    //> false
+    // input is 9 characters
+    print(is_valid("134456729"));
+    //> false
+    // invalid characters are not ignored after checking length
+    print(is_valid("3132P34035"));
+    //> false
+    // invalid characters are not ignored before checking length
+    print(is_valid("3598P215088"));
+    //> false
+}
+fn cases_2() {
+    // input is too long but contains a valid ISBN
+    print(is_valid("98245726788"));
+    //> false
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

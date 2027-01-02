@@ -13,16 +13,16 @@ prove/ok/12_prefix2d 添字 12/12 桁あふれ 0/1
 prove/ok/13_mono_stack 添字 5/5
 prove/ok/14_topo 添字 6/6 桁あふれ 1/2
 prove/ok/15_kmp 添字 5/6
-prove/ok/16_coin 添字 4/4
+prove/ok/16_coin 添字 4/4 桁あふれ 1/1
 prove/ok/17_count_sort 添字 1/1 桁あふれ 1/1
 prove/ok/18_spiral 添字 4/4
-prove/ok/19_bit_dp 添字 5/5 桁あふれ 6/6
-prove/ok/abc396c 添字 8/8 桁あふれ 3/3
+prove/ok/19_bit_dp 添字 5/5 桁あふれ 5/5
+prove/ok/abc396c 添字 8/8 桁あふれ 4/4
 prove/ok/abc422f 添字 10/10 桁あふれ 1/2
 prove/ok/adt_f_sudoku 添字 8/8
 prove/ok/dsu 添字 7/7
 prove/ok/joi26d 添字 5/5
-prove/ok/knapsack 添字 3/3 桁あふれ 0/1
+prove/ok/knapsack 添字 3/3 桁あふれ 1/2
 prove/ok/ma009_subset 添字 3/3
 prove/ok/ma031_dp 添字 7/7 桁あふれ 0/1
 prove/ok/ma044_bfs 添字 7/7 桁あふれ 1/1
@@ -58,7 +58,7 @@ atcoder/joi2026-practice-e 桁あふれ 1/1
 atcoder/joi2026-yo1a-d 添字 3/3
 atcoder/math-and-algorithm-007 ゼロ除算 2/2 桁あふれ 1/1
 atcoder/math-and-algorithm-009 添字 3/3
-atcoder/math-and-algorithm-030 添字 3/3
+atcoder/math-and-algorithm-030 添字 3/3 桁あふれ 1/1
 atcoder/math-and-algorithm-031 添字 7/7
 atcoder/math-and-algorithm-044 添字 8/8 桁あふれ 1/1
 atcoder/math-and-algorithm-047 添字 10/10

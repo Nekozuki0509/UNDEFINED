@@ -1,0 +1,61 @@
+fn sum(factors: &[u64], limit: u64) -> u64 {
+    (0..limit).filter(|n| factors.any(|f| f != 0 && n % f == 0)).fold(0, |a, b| a +| b)
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no multiples within limit
+    print(sum(&[3, 5], 1));
+    //> 0
+    // one factor has multiples within limit
+    print(sum(&[3, 5], 4));
+    //> 3
+    // more than one multiple within limit
+    print(sum(&[3], 7));
+    //> 9
+    // more than one factor with multiples within limit
+    print(sum(&[3, 5], 10));
+    //> 23
+    // each multiple is only counted once
+    print(sum(&[3, 5], 100));
+    //> 2318
+    // a much larger limit
+    print(sum(&[3, 5], 1000));
+    //> 233168
+    // three factors
+    print(sum(&[7, 13, 17], 20));
+    //> 51
+    // factors not relatively prime
+    print(sum(&[4, 6], 15));
+    //> 30
+    // some pairs of factors relatively prime and some not
+    print(sum(&[5, 6, 8], 150));
+    //> 4419
+    // one factor is a multiple of another
+    print(sum(&[5, 25], 51));
+    //> 275
+}
+fn cases_1() {
+    // much larger factors
+    print(sum(&[43, 47], 10000));
+    //> 2203160
+    // all numbers are multiples of 1
+    print(sum(&[1], 100));
+    //> 4950
+    // no factors means an empty sum
+    print(sum(&[], 10000));
+    //> 0
+    // the only multiple of 0 is 0
+    print(sum(&[0], 1));
+    //> 0
+    // the factor 0 does not affect the sum of multiples of other factors
+    print(sum(&[3, 0], 4));
+    //> 3
+    // solutions using include-exclude must extend to cardinality greater than 3
+    print(sum(&[2, 3, 5, 7, 11], 10000));
+    //> 39614537
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

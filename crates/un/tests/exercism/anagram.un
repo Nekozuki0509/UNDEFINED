@@ -1,0 +1,68 @@
+fn find_anagrams(subject: &str, candidates: &[String]) -> Vec<String> {
+    let low = subject.to_lowercase();
+    candidates.filter(|c| c.to_lowercase() != low && c.to_lowercase().chars().sorted() == low.chars().sorted()).map(|c| c.clone())
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no matches
+    print(find_anagrams("diaper", &["hello", "world", "zombies", "pants"]));
+    //> []
+    // detects two anagrams
+    print(find_anagrams("solemn", &["lemons", "cherry", "melons"]));
+    //> [lemons, melons]
+    // does not detect anagram subsets
+    print(find_anagrams("good", &["dog", "goody"]));
+    //> []
+    // detects anagram
+    print(find_anagrams("listen", &["enlists", "google", "inlets", "banana"]));
+    //> [inlets]
+    // detects three anagrams
+    print(find_anagrams("allergy", &["gallery", "ballerina", "regally", "clergy", "largely", "leading"]));
+    //> [gallery, regally, largely]
+    // detects multiple anagrams with different case
+    print(find_anagrams("nose", &["Eons", "ONES"]));
+    //> [Eons, ONES]
+    // does not detect non-anagrams with identical checksum
+    print(find_anagrams("mass", &["last"]));
+    //> []
+    // detects anagrams case-insensitively
+    print(find_anagrams("Orchestra", &["cashregister", "Carthorse", "radishes"]));
+    //> [Carthorse]
+    // detects anagrams using case-insensitive subject
+    print(find_anagrams("Orchestra", &["cashregister", "carthorse", "radishes"]));
+    //> [carthorse]
+    // detects anagrams using case-insensitive possible matches
+    print(find_anagrams("orchestra", &["cashregister", "Carthorse", "radishes"]));
+    //> [Carthorse]
+}
+fn cases_1() {
+    // does not detect an anagram if the original word is repeated
+    print(find_anagrams("go", &["goGoGO"]));
+    //> []
+    // anagrams must use all letters exactly once
+    print(find_anagrams("tapper", &["patter"]));
+    //> []
+    // words are not anagrams of themselves
+    print(find_anagrams("BANANA", &["BANANA"]));
+    //> []
+    // words are not anagrams of themselves even if letter case is partially different
+    print(find_anagrams("BANANA", &["Banana"]));
+    //> []
+    // words are not anagrams of themselves even if letter case is completely different
+    print(find_anagrams("BANANA", &["banana"]));
+    //> []
+    // words other than themselves can be anagrams
+    print(find_anagrams("LISTEN", &["LISTEN", "Silent"]));
+    //> [Silent]
+    // handles case of greek letters
+    print(find_anagrams("ΑΒΓ", &["ΒΓΑ", "ΒΓΔ", "γβα", "αβγ"]));
+    //> [ΒΓΑ, γβα]
+    // different characters may have the same bytes
+    print(find_anagrams("a⬂", &["€a"]));
+    //> []
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

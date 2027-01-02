@@ -1,0 +1,31 @@
+fn rows(letter: char) -> Vec<String> {
+    let n = (letter as i64) - 65;
+    let size = max(n, 0) *| 2 +| 1;
+    Vec[|y| Vec[|x| {
+        let (dy, dx) = ((y as i64) -| n, (x as i64) -| n);
+        let d = n -| dy.abs();
+        if dx.abs() == d { char::from_u32((65 +| d) as u32 else { 65 }) else { 'A' } } else { ' ' }
+    }; size as usize].join(""); size as usize]
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // Degenerate case with a single 'A' row
+    print(rows('A'));
+    //> [A]
+    // Degenerate case with no row containing 3 distinct groups of spaces
+    print(rows('B'));
+    //> [ A , B B,  A ]
+    // Smallest non-degenerate case with odd diamond side length
+    print(rows('C'));
+    //> [  A  ,  B B , C   C,  B B ,   A  ]
+    // Smallest non-degenerate case with even diamond side length
+    print(rows('D'));
+    //> [   A   ,   B B  ,  C   C , D     D,  C   C ,   B B  ,    A   ]
+    // Largest possible diamond
+    print(rows('Z'));
+    //> [                         A                         ,                         B B                        ,                        C   C                       ,                       D     D                      ,                      E       E                     ,                     F         F                    ,                    G           G                   ,                   H             H                  ,                  I               I                 ,                 J                 J                ,                K                   K               ,               L                     L              ,              M                       M             ,             N                         N            ,            O                           O           ,           P                             P          ,          Q                               Q         ,         R                                 R        ,        S                                   S       ,       T                                     T      ,      U                                       U     ,     V                                         V    ,    W                                           W   ,   X                                             X  ,  Y                                               Y , Z                                                 Z,  Y                                               Y ,   X                                             X  ,    W                                           W   ,     V                                         V    ,      U                                       U     ,       T                                     T      ,        S                                   S       ,         R                                 R        ,          Q                               Q         ,           P                             P          ,            O                           O           ,             N                         N            ,              M                       M             ,               L                     L              ,                K                   K               ,                 J                 J                ,                  I               I                 ,                   H             H                  ,                    G           G                   ,                     F         F                    ,                      E       E                     ,                       D     D                      ,                        C   C                       ,                         B B                        ,                          A                         ]
+}
+fn main() {
+    cases_0();
+}

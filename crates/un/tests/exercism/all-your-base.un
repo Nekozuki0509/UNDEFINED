@@ -1,0 +1,92 @@
+error Bad { }
+
+fn rebase(input_base: i64, digits: &[i64], output_base: i64) -> Vec<i64> {
+    if input_base < 2 || output_base < 2 { fail Bad { }; }
+    let mut n: i64 = 0;
+    for digits |d| {
+        if d < 0 || d >= input_base { fail Bad { }; }
+        n = n * input_base + d else { fail Bad { } };
+    }
+    let mut out: Vec<i64> = Vec[];
+    while n > 0 {
+        out.push(n % output_base);
+        n /= output_base;
+    }
+    if out.is_empty() { Vec[0] } else { out.rev() }
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // single bit one to decimal
+    if rebase(2, &[1], 10) |x| { print(x); } else { print("error"); }
+    //> [1]
+    // binary to single decimal
+    if rebase(2, &[1, 0, 1], 10) |x| { print(x); } else { print("error"); }
+    //> [5]
+    // single decimal to binary
+    if rebase(10, &[5], 2) |x| { print(x); } else { print("error"); }
+    //> [1, 0, 1]
+    // binary to multiple decimal
+    if rebase(2, &[1, 0, 1, 0, 1, 0], 10) |x| { print(x); } else { print("error"); }
+    //> [4, 2]
+    // decimal to binary
+    if rebase(10, &[4, 2], 2) |x| { print(x); } else { print("error"); }
+    //> [1, 0, 1, 0, 1, 0]
+    // trinary to hexadecimal
+    if rebase(3, &[1, 1, 2, 0], 16) |x| { print(x); } else { print("error"); }
+    //> [2, 10]
+    // hexadecimal to trinary
+    if rebase(16, &[2, 10], 3) |x| { print(x); } else { print("error"); }
+    //> [1, 1, 2, 0]
+    // 15-bit integer
+    if rebase(97, &[3, 46, 60], 73) |x| { print(x); } else { print("error"); }
+    //> [6, 10, 45]
+    // empty list
+    if rebase(2, &[], 10) |x| { print(x); } else { print("error"); }
+    //> [0]
+    // single zero
+    if rebase(10, &[0], 2) |x| { print(x); } else { print("error"); }
+    //> [0]
+}
+fn cases_1() {
+    // multiple zeros
+    if rebase(10, &[0, 0, 0], 2) |x| { print(x); } else { print("error"); }
+    //> [0]
+    // leading zeros
+    if rebase(7, &[0, 6, 0], 10) |x| { print(x); } else { print("error"); }
+    //> [4, 2]
+    // input base is one
+    if rebase(1, &[0], 10) |x| { print(x); } else { print("error"); }
+    //> error
+    // input base is zero
+    if rebase(0, &[], 10) |x| { print(x); } else { print("error"); }
+    //> error
+    // input base is negative
+    if rebase(-2, &[1], 10) |x| { print(x); } else { print("error"); }
+    //> error
+    // negative digit
+    if rebase(2, &[1, -1, 1, 0, 1, 0], 10) |x| { print(x); } else { print("error"); }
+    //> error
+    // invalid positive digit
+    if rebase(2, &[1, 2, 1, 0, 1, 0], 10) |x| { print(x); } else { print("error"); }
+    //> error
+    // output base is one
+    if rebase(2, &[1, 0, 1, 0, 1, 0], 1) |x| { print(x); } else { print("error"); }
+    //> error
+    // output base is zero
+    if rebase(10, &[7], 0) |x| { print(x); } else { print("error"); }
+    //> error
+    // output base is negative
+    if rebase(2, &[1], -7) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn cases_2() {
+    // both bases are negative
+    if rebase(-2, &[1], -7) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

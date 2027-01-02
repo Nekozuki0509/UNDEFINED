@@ -1,0 +1,20 @@
+// Exercism の問題を書いて見つけた抜け。直したもの
+fn total(v: &[u8]) -> u64 { v.sum() }
+fn firsts(v: &[String]) -> Vec<char> { v.filter_map(|s| s.chars().first()) }
+fn gcd(a: i64, b: i64) -> i64 { if b == 0 { max(a, 0 -| a) } else { gcd(b, a % b) } }
+fn halve(n: i64, by: i64) -> i64 { if by < 2 { return n; } n / by }
+
+fn main() {
+    // `&[..]` の中の文字列も、String に合わせる
+    print(firsts(&["ab", "c", ""]), total(&[200, 100]));  //> [a, c] 300
+    // 失敗しない関数を渡しても、filter_map や and_then の中の ? は Option の ? にならない
+    print([1, 2, 3].filter_map(|x| if x > 1 { Some(x *| 2) } else { None }), Some(3).and_then(|x| if x > 5 { Some(x) } else { None }));  //> [4, 6] None
+    print(gcd(12, -18), halve(-7, 2), -2.5);  //> 6 -4 -2.5
+    // 空の範囲なら、終わりが型に入らなくてもよい
+    let n: u64 = 0;
+    for 0..n - 1 |i| { print(i); }
+    for -1i64..=1 |d| { print(5u64 + d); }
+    //> 4
+    //> 5
+    //> 6
+}

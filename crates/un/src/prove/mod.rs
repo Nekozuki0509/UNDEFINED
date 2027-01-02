@@ -24,6 +24,7 @@ use spec::{Req, Spec, What};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use value::*;
+pub use value::MAX_STEPS;
 
 /// 何を示すか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

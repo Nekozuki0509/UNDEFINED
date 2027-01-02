@@ -1,0 +1,39 @@
+fn ciphertext(plaintext: &str) -> String {
+    let s = plaintext.to_lowercase().chars().filter(|c| c.is_alphanumeric());
+    if s.is_empty() { return ""; }
+    let mut r = 1;
+    let mut c = 1;
+    while r *| c < s.len { if c > r { r += 1; } else { c += 1; } }
+    Vec[|x| Vec[|y| s.get(y *| c +| x) else { ' ' }; r].join(""); c].join(" ")
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty plaintext results in an empty ciphertext
+    print(ciphertext(""));
+    //> 
+    // normalization results in empty plaintext
+    print(ciphertext("... --- ..."));
+    //> 
+    // Lowercase
+    print(ciphertext("A"));
+    //> a
+    // Remove spaces
+    print(ciphertext("  b "));
+    //> b
+    // Remove punctuation
+    print(ciphertext("@1,%!"));
+    //> 1
+    // 9 character plaintext results in 3 chunks of 3 characters
+    print(ciphertext("This is fun!"));
+    //> tsf hiu isn
+    // 8 character plaintext results in 3 chunks, the last one with a trailing space
+    print(ciphertext("Chill out."));
+    //> clu hlt io 
+    // 54 character plaintext results in 8 chunks, the last two with trailing spaces
+    print(ciphertext("If man was meant to stay on the ground, god would have given us roots."));
+    //> imtgdvs fearwer mayoogo anouuio ntnnlvt wttddes aohghn  sseoau 
+}
+fn main() {
+    cases_0();
+}

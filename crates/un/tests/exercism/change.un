@@ -1,0 +1,67 @@
+error Bad { }
+
+fn find_fewest_coins(coins: &[usize], target: i64) -> Vec<usize> {
+    if target < 0 { fail Bad { }; }
+    let t = target as usize;
+    let mut best: Vec<Option<Vec<usize>>> = Vec[None; t + 1];
+    best[0] = Some(Vec[]);
+    for 1..=t |i| {
+        for coins |c| {
+            if c == 0 || c > i { continue; }
+            if &best[i - c] |v| {
+                let more = if &best[i] |w| { v.len + 1 < w.len } else { true };
+                if more { best[i] = Some(Vec[c] ++ v); }
+            }
+        }
+    }
+    best[t].clone() else { fail Bad { } }
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // change for 1 cent
+    if find_fewest_coins(&[1, 5, 10, 25], 1) |x| { print(x); } else { print("error"); }
+    //> [1]
+    // single coin change
+    if find_fewest_coins(&[1, 5, 10, 25, 100], 25) |x| { print(x); } else { print("error"); }
+    //> [25]
+    // multiple coin change
+    if find_fewest_coins(&[1, 5, 10, 25, 100], 15) |x| { print(x); } else { print("error"); }
+    //> [5, 10]
+    // change with Lilliputian Coins
+    if find_fewest_coins(&[1, 4, 15, 20, 50], 23) |x| { print(x); } else { print("error"); }
+    //> [4, 4, 15]
+    // change with Lower Elbonia Coins
+    if find_fewest_coins(&[1, 5, 10, 21, 25], 63) |x| { print(x); } else { print("error"); }
+    //> [21, 21, 21]
+    // large target values
+    if find_fewest_coins(&[1, 2, 5, 10, 20, 50, 100], 999) |x| { print(x); } else { print("error"); }
+    //> [2, 2, 5, 20, 20, 50, 100, 100, 100, 100, 100, 100, 100, 100, 100]
+    // possible change without unit coins available
+    if find_fewest_coins(&[2, 5, 10, 20, 50], 21) |x| { print(x); } else { print("error"); }
+    //> [2, 2, 2, 5, 10]
+    // another possible change without unit coins available
+    if find_fewest_coins(&[4, 5], 27) |x| { print(x); } else { print("error"); }
+    //> [4, 4, 4, 5, 5, 5]
+    // a greedy approach is not optimal
+    if find_fewest_coins(&[1, 10, 11], 20) |x| { print(x); } else { print("error"); }
+    //> [10, 10]
+    // no coins make 0 change
+    if find_fewest_coins(&[1, 5, 10, 21, 25], 0) |x| { print(x); } else { print("error"); }
+    //> []
+}
+fn cases_1() {
+    // error testing for change smaller than the smallest of coins
+    if find_fewest_coins(&[5, 10], 3) |x| { print(x); } else { print("error"); }
+    //> error
+    // error if no combination can add up to target
+    if find_fewest_coins(&[5, 10], 94) |x| { print(x); } else { print("error"); }
+    //> error
+    // cannot find negative change values
+    if find_fewest_coins(&[1, 2, 5], -5) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

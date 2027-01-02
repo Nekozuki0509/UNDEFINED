@@ -1,0 +1,17 @@
+fn two_fer(name: Option<String>) -> String { "One for {name else { "you" }}, one for me." }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no name given
+    print(two_fer(None));
+    //> One for you, one for me.
+    // a name given
+    print(two_fer(Some("Alice")));
+    //> One for Alice, one for me.
+    // another name given
+    print(two_fer(Some("Bob")));
+    //> One for Bob, one for me.
+}
+fn main() {
+    cases_0();
+}

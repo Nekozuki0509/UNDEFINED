@@ -1,0 +1,45 @@
+fn turn(c: char, base: u8<65..=97>, by: u8) -> char { (((c as u8 else { 0 }) -| base +| by % 26) % 26 + base) as char }
+fn rotate(text: &str, shift_key: u8) -> String {
+    text.chars().map(|c| c match {
+        'a'..='z' => turn(c, 'a' as u8, shift_key),
+        'A'..='Z' => turn(c, 'A' as u8, shift_key),
+        _ => c,
+    }).join("")
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // rotate a by 0, same output as input
+    print(rotate("a", 0));
+    //> a
+    // rotate a by 1
+    print(rotate("a", 1));
+    //> b
+    // rotate a by 26, same output as input
+    print(rotate("a", 26));
+    //> a
+    // rotate m by 13
+    print(rotate("m", 13));
+    //> z
+    // rotate n by 13 with wrap around alphabet
+    print(rotate("n", 13));
+    //> a
+    // rotate capital letters
+    print(rotate("OMG", 5));
+    //> TRL
+    // rotate spaces
+    print(rotate("O M G", 5));
+    //> T R L
+    // rotate numbers
+    print(rotate("Testing 1 2 3 testing", 4));
+    //> Xiwxmrk 1 2 3 xiwxmrk
+    // rotate punctuation
+    print(rotate("Let's eat, Grandma!", 21));
+    //> Gzo'n zvo, Bmviyhv!
+    // rotate all letters
+    print(rotate("The quick brown fox jumps over the lazy dog.", 13));
+    //> Gur dhvpx oebja sbk whzcf bire gur ynml qbt.
+}
+fn main() {
+    cases_0();
+}

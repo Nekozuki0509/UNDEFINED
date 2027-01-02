@@ -1,0 +1,56 @@
+fn worth(c: char) -> u8 {
+    c match {
+        'A' | 'E' | 'I' | 'O' | 'U' | 'L' | 'N' | 'R' | 'S' | 'T' => 1,
+        'D' | 'G' => 2,
+        'B' | 'C' | 'M' | 'P' => 3,
+        'F' | 'H' | 'V' | 'W' | 'Y' => 4,
+        'K' => 5,
+        'J' | 'X' => 8,
+        'Q' | 'Z' => 10,
+        _ => 0,
+    }
+}
+fn score(word: &str) -> u64 { word.to_uppercase().chars().map(worth).sum() }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // lowercase letter
+    print(score("a"));
+    //> 1
+    // uppercase letter
+    print(score("A"));
+    //> 1
+    // valuable letter
+    print(score("f"));
+    //> 4
+    // short word
+    print(score("at"));
+    //> 2
+    // short, valuable word
+    print(score("zoo"));
+    //> 12
+    // medium word
+    print(score("street"));
+    //> 6
+    // medium, valuable word
+    print(score("quirky"));
+    //> 22
+    // long, mixed-case word
+    print(score("OxyphenButazone"));
+    //> 41
+    // english-like word
+    print(score("pinata"));
+    //> 8
+    // empty input
+    print(score(""));
+    //> 0
+}
+fn cases_1() {
+    // entire alphabet available
+    print(score("abcdefghijklmnopqrstuvwxyz"));
+    //> 87
+}
+fn main() {
+    cases_0();
+    cases_1();
+}
