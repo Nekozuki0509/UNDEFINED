@@ -267,9 +267,20 @@ pub struct Attrs {
     pub implicit: bool,
     /// 名前を書かないと受けられない error
     pub critical: bool,
+    /// `@with("ユーザー {id} の保存")`。失敗したときに付ける説明
+    pub with: Option<Expr>,
+    /// `@try(|e| ..)`。全部の `?` に入れる処理
+    pub hook: Option<Hook>,
     /// `@from(Account)` と `@into(Theirs)`。フィールドに付けたときは、相手のフィールドの名前
     pub from: Vec<(String, Span)>,
     pub into: Vec<(String, Span)>,
+}
+
+/// `@try(|e| ..)`。中が `e match { .. }` なら、その腕
+#[derive(Clone, Debug)]
+pub struct Hook {
+    pub span: Span,
+    pub arms: Vec<Arm>,
 }
 
 /// trait の名前と、型の引数
@@ -373,6 +384,8 @@ pub struct File {
     pub allow: Vec<(String, Span)>,
     /// `@file critical(NetError)` なら true、`@file minor(..)` なら false
     pub marks: Vec<(bool, String, Span)>,
+    /// `@file try(|e| ..)`。自分の `@try` が無い関数で使う
+    pub hook: Option<Hook>,
     /// `@file prove_steps(10000)`
     pub steps: Option<usize>,
     pub funcs: Vec<Func>,

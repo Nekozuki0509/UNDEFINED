@@ -118,7 +118,8 @@ impl<'a> Cx<'a> {
             H::Sift(a, arms, errs, _) => {
                 let ((ok, v), (bad, e)) = self.caught(st, a, errs);
                 let mut ends = vec![(ok, v)];
-                self.arms(bad, e, arms, &mut ends);
+                let mut out = vec![];
+                self.arms(bad, e, arms, if errs.hook { &mut out } else { &mut ends });
                 self.merge(st, ends)
             }
             H::Catch(a, c) => {

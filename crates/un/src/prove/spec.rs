@@ -30,7 +30,7 @@ pub struct Req {
     pub what: What,
     pub kind: Kind,
     /// 求めている関数と、その中の場所
-    pub from: (String, Span),
+    pub from: Origin,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {

@@ -70,7 +70,7 @@ fn fail(file: &str, src: &str, e: &[un::diag::Error]) -> ExitCode {
 /// 示せなかった所と、種類ごとの数を表示する。
 fn report(file: &str, src: &str, steps: usize, sites: &[un::prove::Site]) {
     for s in sites.iter().filter(|s| !s.ok) {
-        println!("{}\n", s.error(src, steps).render(file, src).replacen("エラー: ", "", 1));
+        println!("{}\n", s.error(steps).render(file, src).replacen("エラー: ", "", 1));
     }
     let mut kinds: Vec<_> = sites.iter().map(|s| s.kind).collect();
     kinds.sort();

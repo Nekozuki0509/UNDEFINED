@@ -43,6 +43,14 @@ pub fn with_prelude(f: &File) -> File {
     f
 }
 
+/// `a?` のうち、失敗した呼び出しの部分。`load(x)?.save()?` の2つ目なら `save()?` だけ
+fn hop(a: &Expr, hi: u32) -> Span {
+    match &a.k {
+        E::Method(x, ..) => Span { lo: x.span.hi, hi },
+        E::Else(x, _) | E::ElseMatch(x, _) => hop(x, x.span.hi),
+        _ => Span { lo: a.span.lo, hi },
+    }
+}
 /// 大事なエラーを、受ける所の外まで運ぶ
 pub fn warm(h: H, hot: &[usize]) -> H {
     if hot.is_empty() { h } else { H::Hot(b(h), hot.to_vec()) }
@@ -228,7 +236,9 @@ impl Checker {
         let (loops, now, before) = (std::mem::take(&mut self.loops), std::mem::take(&mut self.now), self.uninit.clone());
         let can = (self.can_return, self.can_fail);
         (self.can_return, self.can_fail) = (false, true);
+        let hook = self.hook.take();
         let r = self.scoped(f);
+        self.hook = hook;
         (self.can_return, self.can_fail) = can;
         (self.loops, self.uninit) = (loops, before);
         let fx = std::mem::replace(&mut self.now, now);
@@ -414,8 +424,10 @@ impl Checker {
         if !all.is_empty() {
             self.leaves(span, "?")?;
             self.tries.push((at, true));
+            let hop = hop(a, span.hi);
+            let (h, all) = self.hooked(h, all, hop)?;
             self.now.extend(all);
-            return Ok(val(H::Pass(b(h), at), t));
+            return Ok(val(H::Pass(b(h), hop), t));
         }
         if let Ty::Opt(x) = self.inf.get(&t) {
             if !self.can_return {
@@ -429,6 +441,60 @@ impl Checker {
         }
         self.tries.push((at, false));
         Ok(val(h, t))
+    }
+    /// `?` で伝える前に、`@try` の処理を通す。返すのは、通した後に伝わるエラー
+    fn hooked(&mut self, h: H, all: BTreeSet<usize>, span: Span) -> Res<(H, BTreeSet<usize>)> {
+        let Some((hook, names)) = self.hook.take() else { return Ok((h, all)) };
+        self.hooks.entry(hook.span).and_modify(|h| h.0 = true);
+        // `?` の周りの変数は見えない。見えるのは、関数の引数だけ
+        let scopes = std::mem::replace(&mut self.scopes, vec![names.clone()]);
+        let (loops, before) = (std::mem::take(&mut self.loops), self.uninit.clone());
+        let can_return = std::mem::replace(&mut self.can_return, false);
+        let r = self.hook_arms(&hook, &all, span);
+        (self.scopes, self.loops, self.can_return, self.uninit) = (scopes, loops, can_return, before);
+        self.hook = Some((hook, names));
+        let (rows, errs, out) = r?;
+        // 全部そのまま伝わるなら、引数の関数のエラーなどの区別を残す
+        let out = if out == self.inf.resolve(&all) { all } else { out };
+        Ok((H::Sift(b(h), rows, errs, span), out))
+    }
+    #[allow(clippy::type_complexity)]
+    fn hook_arms(&mut self, hook: &Hook, all: &BTreeSet<usize>, span: Span) -> Res<(Vec<(Option<PatH>, Option<H>, H)>, Errs, BTreeSet<usize>)> {
+        let mut left = self.inf.resolve(all);
+        let (e, mut errs) = self.errs(&left, span);
+        errs.hook = true;
+        let (mut rows, mut out) = (vec![], BTreeSet::new());
+        for a in &hook.arms {
+            let names = a.pat.as_ref().map(|p| self.named_errors(p)).transpose()?.flatten();
+            let hit: BTreeSet<usize> = left.iter().copied().filter(|i| is_open(*i) || names.as_ref().is_none_or(|n| n.contains(&kind(*i)))).collect();
+            if hit.is_empty() {
+                continue;
+            }
+            self.hooks.entry(a.span).and_modify(|h| h.0 = true);
+            let exact = self.named_arms(std::slice::from_ref(a), false)?;
+            let mut ty = None;
+            self.soft = Some(Rc::new(hit.clone()));
+            rows.extend(self.rows(std::slice::from_ref(a), &e, Via::Own, &mut ty, &mut vec![], None)?.0);
+            if ty.is_none() {
+                // ここで別のエラーに変わる。大事なものは、名前を書いたときだけ変えられる
+                if let Some(i) = hit.iter().find(|i| is_crit(**i) && !exact.contains(&kind(**i))) {
+                    let n = self.ts.adts[kind(*i)].name.trim();
+                    return err_help(a.span, format!("{n} は @critical なので、名前を書かずに別のエラーには変えられません"), format!("{n} e => .. の腕を書きます"));
+                }
+            } else {
+                out.extend(&hit);
+            }
+            // この腕で必ず止まるもの
+            let n = self.ts.adts.len();
+            for i in hit {
+                let whole = a.pat.as_ref().is_none_or(|p| matches!(p.k, P::Bind(..) | P::Wild));
+                if a.guard.is_none() && (whole || kind(i) < n && self.missing(&Ty::Adt(kind(i), Rc::default()), &[a.pat.as_ref().unwrap()]).is_none()) {
+                    left.remove(&i);
+                }
+            }
+        }
+        out.extend(left);
+        Ok((rows, errs, out))
     }
     /// 中の失敗を、`message` を持つエラーに変える。
     pub fn or_err(&mut self, h: H, e: usize, span: Span) -> H {
@@ -588,13 +654,14 @@ impl Checker {
         Ok(out)
     }
     /// 一度も起きないエラーを書いた `@file critical(..)` など
-    pub fn useless_marks(&self) -> Vec<Span> {
+    pub fn useless_marks(&self) -> Vec<(Span, &'static str)> {
         let hit = |i: usize| {
             let mut kinds = BTreeSet::new();
             self.kinds_of(i, &mut kinds);
             !kinds.is_disjoint(&self.seen)
         };
-        self.marks.iter().filter(|m| !hit(m.0)).map(|m| m.1).collect()
+        let marks = self.marks.iter().filter(|m| !hit(m.0)).map(|m| (m.1, "このエラーは一度も起きない"));
+        marks.chain(self.hooks.iter().filter(|h| !h.1.0).map(|h| (*h.0, h.1.1))).collect()
     }
     /// 今わかっているエラーだけを見ると間違いだが、読み直すと変わるかもしれないもの
     pub fn later(&mut self, r: Res<()>) -> Res<()> {
@@ -666,7 +733,7 @@ impl Checker {
             }
         };
         let ty = self.id(&e, span);
-        (e, Errs { cases, ty, any: false })
+        (e, Errs { cases, ty, any: false, hook: false })
     }
     /// `a else match { .. }` と `a else |e| { .. }`。受けきれなかった種類は、外側が受ける
     pub fn else_match(&mut self, a: &Expr, arms: &[Arm], span: Span, want: Option<&Ty>) -> Res<R> {
@@ -726,8 +793,9 @@ impl Checker {
             OnFail::Pass(s) => {
                 self.leaves(*s, "?")?;
                 self.seen.insert(INPUT);
-                self.now.insert(self.level(INPUT, None));
-                Ok((H::Pass(b(h), *s), unit()))
+                let (h, all) = self.hooked(h, BTreeSet::from([self.level(INPUT, None)]), span.to(*s))?;
+                self.now.extend(all);
+                Ok((H::Pass(b(h), span.to(*s)), unit()))
             }
             OnFail::Bind(p, body) => {
                 self.raise(BTreeSet::from([INPUT]), "read", span);

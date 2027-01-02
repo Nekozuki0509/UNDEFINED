@@ -23,7 +23,7 @@ pub fn load(src: &str) -> diag::Res<hir::Program> {
 pub fn compile(src: &str) -> Result<Vec<lint::Warning>, Vec<diag::Error>> {
     let p = load(src).map_err(|e| vec![*e])?;
     let r = prove::prove(&p);
-    let errors = prove::errors(src, &p, &r);
+    let errors = prove::errors(&p, &r);
     if errors.is_empty() { Ok(lint::warnings(src, &p, &r)) } else { Err(errors) }
 }
 

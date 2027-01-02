@@ -92,6 +92,10 @@ print([1u64, 2].map(|x| x +| 1) else { Vec[] });  //! [needless]: 中で失敗�
 error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print([1u8, 5].map(f) else { Vec[] }, [1u8].map(|x| f(x)?) else { Vec[] }); }  //!
 error A { } fn g(f: fn(u8) -> u8 fails _) -> u8 { f(1) else { 0 } } fn main() { print(g(|x| if x > 3 { fail A { } } else { x })); }  //!
 print([1u8].map(|x| x?));  //! [needless]: 失敗することが無いので、この ? は要りません
-@file critical(A); error A { } fn main() { print(1); let _ = A { }; }  //! [needless]: このエラーは一度も起きないので、この指定は要りません
+@file critical(A); error A { } fn main() { print(1); let _ = A { }; }  //! [needless]: このエラーは一度も起きないので、これは要りません
 @critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail @minor A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 1 }); }  //!
 @file minor(A); @critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 0 }); }  //!
+error A { } @try(|e| print(e)) fn f() -> u8 { 1 } fn main() { print(f()); }  //! [needless]: 通る ? が無いので、これは要りません
+error A { } error B { } fn g(x: u8) -> u8 { if x > 3 { fail A { }; } x } @try(|e| e match { B _ => print(1), else => { } }) fn f(x: u8) -> u8 { g(x)? } fn main() { print(f(1) else { 1 }, f(5) else { 2 }); }  //! [needless]: このエラーはどの ? にも来ないので
+@with("x") fn f() -> u8 { 1 } fn main() { print(f()); }  //! [needless]: この関数は失敗しないので
+error A { } fn g(x: u8) -> u8 { if x > 3 { fail A { }; } x } @with("{n} の処理") fn f(n: u8, x: u8) -> u8 { g(x)? } fn main() { print(f(1, 2) else { 1 }, f(5, 5) else { 2 }); }  //!

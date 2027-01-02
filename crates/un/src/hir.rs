@@ -46,7 +46,7 @@ pub enum H {
     /// 中で失敗したら、代わりを使う
     /// 最後は `else { .. }` の位置。コンパイラが作ったものなら空
     Else(Box<H>, Box<H>, Span),
-    /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは `?` の位置
+    /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは、失敗した呼び出しの位置
     Pass(Box<H>, Span),
     /// エラーの値を作って、この関数を抜ける (`fail`)
     /// 最後は、大事かどうか。投げ直しただけなら `None`。受け方は検査で決まるので、実行時には照合にだけ使う
@@ -137,6 +137,8 @@ pub struct Errs {
     pub ty: TyId,
     /// 名前を書かずに、全部を受けるか。照合用
     pub any: bool,
+    /// `@try` の処理か。腕が終わったら、同じエラーをそのまま外へ伝える
+    pub hook: bool,
 }
 
 /// 変数から始まる場所。`a[i].0` なら `a` に `[i]` と `.0` が続く。
@@ -288,6 +290,8 @@ pub struct FuncH {
     pub ret: Ty,
     /// 本体の初めにある、引数の条件を調べる所の数
     pub pre: usize,
+    /// `@with` の説明。引数は、呼ばれたときの値を使う
+    pub with: Option<H>,
 }
 
 /// 型の中身。証明に使う
@@ -349,8 +353,8 @@ pub struct Program {
     pub dropped: Vec<Span>,
     /// 失敗しないのに付いている `?`
     pub tries: Vec<Span>,
-    /// 一度も起きないエラーを書いた `@file critical(..)` と `@file minor(..)`
-    pub marks: Vec<Span>,
+    /// 効き目の無い `@file critical(..)` や `@try` などと、その理由
+    pub marks: Vec<(Span, &'static str)>,
     /// 失敗するかもしれない呼び出し
     pub throwing: HashSet<Span>,
     pub sups: Vec<Suppress>,

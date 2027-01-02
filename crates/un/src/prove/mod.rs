@@ -60,6 +60,29 @@ impl Kind {
     }
 }
 
+/// 条件を求めている関数の名前と、その中の場所
+#[derive(Clone, Debug)]
+pub struct Origin {
+    pub name: String,
+    pub at: Span,
+    /// そこへ着くまでの呼び出し。`at` に近いものが先
+    pub via: Vec<Span>,
+}
+/// 同じ所なら、どの道から来ても同じ条件
+impl PartialEq for Origin {
+    fn eq(&self, o: &Origin) -> bool {
+        self.name == o.name && self.at == o.at
+    }
+}
+impl Origin {
+    fn through(mut self, call: Span) -> Origin {
+        if self.via.len() < 8 && !self.via.contains(&call) {
+            self.via.push(call);
+        }
+        self
+    }
+}
+
 /// 示す所の1つ。
 #[derive(Clone, Debug)]
 pub struct Site {
@@ -69,7 +92,7 @@ pub struct Site {
     /// 示せなかったとき、足りない条件。変数の名前で書けるときだけ
     pub need: Option<String>,
     /// 呼び出しなら、条件を求めている関数の名前と、その中の場所
-    pub from: Option<(String, Span)>,
+    pub from: Option<Origin>,
     /// 調べた結果。`Tired` なら、条件が足りないのではなく、調べきれなかった
     pub answer: Answer,
 }
@@ -80,7 +103,7 @@ type Seen = HashMap<*const H, HashSet<cycle::Cand>>;
 
 impl Site {
     /// 示せなかったことを伝える文。
-    pub fn error(&self, src: &str, steps: usize) -> Error {
+    pub fn error(&self, steps: usize) -> Error {
         let (msg, fix) = match self.kind {
             Kind::Index => ("添字が範囲の中だと示せません", "v[i] else { .. } で受けるか、前に assert(i < v.len); と書きます"),
             Kind::Zero => ("割る数が 0 でないと示せません", "前に if や assert(x != 0); で確かめます"),
@@ -100,14 +123,16 @@ impl Site {
             _ => {}
         }
         help.extend(self.need.as_ref().map(|n| format!("足りないこと: {n}")));
+        let mut from = vec![];
         match &self.from {
-            Some((f, at)) => {
-                let line = src[..at.lo as usize].matches('\n').count() + 1;
-                help.push(format!("{f} の中で使う: {} ({line}行目)", &src[at.lo as usize..at.hi as usize]));
+            Some(f) => {
+                from.extend(f.via.iter().rev().map(|s| (String::new(), *s)));
+                from.push((String::new(), f.at));
+                from[0].0 = format!("{} の中で要ります:", f.name);
             }
             None => help.push(fix.into()),
         }
-        Error { span: self.span, msg: msg.into(), help: Some(help.join("\n    ")), via: vec![], why: None }
+        Error { span: self.span, msg: msg.into(), help: Some(help.join("\n    ")).filter(|h| !h.is_empty()), via: vec![], why: None, from }
     }
 }
 
@@ -139,12 +164,12 @@ enum Mark {
     Hold(Span),
 }
 /// 示せなかった所を、エラーにする。
-pub fn errors(src: &str, p: &Program, r: &Report) -> Vec<Error> {
+pub fn errors(p: &Program, r: &Report) -> Vec<Error> {
     if p.allow_panic {
         return vec![];
     }
-    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、unreachable() と書きます".into()), via: vec![], why: None });
-    r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).chain(fails).collect()
+    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、unreachable() と書きます".into()), via: vec![], why: None, from: vec![] });
+    r.sites.iter().filter(|s| !s.ok).map(|s| s.error(p.steps)).chain(fails).collect()
 }
 
 /// プログラム全体を調べる。
@@ -336,7 +361,7 @@ fn wish<'a>(cx: &dyn Fn(usize) -> Cx<'a>, f: usize, sites: &Sites, alone: bool) 
         }
         let solved = |s: &&Site| ok(s);
         if let Some(s) = left.iter().find(|s| solved(s)) {
-            let from = s.from.clone().unwrap_or((name, s.span));
+            let from = s.from.clone().map_or(Origin { name, at: s.span, via: vec![] }, |f| f.through(s.span));
             out.push(Req { what: What::Cand(w, text), kind: s.kind, from });
             left.retain(|s| !solved(s));
         }
@@ -457,7 +482,7 @@ impl<'a> Cx<'a> {
         self.check_for(st, kind, span, goal, None);
     }
     /// `why` は、呼び出しのときに、条件を求めている所と、条件の説明
-    fn check_for(&mut self, st: &mut St, kind: Kind, span: Span, goal: solve::F, why: Option<(&(String, Span), Option<String>)>) {
+    fn check_for(&mut self, st: &mut St, kind: Kind, span: Span, goal: solve::F, why: Option<(&Origin, Option<String>)>) {
         if self.report && !st.dead && (goal != solve::F::True || why.is_some()) {
             let a = solve::prove_each(&self.at, &st.known.list(), std::slice::from_ref(&goal))[0];
             let ok = a == Answer::Yes;
@@ -469,7 +494,7 @@ impl<'a> Cx<'a> {
                 };
                 for g in parts {
                     if let Some(what) = self.lift(st, &g) {
-                        let r = Req { what, kind, from: from.clone().unwrap_or((self.f.name.clone(), span)) };
+                        let r = Req { what, kind, from: from.clone().map_or_else(|| Origin { name: self.f.name.clone(), at: span, via: vec![] }, |f: Origin| f.through(span)) };
                         if !self.wants.contains(&r) {
                             self.wants.push(r);
                         }
