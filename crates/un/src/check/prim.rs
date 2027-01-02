@@ -18,6 +18,9 @@ pub struct Prim {
     consts: Vec<Const>,
 }
 
+/// 標準ライブラリの `impl` の、trait の代わり
+const STD: usize = usize::MAX;
+
 /// `pat` の `Param` を埋めて `t` にできるか。まだ決まっていない型には、何でも当てはまる
 fn fit(pat: &Ty, t: &Ty, a: &mut [Option<Ty>]) -> bool {
     let mut all = |v: &[(&Ty, &Ty)]| v.iter().all(|(p, t)| fit(p, t, a));
@@ -55,6 +58,17 @@ impl Checker {
         }
         if let Ty::Param(_) = target {
             return err_help(*span, "どの型にも付ける impl は書けません", "型を1つずつ書きます");
+        }
+        // 標準ライブラリのもの
+        if im.tr.0.is_empty() {
+            self.self_ty = Some(target.clone());
+            let mut p = Prim { tr: STD, target: target.clone(), tps, bounds, methods: vec![], statics: vec![], consts: vec![] };
+            for g in &im.funcs {
+                let id = self.add_fn(g, Some(target.clone()), None, false)?;
+                p.methods.push((g.name.clone(), STD, id));
+            }
+            self.prims.push(p);
+            return Ok(());
         }
         let tr = self.trait_ref(&im.tr, false)?;
         let own = |t: &Ty| t.any(&|t| matches!(t, Ty::Adt(i, _) | Ty::Dyn(i, _) if *i > fail::ORDER));
@@ -117,10 +131,16 @@ impl Checker {
         (self.prims.iter().enumerate())
             .filter_map(|(k, p)| {
                 let mut a = vec![None; p.tps.len()];
-                if !fit(&p.target, &t, &mut a) {
+                // 標準ライブラリの Vec のメソッドは、ほかの並びからも呼べる
+                let t = match &t {
+                    Ty::Arr(x) | Ty::Slice(x) | Ty::Deque(x) if p.tr == STD => &Ty::Vec(x.clone()),
+                    t => t,
+                };
+                if !fit(&p.target, t, &mut a) {
                     return None;
                 }
-                let a: Vec<Ty> = a.into_iter().map(|t| t.expect("対象の型に全部出てくる")).collect();
+                // 中の型がまだ決まっていなければ、合うとは言えない
+                let a: Vec<Ty> = a.into_iter().collect::<Option<_>>()?;
                 let ok = p.bounds.iter().zip(&a).all(|(b, t)| matches!(t, Ty::Var(_)) || b.has.iter().all(|k| self.has_trait_in(t, *k, seen)));
                 ok.then_some((k, a))
             })
@@ -147,7 +167,7 @@ impl Checker {
         out
     }
     fn trait_named(&self, k: usize, n: &str) -> bool {
-        matches!(self.ts.names.get(n), Some(Named::Trait(j)) if self.ts.bases[k] == *j)
+        k != STD && matches!(self.ts.names.get(n), Some(Named::Trait(j)) if self.ts.bases[k] == *j)
     }
     /// 組み込みの型のメソッドを、足した trait から探す。無ければ `None`。
     /// 同じ名前のものが最初からあれば、そちらを使う
@@ -163,7 +183,10 @@ impl Checker {
             }
             return Ok(None);
         }
-        if sel.is_none() && !m.contains("::") {
+        // 標準ライブラリのものは、最初からあるメソッドと同じ
+        if sel.is_none() && v.iter().any(|x| self.prims[x.0].tr == STD) {
+            v.retain(|x| self.prims[x.0].tr == STD);
+        } else if sel.is_none() && !m.contains("::") {
             let built_in = self.attempt(|c| {
                 let r = match c.shared_method(a, t, m, args, span)? {
                     Some(r) => r,
@@ -200,7 +223,10 @@ impl Checker {
             }
             (r, _) => r,
         };
-        self.inf.unify(t, &target);
+        match (self.inf.get(t), &target) {
+            (Ty::Arr(x) | Ty::Slice(x) | Ty::Deque(x), Ty::Vec(y)) => self.inf.unify(&x, y),
+            _ => self.inf.unify(t, &target),
+        };
         let targs = self.fn_args(f, targs, ts, span)?;
         let (ps, ret) = self.sig_of(f, &targs);
         let (pre, me) = self.receiver(r, f, m, span)?;

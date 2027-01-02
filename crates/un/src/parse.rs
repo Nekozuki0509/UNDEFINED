@@ -239,6 +239,14 @@ impl Parser<'_> {
                 f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs });
             } else if self.eat("impl") {
                 let tps = self.tparams()?;
+                // 標準ライブラリだけは、trait なしで `impl Vec<T> { .. }` と書く
+                if lo.lo >= expand::std_at(self.src) {
+                    let t = self.ty1()?;
+                    let TyK::Name(n, a) = t.k else { unreachable!() };
+                    let m = self.members(Kind::Impl)?;
+                    f.impls.push(Impl { tps, tr: (String::new(), t.span, vec![]), implicit: false, target: (n, t.span, a), consts: vec![], funcs: m.funcs });
+                    continue;
+                }
                 let tr = self.trait_ref()?;
                 self.convert_attrs(&attrs, false, tr.0 == "From")?;
                 if !self.eat("for") {
@@ -598,7 +606,7 @@ impl Parser<'_> {
                     _ => false,
                 }
             }
-            if let Some(e) = v.iter().find_map(|p| if let StrPart::Expr(e) = p { Some(e).filter(|e| !plain(e)) } else { None }) {
+            if let Some(e) = v.iter().find_map(|p| if let StrPart::Expr(e, _) = p { Some(e).filter(|e| !plain(e)) } else { None }) {
                 return err(e.span, "@with の { } に書けるのは、引数とそのフィールドだけです");
             }
         } else if let Some(e) = &attrs.with {
@@ -1255,11 +1263,21 @@ impl Parser<'_> {
                         Piece::Code(r) => {
                             let mut p = Parser { src: self.src, t: lex_range(self.src, r)?, i: 0, no_pipe: false, sups: vec![] };
                             let e = p.expr()?;
+                            let mut spec = None;
+                            if p.eat(":") {
+                                // `{x:>8.2}`
+                                let at = Span { lo: p.prev().hi, hi: r.hi };
+                                spec = crate::builtin::Spec::parse(&self.src[at.lo as usize..at.hi as usize]);
+                                if spec.is_none() {
+                                    return err_help(at, "この表示の指定は読めません", "{x:.2} (小数の桁)、{x:>8} (右に寄せる)、{x:05} (0で埋める)、{x:x} (16進) のように書きます");
+                                }
+                                p.i = p.t.len() - 1;
+                            }
                             if *p.peek() != T::Eof {
                                 return err(p.span(), "{ } の中に書けるのは、式1つだけです");
                             }
                             self.sups.extend(p.sups);
-                            StrPart::Expr(e)
+                            StrPart::Expr(e, spec)
                         }
                     });
                 }

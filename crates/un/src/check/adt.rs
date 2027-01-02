@@ -532,10 +532,16 @@ impl Checker {
         if let (Ty::DynT(_), true) = (t, mentions_self(&self.ts.fns[f].decl)) {
             return err(span, format!("{name} は Self を使うので、dyn からは呼べません"));
         }
+        if let (Ty::DynT(_), true) = (t, self.ts.fns[f].own > 0) {
+            return err(span, format!("{name} は型の引数を取るので、dyn からは呼べません"));
+        }
         let targs = self.fn_args(f, owner_of(self, f), ts, span)?;
         // `T has Show` の T なら、trait の中の Self は T のこと
         let (ps, ret) = match (t, self.ts.fns[f].owner) {
-            (Ty::Param(_), None) => self.sig_as(f, t)?,
+            (Ty::Param(_), None) => {
+                let own = targs[targs.len() - self.ts.fns[f].own..].to_vec();
+                self.sig_own(f, t, &own)?
+            }
             _ => self.sig_of(f, &targs),
         };
         let (pre, me) = self.receiver(r, f, name, span)?;
@@ -620,8 +626,10 @@ impl Checker {
             }
             let id = v[if v.len() == 1 { 0 } else { self.choose_strict(&v, ts, args, f, span)? }].id;
             self.remember(span, id);
-            let (ps, r) = self.sig_as(id, &t)?;
-            self.args_for(id, &[], &ps, None, args, span)?;
+            let targs = self.fn_args(id, vec![], ts, span)?;
+            let own = targs[targs.len() - self.ts.fns[id].own..].to_vec();
+            let (ps, r) = self.sig_own(id, &t, &own)?;
+            self.args_for(id, &targs, &ps, None, args, span)?;
             self.may_fail(id, span);
             return Ok(Some(val(unit_h(), r)));
         }
@@ -648,7 +656,7 @@ impl Checker {
         };
         let v: Vec<Cand> = v.into_iter().map(|id| Cand { id, owner: self.ts.fns[id].owner.and_then(|o| self.lift(i, &a, o)).unwrap_or_default(), me: None }).collect();
         // T::create() だったなら、選んであった trait の関数を使う
-        let id = match self.recall(span).filter(|_| self.tps.iter().any(|t| t.name == q)) {
+        let id = match self.recall(span).filter(|_| v.len() > 1 && self.tps.iter().any(|t| t.name == q)) {
             Some(of) => {
                 let want = self.sig_as(of, &Ty::Adt(i, a.clone()))?;
                 let same = v.iter().find(|c| self.sig_of(c.id, &c.owner) == want);

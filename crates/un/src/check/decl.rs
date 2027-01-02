@@ -298,6 +298,9 @@ impl Checker {
         }
         self.leave();
         for im in &f.impls {
+            if im.tr.0.is_empty() {
+                continue;
+            }
             if !matches!(self.ts.names.get(&im.tr.0), Some(Named::Trait(_))) {
                 return err(im.tr.1, format!("{} という trait はありません", im.tr.0));
             }
@@ -528,9 +531,6 @@ impl Checker {
             if !matches!(g.alt, Some(k) if k > 0) && (out.methods.iter().any(|m| m.0 == g.name) || out.statics.iter().any(|m| m.0 == g.name)) {
                 return err(g.span, format!("{} は2回定義されています", g.name));
             }
-            if !g.tps.is_empty() {
-                return err(g.span, "trait の関数に、型の引数はまだ付けられません");
-            }
             if g.body.is_some() && mentions_self(g) {
                 return err_help(g.span, "Self を受け取ったり返したりする関数には、まだ既定の本体を書けません", "本体を消して、実装する側で書きます");
             }
@@ -650,8 +650,12 @@ impl Checker {
         // 足りないものを、trait の既定の本体で埋める
         for &k in new.difference(&inherited) {
             for (n, of) in self.ts.traits[k].statics.clone() {
-                let want = self.sig_as(of, &me)?;
-                if !self.ts.adts[i].statics.get(&n).is_some_and(|v| v.iter().any(|f| self.sigs[*f] == want)) {
+                let mine = self.ts.adts[i].statics.get(&n).cloned().unwrap_or_default();
+                let mut found = false;
+                for f in mine {
+                    found |= self.sig_like(of, &me, f)? == self.sigs[f];
+                }
+                if !found {
                     return err(t.span, format!("{} に、{} の {n} がありません", t.name, self.inf.traits[k]));
                 }
             }
@@ -742,7 +746,7 @@ impl Checker {
         // 呼び分けるものが並んでいるときは、引数の型が同じものだけが相手になる
         let mut same = vec![];
         for (s, f) in &to {
-            if self.sig_as(*f, &me)?.0 == self.sigs[id].0 {
+            if self.sig_like(*f, &me, id)?.0 == self.sigs[id].0 {
                 same.push((*s, *f));
             }
         }
@@ -769,7 +773,9 @@ impl Checker {
             if self.ts.fns[of].decl.attrs.final_ {
                 return err(g.span, format!("{} は @final なので、上書きできません", g.name));
             }
-            if self.ts.fns[of].own > 0 || !g.tps.is_empty() {
+            // trait のものは、どれを呼ぶかが型を調べるときに決まる
+            let of_trait = self.ts.fns[of].owner.is_none() && !p.is_some_and(|p| self.ts.adts[p].vt.contains_key(&sel));
+            if !of_trait && (self.ts.fns[of].own > 0 || !g.tps.is_empty()) {
                 return err(g.span, "型の引数を持つメソッドは、上書きできません");
             }
             self.same_sig(id, of, &me)?;
@@ -787,7 +793,7 @@ impl Checker {
     /// 候補のうち、引数の型が同じもの。1つしか候補が無ければ、それを返して、違いは後で知らせる
     fn same_params(&mut self, id: usize, cands: &[usize], me: &Ty) -> Res<Option<usize>> {
         for (k, of) in cands.iter().enumerate() {
-            if self.sig_as(*of, me)?.0 == self.sigs[id].0 {
+            if self.sig_like(*of, me, id)?.0 == self.sigs[id].0 {
                 return Ok(Some(k));
             }
         }
@@ -797,7 +803,11 @@ impl Checker {
     pub fn same_sig(&mut self, id: usize, of: usize, me: &Ty) -> Res<()> {
         let mine = self.ts.fns[id].decl.clone();
         // 元が trait でも親でも、`Self` は自分の型に読み替えて比べる
-        let want = self.sig_as(of, me)?;
+        let want = self.sig_like(of, me, id)?;
+        let conds = |f: &FnInfo| f.bounds[f.tps.len() - f.own..].iter().map(|b| (b.has.clone(), b.one_of.clone(), b.sup.is_some())).collect::<Vec<_>>();
+        if conds(&self.ts.fns[of]) != conds(&self.ts.fns[id]) {
+            return err_help(mine.span, format!("{} の型の引数が、元と違います", mine.name), "数と、has などの条件を、元と同じにします");
+        }
         if want != self.sigs[id] {
             let show = |c: &Self, (p, r): &(Vec<Ty>, Ty)| format!("({}) -> {}", p.iter().map(|t| c.show(t)).collect::<Vec<_>>().join(", "), c.show(r));
             let msg = format!("{} の型が、元と違います", mine.name);
@@ -815,11 +825,23 @@ impl Checker {
     }
     /// `Self` を `me` と読み替えたときの、引数と戻り値の型。
     pub fn sig_as(&mut self, of: usize, me: &Ty) -> Res<(Vec<Ty>, Ty)> {
+        self.sig_own(of, me, &[])
+    }
+    /// 実装した関数 `id` と比べるための、元の関数の型。関数自身の型の引数は、`id` のものに読み替える
+    fn sig_like(&mut self, of: usize, me: &Ty, id: usize) -> Res<(Vec<Ty>, Ty)> {
+        let f = &self.ts.fns[id];
+        let own: Vec<Ty> = (f.tps.len() - f.own..f.tps.len()).map(Ty::Param).collect();
+        self.sig_own(of, me, &own)
+    }
+    /// `own` は、関数自身の型の引数
+    pub fn sig_own(&mut self, of: usize, me: &Ty, own: &[Ty]) -> Res<(Vec<Ty>, Ty)> {
         let info = self.ts.fns[of].clone();
-        let args = match (info.owner, me) {
+        let mut args = match (info.owner, me) {
             (Some(o), Ty::Adt(i, a) | Ty::Dyn(i, a)) => self.lift(*i, a, o).unwrap_or_default(),
             _ => info.fixed.clone(),
         };
+        args.extend(own.iter().cloned());
+        args.resize(info.tps.len().max(args.len()), Ty::Never);
         let old = self.set_env(info.tps.clone(), args);
         let r = self.sig(&info.decl, &Some(me.clone()));
         self.restore_env(old);

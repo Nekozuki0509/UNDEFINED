@@ -139,7 +139,7 @@ impl Checker {
             let r = self.attempt(|s| {
                 let targs = s.fn_args(c.id, c.owner.clone(), ts, span)?;
                 let (ps, _) = match &c.me {
-                    Some(t) if info.owner.is_none() => s.sig_as(c.id, t)?,
+                    Some(t) if info.owner.is_none() => s.sig_own(c.id, t, &targs[targs.len() - info.own..])?,
                     _ => s.sig_of(c.id, &targs),
                 };
                 s.args_for(c.id, &targs, &ps, (skip > 0).then(unit_h), args, span)?;

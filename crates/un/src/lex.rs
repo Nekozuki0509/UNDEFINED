@@ -76,7 +76,12 @@ impl Lexer<'_> {
     fn next(&mut self) -> Res<Option<Tok>> {
         loop {
             self.take_while(char::is_whitespace);
-            if !self.rest().starts_with("//") {
+            if self.rest().starts_with("/*") {
+                self.comment()?;
+                continue;
+            }
+            // 1行目の `#!/usr/bin/env un`
+            if !self.rest().starts_with("//") && !(self.i == 0 && self.rest().starts_with("#!")) {
                 break;
             }
             self.take_while(|c| c != '\n');
@@ -115,11 +120,31 @@ impl Lexer<'_> {
         Ok(Some(Tok { t, span: self.span(lo) }))
     }
 
+    /// `/* .. */`。入れ子にもできる
+    fn comment(&mut self) -> Res<()> {
+        let (lo, mut depth) = (self.i, 0);
+        loop {
+            if self.rest().starts_with("/*") {
+                depth += 1;
+                self.i += 2;
+            } else if self.rest().starts_with("*/") {
+                depth -= 1;
+                self.i += 2;
+                if depth == 0 {
+                    return Ok(());
+                }
+            } else {
+                let Some(c) = self.peek() else { return err(Span { lo: lo as u32, hi: lo as u32 + 2 }, "/* が閉じていません") };
+                self.i += c.len_utf8();
+            }
+        }
+    }
     fn number(&mut self) -> Res<T> {
         let lo = self.i;
         let radix = match self.rest().get(..2) {
             Some("0x") => 16,
             Some("0b") => 2,
+            Some("0o") => 8,
             _ => 10,
         };
         if radix != 10 {
@@ -139,7 +164,13 @@ impl Lexer<'_> {
         if it.next() == Some('.') && it.next().is_some_and(|c| c.is_ascii_digit()) && !after_dot {
             self.i += 1;
             digits = format!("{digits}.{}", self.take_while(|c| c == '_' || c.is_ascii_digit()).replace('_', ""));
+            digits += &self.exponent();
+            self.rest().starts_with("f64").then(|| self.i += 3);
             return Ok(T::Float(digits.parse().unwrap()));
+        }
+        let exp = if after_dot { String::new() } else { self.exponent() };
+        if !exp.is_empty() {
+            return Ok(T::Float((digits + &exp).parse().unwrap()));
         }
         let suffix = self.take_while(|c| c.is_alphanumeric()).to_string();
         if suffix == "f64" {
@@ -151,6 +182,19 @@ impl Lexer<'_> {
         }
     }
 
+    /// `1e-3` の `e-3`。無ければ空
+    fn exponent(&mut self) -> String {
+        let r = self.rest();
+        let Some(s) = r.strip_prefix(['e', 'E']) else { return String::new() };
+        let sign = s.starts_with(['+', '-']) as usize;
+        let n = s[sign..].chars().take_while(char::is_ascii_digit).count();
+        if n == 0 {
+            return String::new();
+        }
+        let out = r[..1 + sign + n].to_string();
+        self.i += out.len();
+        out
+    }
     fn char(&mut self, lo: usize) -> Res<char> {
         let Some(c) = self.peek() else { return err(self.span(lo), "閉じていません") };
         self.i += c.len_utf8();
@@ -165,6 +209,17 @@ impl Lexer<'_> {
             'r' => '\r',
             '0' => '\0',
             '\\' | '"' | '\'' => c,
+            'u' if self.peek() == Some('{') => {
+                let at = self.i - 2;
+                self.i += 1;
+                let n = self.take_while(|c| c.is_ascii_hexdigit()).to_string();
+                let close = self.peek() == Some('}');
+                self.i += close as usize;
+                let Some(c) = u32::from_str_radix(&n, 16).ok().and_then(char::from_u32).filter(|_| close) else {
+                    return err_help(self.span(at), "この番号の文字はありません", "\\u{3042} のように、16進で書きます");
+                };
+                c
+            }
             _ => return err(self.span(self.i - c.len_utf8() - 1), format!("\\{c} という書き方はありません")),
         })
     }

@@ -1,0 +1,221 @@
+// 標準ライブラリのうち、この言語で書けるもの。使った関数だけが、プログラムの後ろに付く。
+// どの関数も、引数の型に書いた条件だけで、失敗しないことを示せる。
+
+impl<T> Vec<T> {
+    /// 長さが0か
+    fn is_empty(&self) -> bool { self.len == 0 }
+    /// 番号を付ける
+    fn enumerate(&self) -> Vec<(usize, T)> {
+        let mut out = Vec[];
+        for (0.., self) |i, x| { out.push((i, x.clone())); }
+        out
+    }
+    /// 2つを組にする。短いほうに合わせる
+    fn zip<U>(&self, other: &[U]) -> Vec<(T, U)> {
+        let mut out = Vec[];
+        for (self, other) |x, y| { out.push((x.clone(), y.clone())); }
+        out
+    }
+    /// 初めの n 個
+    fn take(&self, n: usize) -> Vec<T> {
+        let mut out = Vec[];
+        for (0..n, self) |_, x| { out.push(x.clone()); }
+        out
+    }
+    /// 初めの n 個を除いた残り
+    fn skip(&self, n: usize) -> Vec<T> {
+        let mut out = Vec[];
+        for (0.., self) |i, x| { if i >= n { out.push(x.clone()); } }
+        out
+    }
+    /// 条件が成り立つ間
+    fn take_while(&self, test: fn(&T) -> bool) -> Vec<T> {
+        let mut out = Vec[];
+        for self |x| {
+            if !test(&x)? { break; }
+            out.push(x.clone());
+        }
+        out
+    }
+    /// 条件が成り立つ間を除いた残り
+    fn skip_while(&self, test: fn(&T) -> bool) -> Vec<T> {
+        let mut out = Vec[];
+        let mut on = false;
+        for self |x| {
+            if !on && !test(&x)? { on = true; }
+            if on { out.push(x.clone()); }
+        }
+        out
+    }
+    /// n 個ずつに分ける。最後は短いことがある
+    fn chunks(&self, n: usize<1..=18446744073709551615>) -> Vec<Vec<T>> {
+        let mut out = Vec[];
+        let mut now = Vec[];
+        for self |x| {
+            now.push(x.clone());
+            if now.len >= n {
+                out.push(now.clone());
+                now = Vec[];
+            }
+        }
+        if now.len > 0 { out.push(now); }
+        out
+    }
+    /// 続いた n 個を、1つずつずらしながら全部
+    fn windows(&self, n: usize<1..=18446744073709551615>) -> Vec<Vec<T>> {
+        let mut out = Vec[];
+        let mut now: Deque<T> = Deque[];
+        for self |x| {
+            now.push(x.clone());
+            if now.len > n { now.pop_front(); }
+            if now.len == n {
+                let mut w = Vec[];
+                for &now |y| { w.push(y.clone()); }
+                out.push(w);
+            }
+        }
+        out
+    }
+    /// 条件に合う最初のもの
+    fn find(&self, test: fn(&T) -> bool) -> Option<T> {
+        for self |x| { if test(&x)? { return Some(x.clone()); } }
+        None
+    }
+    /// 取り出せたものだけを並べる
+    fn filter_map<U>(&self, f: fn(&T) -> Option<U>) -> Vec<U> {
+        let mut out = Vec[];
+        for self |x| { if f(&x)? |y| { out.push(y); } }
+        out
+    }
+    /// 作った並びを全部つなげる
+    fn flat_map<U>(&self, f: fn(&T) -> Vec<U>) -> Vec<U> {
+        let mut out = Vec[];
+        for self |x| { for f(&x)? |y| { out.push(y); } }
+        out
+    }
+    /// 条件に合うものと、合わないもの
+    fn partition(&self, test: fn(&T) -> bool) -> (Vec<T>, Vec<T>) {
+        let mut yes = Vec[];
+        let mut no = Vec[];
+        for self |x| { if test(&x)? { yes.push(x.clone()); } else { no.push(x.clone()); } }
+        (yes, no)
+    }
+    /// 鍵が一番小さいもの。同じなら前のもの
+    fn min_by_key<K has Ord>(&self, key: fn(&T) -> K) -> Option<T> {
+        let mut best: Option<(K, T)> = None;
+        for self |x| {
+            let k = key(&x)?;
+            if &best |(b, _)| { if k >= b { continue; } }
+            best = Some((k, x.clone()));
+        }
+        if best |(_, x)| { Some(x) } else { None }
+    }
+    /// 鍵が一番大きいもの。同じなら後のもの
+    fn max_by_key<K has Ord>(&self, key: fn(&T) -> K) -> Option<T> {
+        let mut best: Option<(K, T)> = None;
+        for self |x| {
+            let k = key(&x)?;
+            if &best |(b, _)| { if k < b { continue; } }
+            best = Some((k, x.clone()));
+        }
+        if best |(_, x)| { Some(x) } else { None }
+    }
+    /// 左から2つずつまとめる。空なら None
+    fn reduce(&self, f: fn(T, T) -> T) -> Option<T> {
+        let mut out: Option<T> = None;
+        for self |x| {
+            out = if out |a| { Some(f(a, x.clone())?) } else { Some(x.clone()) };
+        }
+        out
+    }
+    /// 並べ替えたものを、新しく作る
+    fn sorted_by(&self, cmp: fn(&T, &T) -> Ordering) -> Vec<T> {
+        let mut runs: Deque<Vec<T>> = Deque[];
+        for self |x| { runs.push(Vec[x.clone()]); }
+        // 前から2つずつ混ぜて、後ろに置く。1周ごとに半分になる
+        loop {
+            let a = runs.pop_front() else { return Vec[] };
+            if runs.len == 0 { return a; }
+            let mut next: Deque<Vec<T>> = Deque[];
+            let mut left = a;
+            loop {
+                let b = runs.pop_front() else { next.push(left); break };
+                let mut out = Vec[];
+                let mut j = 0;
+                for left |x| {
+                    while j < b.len && cmp(&b[j], &x)? == Ordering::Less {
+                        out.push(b[j].clone());
+                        j += 1;
+                    }
+                    out.push(x);
+                }
+                while j < b.len {
+                    out.push(b[j].clone());
+                    j += 1;
+                }
+                next.push(out);
+                left = runs.pop_front() else { break };
+            }
+            runs = next;
+        }
+    }
+}
+
+impl<T has Ord> Vec<T> {
+    /// 小さい順に並べたものを、新しく作る
+    fn sorted(&self) -> Vec<T> {
+        let mut out = self.clone();
+        out.sort();
+        out
+    }
+}
+
+impl<T has Hash> Vec<T> {
+    /// 鍵ごとに分ける。鍵は出てきた順
+    fn unique(&self) -> Vec<T> {
+        let mut seen: Set<T> = Set[];
+        let mut out = Vec[];
+        for self |x| { if seen.insert(x.clone()) { out.push(x.clone()); } }
+        out
+    }
+}
+
+impl<T> Vec<Vec<T>> {
+    /// 中の並びを全部つなげる
+    fn flatten(&self) -> Vec<T> {
+        let mut out = Vec[];
+        for self |v| { for v |x| { out.push(x.clone()); } }
+        out
+    }
+}
+
+impl<T> Option<T> {
+    fn is_some(&self) -> bool { self is Some(_) }
+    fn is_none(&self) -> bool { self is None }
+    /// 中身があれば変える
+    fn map<U>(self, f: fn(T) -> U) -> Option<U> { if self |x| { Some(f(x)?) } else { None } }
+    /// 中身があれば、続けて探す
+    fn and_then<U>(self, f: fn(T) -> Option<U>) -> Option<U> { if self |x| { f(x)? } else { None } }
+}
+
+impl<T has Hash> Set<T> {
+    fn union(&self, other: &Set<T>) -> Set<T> {
+        let mut out = self.clone();
+        for other |x| { out.insert(x.clone()); }
+        out
+    }
+    fn intersection(&self, other: &Set<T>) -> Set<T> {
+        let mut out: Set<T> = Set[];
+        for self |x| { if other.contains(x) { out.insert(x.clone()); } }
+        out
+    }
+    fn difference(&self, other: &Set<T>) -> Set<T> {
+        let mut out: Set<T> = Set[];
+        for self |x| { if !other.contains(x) { out.insert(x.clone()); } }
+        out
+    }
+    fn is_subset(&self, other: &Set<T>) -> bool {
+        for self |x| { if !other.contains(x) { return false; } }
+        true
+    }
+}

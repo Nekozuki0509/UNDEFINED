@@ -158,3 +158,12 @@ trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl Show for u8
 trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl<T> H for T { fn h(&self) -> u64 { 1 } } fn main() { }  //! どの型にも付ける impl は書けません
 trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } fn g<T has H>(x: T) { } fn main() { g(3u8); }  //! impl H for u8 { .. } を書きます
 trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl<T has H> H for Vec<T> { fn h(&self) -> u64 { 1 } } fn main() { Vec[1u8].h(); }  //! Vec<u8> に h というメソッドはありません
+fn main() { print("{5:.2}"); }  //! 小数の桁数は f64 に使います
+fn main() { print("{1.5:x}"); }  //! 16進などの表示は整数に使います
+fn main() { print("{5:zz}"); }  //! この表示の指定は読めません
+fn main() { print("\u{110000}"); }  //! この番号の文字はありません
+fn main() { print(300 as char); }  //! char::from_u32(n) を使うと
+/* /* */ fn main() { }  //! /* が閉じていません
+trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U has Ord>(&self, o: U) -> U { o } } fn main() { }  //! f の型の引数が、元と違います
+trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U>(&self, o: U) -> U { o } } fn main() { let l = L { }; let z: &dyn Z = &l; z.f(1); }  //! dyn からは呼べません
+fn main() { let v = Vec[1, 2]; print(v.sorted_by(|a, b| 3)); }  //! Ordering が必要ですが

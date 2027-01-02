@@ -2,14 +2,14 @@ use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
 
 const USAGE: &str = "使い方:
-  un run <ファイル>     実行する
+  un run <ファイル> [引数]  実行する。引数は args() で受け取れる
   un check <ファイル>   実行せずに、型などを検査する
   un prove <ファイル>   範囲外や桁あふれが起きないことを、どこまで示せるか調べる
   un expand <ファイル>  @read などを展開した後のソースを見る";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [cmd, file] = &args[..] else {
+    let [cmd, file, rest @ ..] = &args[..] else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -17,6 +17,11 @@ fn main() -> ExitCode {
         eprintln!("{cmd} というコマンドはありません\n{USAGE}");
         return ExitCode::from(2);
     }
+    if cmd != "run" && !rest.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    un::builtin::ARGS.get_or_init(|| rest.to_vec());
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -30,7 +35,7 @@ fn main() -> ExitCode {
             Err(e) => return fail(file, &src, &[*e]),
         };
         if cmd == "expand" {
-            print!("{}", x.text);
+            print!("{}", &x.text[..x.std_at as usize]);
             return ExitCode::SUCCESS;
         }
         return match un::load(&x.text) {

@@ -25,6 +25,8 @@ cargo test --release
 - 自作の型でも使える構文。`has Index<usize, T>` を付けて `index` を書けば `b[i]` と読める。ほかに `b[i] = x` (`IndexSet`)、`for it |x|` (`Iter`)、`B[1, 2]` (`FromList`)、`B["a": 1]` (`FromPairs`)、`<` と並べ替え (`Ord` の `cmp`。書かなければフィールドの順)、表示 (`Show` の `show`。書かなければ `名前 { .. }`)、`+ - * / % ++ & | ^ << >> !`、`+% +|` など、それぞれの `+=` の形
 - 組み込みの型にも、自分の trait を足せる (`impl Hello for u8 { .. }`、`impl<T has Hello> Hello for Vec<T> { .. }`)。`if x |v|` `?` `else` は、`has Unwrap<T>` を付けた型でも使える
 - `print` `min` `max` は、値として渡せる (`v.fold(0, max)`)。同じ名前の関数を自分で書けば、そちらが使われる
+- 文字列・文字・小数・並びの関数: `replace` `split_whitespace` `to_uppercase` `sin` `zip` `chunks` `sorted_by` など。並びのものは [`std.un`](crates/un/src/std.un) に、この言語で書いてある
+- 表示の指定: `{x:.2}` `{x:>8}` `{x:05}` `{x:x}`
 - 変数やフィールドの型に範囲を書く (`let mut n: usize<0..5> = 1;`)。`mut` なら、入れるたびに調べる
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
@@ -100,6 +102,7 @@ const DEBUG: bool = false;
 | `check/inst.rs` | 型の引数ごとに、関数と型を作る |
 | `check/func.rs` | 関数の値、`Map`、`Set` |
 | `check/fail.rs` | エラー。`fail` と `?` を読んで、関数がどのエラーで失敗するかを集める |
+| `builtin.rs` / `std.un` | 最初からあるメソッド。`std.un` は、使った関数だけをプログラムの後ろに付ける |
 | `check/prim.rs` | 組み込みの型に足した trait |
 | `check/useful.rs` | `match` の来ない腕を見つける |
 | `lint.rs` | 警告を集め、`@suppress` で消したものを除く |
@@ -109,7 +112,7 @@ const DEBUG: bool = false;
 
 ## 進み具合
 
-**次にやること: 4-7「関数や型を書き換える印を、自分で作る」**
+**今ここ: 4-7「外の一覧やテスト集と比べて、抜けを埋める」**
 
 | 段階 | できるようになること | 状態 |
 |---|---|---|
@@ -146,29 +149,29 @@ const DEBUG: bool = false;
   - [x] 組み込みの型に trait を足す: `impl Hello for u8 { .. }` ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
   - [x] `if x |v|`、`?`、`else` を、自作の型でも使う ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
   - [x] `print` `min` `max` を、ふつうの関数と同じように扱う: 値として渡す、自分で書き直す ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
-- [ ] **4-7 関数や型を書き換える印を、自分で作る** ← 次はここ
+- [ ] **4-7 外の一覧やテスト集と比べて、抜けを埋める** ← 今ここ
+  - [x] PLDB の機能一覧 174 項目を、ある・まだ・入れないに分ける: [docs/features.md](docs/features.md) ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
+  - [x] 文字列や並びの関数、`0o17` `1e3` `/* */`、表示の桁数、コマンドの引数 ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
+  - [ ] Exercism の共通問題を書いて、答えを自動で比べる
+- [ ] **4-8 関数や型を書き換える印を、自分で作る**
   - [ ] コンパイル中に型を調べる: フィールドの名前と型、付いている trait
   - [ ] `struct` などを受け取って、メソッドを足す: `@json struct User { .. }`
   - [ ] 関数を受け取って、前後に処理を足す: `@timer fn work() { .. }`
   - [ ] 似た `impl` を並べる: `comptime for [u8, u16] |T| { .. }`
   - [ ] `@try` と `@with` をこの機能で作り直し、言語から外す
-- [ ] **4-8 名前と見た目を整える**
+- [ ] **4-9 名前と見た目を整える**
   - [ ] 何も書かなければ、そのモジュールの中だけで見える。パッケージの中に見せるのは `pkg`
   - [ ] コンソールに出る文を、全部英語にする
   - [ ] コマンドを `liq`、拡張子を `.lqt` に変える (今は `un` と `.un`)
-- [ ] **4-9 警告を増やす** (一覧は [#25](https://github.com/Nekozuki0509/Liquet/issues/25))
+- [ ] **4-10 警告を増やす** (一覧は [#25](https://github.com/Nekozuki0509/Liquet/issues/25))
   - [ ] 同じものを2回書いた: `x = x`、`if` と `else` の中身が同じ
   - [ ] 使っていないフィールド、`enum` の値、型の引数
   - [ ] 条件が変わらないループ、必ず1周で終わるループ、空の範囲
   - [ ] 重複したキーやパターン、要らない `as` や `== true`
-- [ ] **4-10 証明を強くし、後片付けを足す**
+- [ ] **4-11 証明を強くし、後片付けを足す**
   - [ ] 渡した `|i| v[i]` を、実際に渡される `i` の範囲だけで示す
   - [ ] trait の関数の戻り値の範囲を、今ある実装全部から決める
   - [ ] `defer`: 関数や `{ }` を抜けるときに、必ず動く処理
-- [ ] **4-11 外のテスト集で、抜けを調べて埋める** (いつやるかは未定)
-  - [ ] Exercism の共通問題 143 問 (入力と答えの組 2332 件) を書いて、答えを自動で比べる
-  - [ ] PLDB の機能一覧 (174 項目) と比べて、入れるもの・入れないもの・まだのものに分ける
-  - [ ] もう見つかっているもの: `0o17` `1e3` `/* */` `"\u{3042}"`、`replace` `find` `to_upper` `zip`、コマンドの引数
 
 ### 段階5: 借用と、使い忘れを防ぐ型
 
@@ -223,7 +226,8 @@ const DEBUG: bool = false;
 - [ ] 足りない引数を自動で渡す `@implicit` (#5)
 - [ ] 途中で値を返していく `yield`
 - [ ] `++` でつなげたビットを、逆に分ける
-- [ ] 表示の桁数、配列のパターンなど、ほかの言語にある機能 ([#25](https://github.com/Nekozuki0509/Liquet/issues/25))
+- [ ] 小数を正確に計算する `@exact`、分数の `Ratio`、必要な桁まで後から計算する `Real`
+- [ ] 配列のパターンなど、ほかの言語にある機能 ([#25](https://github.com/Nekozuki0509/Liquet/issues/25))
 
 <details>
 <summary>終わった段階1〜3の中身</summary>
