@@ -128,6 +128,8 @@ pub enum E {
     Block(Block),
     /// `e else { .. }`
     Else(Box<Expr>, Block),
+    /// `f() else match { NotFound e => .. }`。`else |e| { .. }` もこの形にする
+    ElseMatch(Box<Expr>, Vec<Arm>),
     /// `e as T`。最後が true なら、ビットをそのまま読み替える `as%`
     As(Box<Expr>, TyExpr, bool),
     Is(Box<Expr>, Pat),

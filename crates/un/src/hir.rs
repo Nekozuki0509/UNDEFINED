@@ -52,6 +52,10 @@ pub enum H {
     Fail(Box<H>, Span),
     /// 中で失敗したら、`message` を持つエラーにする。番号は `Program::objs`
     OrErr(Box<H>, usize, Span),
+    /// エラーが起きたら、腕で受ける。どの腕にも合わなければ、そのまま外へ
+    Sift(Box<H>, Vec<(Option<PatH>, Option<H>, H)>, Errs, Span),
+    /// 関数に渡すもの。ここで計算が失敗しても、呼び出しに付けた `else` では受けない
+    Arg(Box<H>),
     /// うまくいけば `Ok`、エラーが起きれば `Err` の値にする
     Catch(Box<H>, Catch),
     /// 人が書いた条件。いつも同じ結果になるなら警告する
@@ -118,9 +122,14 @@ pub struct Catch {
     /// `Ok` と `Err` の作り方
     pub ok: usize,
     pub err: usize,
+    pub errs: Errs,
+}
+/// 受けるエラー
+#[derive(Debug)]
+pub struct Errs {
     /// エラーの種類が2つ以上なら、種類ごとの、値の番号と union の包み
     pub cases: Vec<(usize, usize)>,
-    /// `Err` の中身の型
+    /// 全体の型
     pub ty: TyId,
 }
 
@@ -368,7 +377,7 @@ impl H {
                 f(z);
             }
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
-            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);
@@ -401,7 +410,7 @@ impl H {
                 p.kids(f);
             }
             H::If(a, t, e) | H::While(a, t, e, _) | H::IfBind(a, _, _, t, e) | H::WhileBind(a, _, _, t, e, _) => [a, t, e].into_iter().for_each(|h| f(h)),
-            H::Match(s, arms, _) => {
+            H::Match(s, arms, _) | H::Sift(s, arms, ..) => {
                 f(s);
                 for (_, g, h) in arms {
                     g.iter().for_each(&mut *f);
@@ -420,7 +429,7 @@ impl H {
         match self {
             H::Hof(_, _, p, ..) | H::SortKey(_, p, _) | H::Bind(p, _) | H::Is(_, p) | H::IfBind(_, _, p, ..) | H::WhileBind(_, _, p, ..) | H::For(_, p, ..) => vec![p],
             H::Fold(_, _, p, q, ..) => vec![p, q],
-            H::Match(_, arms, _) => arms.iter().filter_map(|a| a.0.as_ref()).collect(),
+            H::Match(_, arms, _) | H::Sift(_, arms, ..) => arms.iter().filter_map(|a| a.0.as_ref()).collect(),
             _ => vec![],
         }
     }

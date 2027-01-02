@@ -318,6 +318,36 @@ fn here() -> usize {
 }
 
 impl Vm<'_> {
+    /// 呼び出しに付けた `else` では受けない所
+    fn sealed(&mut self, h: &H) -> R {
+        match self.eval(h) {
+            Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            r => r,
+        }
+    }
+    /// 中身が1つの値を作る
+    fn make(&self, k: usize, v: Value) -> Value {
+        Value::Obj(self.p.objs[k].as_ref().expect("作り方").0.clone(), Rc::new(vec![v]))
+    }
+    /// エラーの値を、受ける側の型に合わせる
+    fn as_err(&self, errs: &Errs, v: &Value) -> Value {
+        let Value::Obj(con, _) = v else { unreachable!("エラーの値") };
+        let case = errs.cases.iter().find(|x| x.0 == con.id).map(|x| x.1);
+        case.map_or(v.clone(), |k| self.make(k, v.clone()))
+    }
+    /// 最初に合う腕を実行する。無ければ `None`
+    fn arms(&mut self, arms: &[(Option<PatH>, Option<H>, H)], v: Value) -> Option<R> {
+        for (p, g, h) in arms {
+            if p.as_ref().is_none_or(|p| self.bind(p, &v)) {
+                match g.as_ref().map(|g| self.eval(g)) {
+                    Some(Err(e)) => return Some(Err(e)),
+                    Some(Ok(x)) if !x.bool() => {}
+                    _ => return Some(self.eval(h)),
+                }
+            }
+        }
+        None
+    }
     fn call(&mut self, f: usize, args: Vec<Value>, span: Span) -> R {
         let fun = &self.p.funcs[f];
         if self.top.abs_diff(here()) > self.limit {
@@ -607,7 +637,21 @@ impl Vm<'_> {
                 Err(Ctl::Throw(e)) => return Err(Ctl::Out(e)),
                 r => r?,
             },
-            H::Fail(a, span) => return Err(Ctl::Out(Box::new((self.eval(a)?, *span)))),
+            H::Fail(a, span) => {
+                let v = match self.eval(a)? {
+                    Value::Obj(c, f) if matches!(c.shape, Shape::Case) => f[0].clone(),
+                    v => v,
+                };
+                return Err(Ctl::Out(Box::new((v, *span))));
+            }
+            H::Arg(a) => self.sealed(a)?,
+            H::Sift(a, arms, errs, _) => match self.eval(a) {
+                Err(Ctl::Throw(e)) => {
+                    let v = self.as_err(errs, &e.0);
+                    return self.arms(arms, v).unwrap_or(Err(Ctl::Throw(e)));
+                }
+                r => r?,
+            },
             H::OrErr(a, k, _) => match self.eval(a) {
                 Err(Ctl::Fail(e)) => {
                     let con = self.p.objs[*k].as_ref().expect("作り方").0.clone();
@@ -616,14 +660,12 @@ impl Vm<'_> {
                 r => r?,
             },
             H::Catch(a, c) => {
-                let make = |k: usize, v| Value::Obj(self.p.objs[k].as_ref().expect("作り方").0.clone(), Rc::new(vec![v]));
                 match self.eval(a) {
-                    Err(Ctl::Throw(e)) => {
-                        let Value::Obj(con, _) = &e.0 else { unreachable!("エラーの値") };
-                        let case = c.cases.iter().find(|x| x.0 == con.id).map(|x| x.1);
-                        make(c.err, case.map_or(e.0.clone(), |k| make(k, e.0.clone())))
+                    Err(Ctl::Throw(e)) => self.make(c.err, self.as_err(&c.errs, &e.0)),
+                    r => {
+                        let v = r?;
+                        self.make(c.ok, v)
                     }
-                    r => make(c.ok, r?),
                 }
             }
             H::Cond(a, span) => {
@@ -672,7 +714,7 @@ impl Vm<'_> {
             H::MutMethod(m, p, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
                 for h in v {
-                    a.push(self.eval(h)?);
+                    a.push(self.sealed(h)?);
                 }
                 self.with_mut(p, |x| mut_method(*m, x, a, *span))??
             }
@@ -729,18 +771,7 @@ impl Vm<'_> {
             }
             H::Match(s, arms, _) => {
                 let v = self.eval(s)?;
-                for (p, g, h) in arms {
-                    if p.as_ref().is_none_or(|p| self.bind(p, &v)) {
-                        let ok = match g {
-                            Some(g) => self.eval(g)?.bool(),
-                            None => true,
-                        };
-                        if ok {
-                            return self.eval(h);
-                        }
-                    }
-                }
-                unreachable!("match を全部すり抜けた")
+                return self.arms(arms, v).expect("match を全部すり抜けた");
             }
             H::While(c, body, e, id) => {
                 while self.eval(c)?.bool() {
@@ -1003,8 +1034,9 @@ impl Vm<'_> {
             }
             H::Method(m, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
-                for h in v {
-                    a.push(self.eval(h)?);
+                let inside = !matches!(m, M::Slice | M::Cat);
+                for (i, h) in v.iter().enumerate() {
+                    a.push(if i > 0 && inside { self.sealed(h)? } else { self.eval(h)? });
                 }
                 self.method(*m, a, *span)?
             }
@@ -1221,7 +1253,10 @@ impl Vm<'_> {
                 };
                 match v {
                     Some(v) => v,
-                    None => return fail(span, format!("{:?} を {name} として読めません", x.s())),
+                    None => {
+                        let text = format!("{:?} を {name} として読めません", x.s());
+                        return Err(Ctl::Throw(Box::new((self.make(a[1].int() as usize, Value::str(&text)), span))));
+                    }
                 }
             }
             M::Contains => match &x {

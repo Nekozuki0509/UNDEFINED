@@ -28,6 +28,20 @@ fn show(id: u64) {
         Err(NetError e) => print("通信", e.code),
     }
 }
+// 一部だけ受けて、残りは ? で伝える
+fn greet(id: u64) -> String {
+    name_of(id) else match {
+        NotFound e => "{e.id} はいない",
+        Timeout _ => "また後で",
+    }?
+}
+// 受けたエラーを、そのまま投げ直せる
+fn again(id: u64) -> String {
+    name_of(id) else match {
+        NetError e if e.code == 500 => "サーバーの故障",
+        else |e| => fail e,
+    }
+}
 // Option の ? は、None を返して抜ける
 fn first(v: &[&str]) -> Option<u64> {
     let s = v.first()?;
@@ -39,6 +53,8 @@ fn even(n: u64) -> bool {
     if n == 0 { true } else { odd(n - 1)? }
 }
 fn odd(n: u64) -> bool { if n == 0 { false } else { even(n - 1)? } }
+
+fn twice(x: u64) -> u64 { if x > 50 { fail NetError { code: x }; } x * 2 }
 
 // 失敗する前の書き換えは残る
 fn count(x: &mut u64, ng: bool) -> u64 {
@@ -56,10 +72,18 @@ fn main() {
     print(u.name);  //> 客
     let v = name_of(2) else |e| { print(e); "x" };  //> NotFound { query: find, id: 2 }
     print(v);  //> x
+    // 種類ごとに受ける。うまくいったときの値は、そのまま使われる
+    for [1u64, 2, 7, 9] |i| { print(greet(i) else { "伝わった" }); }  //> 太郎
+    //> 2 はいない
+    //> 伝わった
+    //> また後で
     if load(1) |u| { print(u.id); } else |e| { print(e); }  //> 1
     print(first(&["12"]), first(&[]));  //> Some(12) None
     print("ab".parse<u8>() else |e| { print(e.message); 0 });  //> "ab" を u8 として読めません
     //> 0
+    print(again(7)?, again(1)?, again(2) else |e| { "{e}" });  //> サーバーの故障 太郎 NotFound { query: find, id: 2 }
+    // 受けるのは、一番外側の呼び出しの分だけ。引数の中は、そこで受ける
+    print(twice(twice(3) else { 0 }) else { 1 }, twice(twice(3)?)?);  //> 12 12
     print(even(4)?, odd(25) else { true });  //> true true
     let mut x = 0;
     print(count(&mut x, true) else { 0 }, x);  //> 0 5

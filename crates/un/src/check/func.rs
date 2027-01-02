@@ -20,7 +20,7 @@ impl Checker {
         let caps = std::mem::take(&mut self.caps);
         let loops = std::mem::take(&mut self.loops);
         let can_return = std::mem::replace(&mut self.can_return, true);
-        let (catch, closed) = (self.catch.take(), std::mem::replace(&mut self.closed, true));
+        let closed = std::mem::replace(&mut self.closed, true);
         let ret = std::mem::replace(&mut self.ret, wr.clone());
         let uninit = self.uninit.clone();
         let (params, h) = self.scoped(|c| {
@@ -39,7 +39,7 @@ impl Checker {
         let used = std::mem::replace(&mut self.caps, caps);
         (self.loops, self.can_return, self.ret, self.uninit) = (loops, can_return, ret, uninit);
         self.outer = outer;
-        (self.catch, self.closed) = (catch, closed);
+        self.closed = closed;
         // 入れ子のクロージャが使った、さらに外の変数
         self.caps.extend(used.iter().filter(|i| **i < outer));
         self.ins.lambdas.push(Lambda { caps: used.into_iter().collect(), nums: self.rts.iter().copied().filter(|i| *i < start).collect(), params, slots: self.vars.len(), body: h });

@@ -19,7 +19,7 @@ cargo test --release
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
-- エラー (`error NotFound { id: u64 }`、`fail`、`f()?`、`else |e| { .. }`、`match { Ok(..) => .., Err(..) => .. }`)。関数がどのエラーで失敗するかは推論する
+- エラー (`error NotFound { id: u64 }`、`fail`、`f()?`、`else { .. }`、`else |e| { .. }`、`else match { .. }`、`match { Ok(..) => .., Err(..) => .. }`)。関数がどのエラーで失敗するかは推論する
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、

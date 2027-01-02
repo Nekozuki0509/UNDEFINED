@@ -49,3 +49,8 @@ trait T { fn f(&self) -> u8; } error A { } struct S has T { @override fn f(&self
 fn main() { let x = Some(3)?; }  //! Option に ? を使えるのは
 read { n: u8 };  //! 入力が合わないかもしれません
 let x = 3 else |e| { 4 };  //! 失敗することが無いので
+error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(f(1)) else { 0 }); }  //! f は失敗するかもしれません (A)
+error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(1) + f(2) else { 0 }); }  //! f は失敗するかもしれません (A)
+error A { } error B { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } fail B { } } fn main() { print(f(1) else match { A _ => 1 }); }  //! f は失敗するかもしれません (B)
+error A { } error B { } fn f(x: u8) -> u8 { fail B { } } fn main() { print(f(1) else match { A _ => 1 }?); }  //! B の値が A になることはありません
+error A { } fn f(x: u8) -> u8 { fail A { } } fn main() { print(f(1) else match { A _ => 1, else => 2 }); }  //! この腕には来ません

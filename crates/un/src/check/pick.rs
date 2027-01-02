@@ -31,7 +31,6 @@ struct Snap {
     outer: usize,
     pending: usize,
     now: BTreeSet<usize>,
-    catch: Option<BTreeSet<usize>>,
     tries: usize,
 }
 
@@ -54,7 +53,6 @@ impl Checker {
             outer: self.outer,
             pending: self.pending.len(),
             now: self.now.clone(),
-            catch: self.catch.clone(),
             tries: self.tries.len(),
         };
         self.trying += 1;
@@ -73,7 +71,7 @@ impl Checker {
         (self.tps, self.targs) = s.env;
         self.pending.truncate(s.pending);
         self.tries.truncate(s.tries);
-        (self.now, self.catch) = (s.now, s.catch);
+        self.now = s.now;
         (self.ret, self.can_return, self.outer) = (s.ret, s.can_return, s.outer);
         r
     }
@@ -212,7 +210,7 @@ impl Checker {
             if let E::Spread(_) = a.k {
                 return err(a.span, format!("... で展開できるのは、可変長引数の所だけです。{} は違います", names[k].0));
             }
-            out[k] = Some(self.to(a, &ps[k])?);
+            out[k] = Some(sealed(self.to(a, &ps[k])?));
         }
         for a in named {
             let E::Named(x, e) = &a.k else { unreachable!() };
@@ -220,7 +218,7 @@ impl Checker {
             if out[k].is_some() {
                 return err(a.span, format!("{x} を2回渡しています"));
             }
-            out[k] = Some(self.to(e, &ps[k])?);
+            out[k] = Some(sealed(self.to(e, &ps[k])?));
         }
         // 既定値は、self と前の引数を使える。使う既定値までの引数を変数に入れてから、まとめて渡す
         let last = (0..fixed).rev().find(|k| out[*k].is_none()).filter(|k| k + skip > 0);
@@ -253,7 +251,7 @@ impl Checker {
             }
         }
         if d.many && out[fixed].is_none() {
-            out[fixed] = Some(self.many(&pos[fixed.min(pos.len())..], &ps[fixed], span)?);
+            out[fixed] = Some(sealed(self.many(&pos[fixed.min(pos.len())..], &ps[fixed], span)?));
         }
         let mut hs: Vec<H> = me.into_iter().chain(out.into_iter().map(Option::unwrap)).collect();
         if !binds.is_empty() {

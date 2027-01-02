@@ -577,7 +577,7 @@ impl Checker {
         if ps.len() != args.len() {
             return err(span, format!("{name} の引数は {} 個ですが、{} 個渡しています", ps.len(), args.len()));
         }
-        args.iter().zip(ps).map(|(a, t)| self.to(a, t)).collect()
+        args.iter().zip(ps).map(|(a, t)| Ok(sealed(self.to(a, t)?))).collect()
     }
     /// `User::new` の `User`。型の引数の名前なら、その中身
     fn path_ty(&mut self, q: &str, span: Span) -> Res<Option<Ty>> {
@@ -713,6 +713,10 @@ impl Checker {
         }
         Ok(w)
     }
+    /// エラーの `t` は、`w` の子か。エラーは、親が `@sealed` でなくても、親の名前で受けられる
+    fn under(&self, t: &Ty, w: &Ty) -> bool {
+        matches!((t, w), (Ty::Adt(c, _), Ty::Adt(p, _)) if c != p && self.ts.adts[*c].is_error && self.is_child(*c, *p)) || (matches!(t, Ty::Adt(..)) && self.sub(t, w))
+    }
     /// 型の名前で当てるパターン。
     pub fn ty_pat(&mut self, p: &Pat, te: &TyExpr, inner: &Pat, t: &Ty, refutable: bool, via: Via) -> Res<PatH> {
         let w = self.child_ty(te, t)?;
@@ -723,7 +727,7 @@ impl Checker {
         if let Ty::Union(ms) = t {
             only()?;
             // 親の名前なら、その子を全部受ける
-            let kids: Vec<Ty> = ms.iter().filter(|m| self.sub(m, &w)).cloned().collect();
+            let kids: Vec<Ty> = ms.iter().filter(|m| self.under(m, &w)).cloned().collect();
             if !kids.is_empty() {
                 let q = self.pat_via(inner, &w, refutable, via)?;
                 return Ok(PatH::Obj(kids.iter().map(|m| self.case(m)).collect(), vec![(0, q)]));
@@ -733,6 +737,9 @@ impl Checker {
             };
             let q = self.ty_pat(p, te, inner, &m, true, via)?;
             return Ok(PatH::Obj(vec![self.case(&m)], vec![(0, q)]));
+        }
+        if self.under(t, &w) {
+            return self.pat_via(inner, &w, refutable, via);
         }
         if let (Ty::Adt(c, _), true) = (&w, self.sub(&w, t)) {
             only()?;

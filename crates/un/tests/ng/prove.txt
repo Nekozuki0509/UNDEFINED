@@ -12,3 +12,5 @@ let x = 300.5 as u8; print(x);  //! 結果が型に収まると示せません
 fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { read { k: usize }?; print(pick(&Vec[1u64], k)); }  //! pick の中で使う: v[i] (1行目)
 fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(f: fn(&Vec<u64>, usize) -> u64, k: usize) { print(f(&Vec[1u64], k)); } fn main() { ap(pick, 5); }  //! pick の中で使う: v[i] (1行目)
 let n = 3; assert(n > 5);  //! この assert は、必ず失敗します
+fn f(x: u8) -> u8 { x } fn main() { read { i: usize }?; let v = [1u8, 2]; print(f(v[i]) else { 0 }); }  //! 添字が範囲の中だと示せません
+read { i: usize }?; let v = [1u8, 2]; print(min(v[i], 1) else { 0 });  //! 添字が範囲の中だと示せません

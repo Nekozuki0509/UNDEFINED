@@ -93,4 +93,6 @@ fn main() { let mut a = 3u8; a -|= 5; print(a); let mut b = 200u8; b *|= 2; prin
 @sealed struct R { n: u64 } struct W : R { k: usize = 5 } fn main() { let v: Vec<R> = Vec[W { n: 1 }]; let a = [0; 3]; for &v |r| { if r |W w| { print(a[w.k]); } } }
 error A { } fn f(m: &mut usize) -> u8 { m = 9; fail A { } } fn main() { let mut i = 0usize; let v = [1, 2]; let y = f(&mut i) else { 0 }; print(y, v[i]); }
 error A { n: usize } fn f(x: usize) -> usize { if x > 1 { fail A { n: x }; } x } fn main() { let v = [1, 2]; let i = f(5) else |e| { e.n }; print(v[i]); }
-error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1, 2]; let mut i = 0usize; let y = { i = 7; f(3) } else { 0 }; print(y, v[i]); }
+error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1, 2]; let mut i = 0usize; let y = f({ i = 7; 3 }) else { 0 }; print(y, v[i]); }
+error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1usize, 2]; let y = f(v[5]) else { 0 }; print(y); }
+error A { } error B { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } if x == 1 { fail B { }; } x } fn g(v: &[u8]) -> u8 { let mut i = 0usize; let y = f({ i = 9; 1 }) else match { B _ => i }?; v[y] } fn main() { print(g(&[1, 2]) else { 0 }); }

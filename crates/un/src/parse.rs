@@ -844,12 +844,21 @@ impl Parser<'_> {
                         self.i = save;
                         return Ok(e);
                     }
-                    let (at, b) = (e.span, self.block()?);
-                    let span = at.to(b.span);
-                    let v = |k| Expr { k, span: at };
-                    // 失敗しなければ、値をそのまま使う
-                    let (x, ok) = (" ok".to_string(), v(E::Var(" ok".into())));
-                    e = Expr { k: on_err(e, Pat { k: P::Bind(x, false), span: at }, ok, p, b), span };
+                    let body = self.braced()?;
+                    let (at, span) = (body.span, e.span.to(body.span));
+                    e = Expr { k: E::ElseMatch(Box::new(e), vec![Arm { pat: None, guard: None, bind: Some(p), body, span: at }]), span };
+                    continue;
+                }
+                if self.eat("match") {
+                    self.want("{")?;
+                    let arms = self.match_arms()?;
+                    let span = e.span.to(self.prev());
+                    e = Expr { k: E::ElseMatch(Box::new(e), arms), span };
+                    // 残りを伝える ?
+                    if self.eat("?") {
+                        let span = e.span.to(self.prev());
+                        e = Expr { k: E::Try(Box::new(e)), span };
+                    }
                     continue;
                 }
                 let b = self.block()?;
@@ -864,6 +873,17 @@ impl Parser<'_> {
     fn match_(&mut self, subj: Expr) -> Res<Expr> {
         self.want("match")?;
         self.want("{")?;
+        let arms = self.match_arms()?;
+        let span = subj.span.to(self.prev());
+        Ok(Expr { k: E::Match(Box::new(subj), arms), span })
+    }
+    /// 中身を持つ `{ .. }` を、式として読む
+    fn braced(&mut self) -> Res<Expr> {
+        let b = self.block()?;
+        let span = b.span;
+        Ok(Expr { k: E::Block(b), span })
+    }
+    fn match_arms(&mut self) -> Res<Vec<Arm>> {
         let arms = self.arms(|p| {
             let lo = p.span();
             if p.eat("else") {
@@ -877,9 +897,7 @@ impl Parser<'_> {
             let guard = if p.eat("if") { Some(p.expr()?) } else { None };
             Ok((Some(pat), guard, None, lo))
         })?;
-        let arms = arms.into_iter().map(|((pat, guard, bind, lo), body)| Arm { pat, guard, bind, span: lo.to(body.span), body }).collect();
-        let span = subj.span.to(self.prev());
-        Ok(Expr { k: E::Match(Box::new(subj), arms), span })
+        Ok(arms.into_iter().map(|((pat, guard, bind, lo), body)| Arm { pat, guard, bind, span: lo.to(body.span), body }).collect())
     }
     /// `頭 => 式,` の並び。`{ .. }` で終わる腕は `,` を省ける
     fn arms<H>(&mut self, mut head: impl FnMut(&mut Self) -> Res<H>) -> Res<Vec<(H, Expr)>> {
@@ -1374,7 +1392,7 @@ fn on_err(e: Expr, p: Pat, a: Expr, q: Pat, b: Block) -> E {
 fn ends_with_block(e: &Expr) -> bool {
     matches!(
         e.k,
-        E::If(..) | E::Cond(..) | E::Match(..) | E::While(..) | E::For(..) | E::Loop(..) | E::Block(_) | E::Else(..)
+        E::If(..) | E::Cond(..) | E::Match(..) | E::While(..) | E::For(..) | E::Loop(..) | E::Block(_) | E::Else(..) | E::ElseMatch(..)
     )
 }
 

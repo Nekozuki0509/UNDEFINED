@@ -97,7 +97,6 @@ impl Checker {
             now: BTreeSet::new(),
             direct: false,
             pending: vec![],
-            catch: None,
             closed: false,
             tries: vec![],
             first_error: None,
@@ -209,9 +208,7 @@ struct Checker {
     /// 次に読む式が呼び出しなら、そのエラーは `?` が受ける
     direct: bool,
     /// まだ誰も受けていないエラーと、その場所と、関数の名前
-    pending: Vec<(Span, String, BTreeSet<usize>)>,
-    /// `else` などの中なら、そこで受けるエラー
-    catch: Option<BTreeSet<usize>>,
+    pending: Vec<fail::Pending>,
     /// クロージャの中か
     closed: bool,
     /// `?` の位置と、受けるものがあったか
@@ -254,6 +251,15 @@ enum R {
 
 fn val(h: H, ty: Ty) -> R {
     R::Val { h, ty, wild: false, lit: false }
+}
+/// 関数に渡すもの。失敗しないものは、そのままにする
+fn sealed(h: H) -> H {
+    let easy = match &h {
+        H::Const(_) | H::Take(..) | H::RefMut(_) | H::FnVal(_) | H::Lambda(_) | H::Arg(_) => true,
+        H::Read(p) | H::Len(p) => matches!(p.root, Root::Slot(..)) && p.proj.iter().all(|x| matches!(x, Proj::Field(_))),
+        _ => false,
+    };
+    if easy { h } else { H::Arg(b(h)) }
 }
 fn b(h: H) -> Box<H> {
     Box::new(h)
@@ -1069,6 +1075,7 @@ impl Checker {
                 }
                 val(H::Else(b(h), b(eh), bl.span), t)
             }
+            E::ElseMatch(a, arms) => self.else_match(a, arms, span, want.as_ref())?,
             E::As(a, t, wrap) => {
                 let to = self.ty(t)?;
                 let r = match self.expr(a, None)? {
@@ -1161,13 +1168,17 @@ impl Checker {
             E::Fail(a) => {
                 let (h, t) = self.val(a, None)?;
                 let t = self.inf.get(&t);
-                let Ty::Adt(i, _) = t else { return err_help(a.span, format!("fail で返せるのは error の値だけです。これは {} です", self.show(&t)), "error NotFound { .. } のように宣言します") };
-                if !self.ts.adts[i].is_error {
-                    return err_help(a.span, format!("{} は error ではありません", self.show(&t)), format!("struct ではなく error {} {{ .. }} と宣言します", self.show(&t)));
+                let many = if let Ty::Union(v) = &t { v.to_vec() } else { vec![t.clone()] };
+                if many.iter().all(|t| matches!(t, Ty::Adt(i, _) if self.ts.adts[*i].is_error)) {
+                    self.leaves(span, "fail")?;
+                    for t in many {
+                        let Ty::Adt(i, _) = t else { unreachable!() };
+                        self.kinds_of(i);
+                    }
+                    return Ok(val(H::Fail(b(h), span), Ty::Never));
                 }
-                self.leaves(span, "fail")?;
-                self.now.insert(i);
-                val(H::Fail(b(h), span), Ty::Never)
+                let Ty::Adt(..) = t else { return err_help(a.span, format!("fail で返せるのは error の値だけです。これは {} です", self.show(&t)), "error NotFound { .. } のように宣言します") };
+                return err_help(a.span, format!("{} は error ではありません", self.show(&t)), format!("struct ではなく error {} {{ .. }} と宣言します", self.show(&t)));
             }
             E::Unreachable => val(H::Assert(b(H::Const(Value::Bool(false))), span), Ty::Never),
         })
@@ -1300,41 +1311,30 @@ impl Checker {
         self.uninit = if all.is_empty() { before } else { all.into_iter().flatten().collect() };
     }
 
-    fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
-        // 場所なら、移動が要るかどうかは腕を見てから決める。値なら、中身をそのままもらえる
-        let (place, temp, t, via) = match self.subject(s, arms)? {
-            R::Pl { p, ty, via, mutable, name } => (Some((p, mutable, name)), None, ty, via),
-            r => {
-                let (h, t) = self.value(r, s.span)?;
-                match self.inf.get(&t) {
-                    Ty::Ref(t) => (None, Some(h), (*t).clone(), Via::Shared),
-                    Ty::Mut(t) => (None, Some(h), (*t).clone(), Via::Mut),
-                    t => (None, Some(h), t, Via::Own),
-                }
-            }
-        };
+    /// 腕を読む。`whole` があれば、受けきれていない場合をそこでのエラーにする。2つ目は、対象から移動するものがあるか
+    #[allow(clippy::type_complexity)]
+    fn rows(&mut self, arms: &[Arm], t: &Ty, via: Via, ty: &mut Option<Ty>, all: &mut Vec<BTreeSet<usize>>, whole: Option<Span>) -> Res<(Vec<(Option<PatH>, Option<H>, H)>, bool)> {
         let mut moves = false;
-        let mut ty = want;
-        let (mut out, mut all) = (vec![], vec![]);
+        let mut out = vec![];
         let (mut total, mut seen) = (false, vec![]);
         let before = self.uninit.clone();
         // 型の引数ごとに読み直すときは、その型では来ない腕もある
         let known = self.reading.1 || self.targs.is_empty();
         for a in arms {
-            if total || (known && !seen.is_empty() && self.missing(&t, &seen).is_none()) {
+            if total || (known && !seen.is_empty() && self.missing(t, &seen).is_none()) {
                 return err(a.span, "この腕には来ません。前の腕で全部受けています");
             }
             let n = self.vars.len();
             let row = self.scoped(|c| {
                 let p = match (&a.pat, &a.bind) {
-                    (Some(p), _) | (None, Some(p)) => Some(c.pat_via(p, &t, a.pat.is_some(), via)?),
+                    (Some(p), _) | (None, Some(p)) => Some(c.pat_via(p, t, a.pat.is_some(), via)?),
                     _ => None,
                 };
                 // 複製できないものを取り出す腕が1つでもあれば、対象を移動する
                 moves |= c.vars[n..].iter().any(|v| c.inf.copy(&v.ty) != Some(true));
                 let g = a.guard.as_ref().map(|g| c.test(g)).transpose()?;
                 c.uninit = before.clone();
-                let h = c.arm(&a.body, &mut ty, &mut all)?;
+                let h = c.arm(&a.body, ty, all)?;
                 Ok((p, g, h))
             })?;
             if a.pat.is_none() {
@@ -1350,10 +1350,29 @@ impl Checker {
                 return err(a.span, "この腕には来ません。前の腕で全部受けています");
             }
         }
-        if !total
-            && let Some(m) = self.missing(&t, &seen) {
+        if let (false, Some(span)) = (total, whole)
+            && let Some(m) = self.missing(t, &seen) {
                 return err_help(span, format!("{}場合がありません", if m == "残り" { "残りの".into() } else { format!("{m} の") }), "else => で残りを受けられます");
             }
+        Ok((out, moves))
+    }
+
+    fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
+        // 場所なら、移動が要るかどうかは腕を見てから決める。値なら、中身をそのままもらえる
+        let (place, temp, t, via) = match self.subject(s, arms)? {
+            R::Pl { p, ty, via, mutable, name } => (Some((p, mutable, name)), None, ty, via),
+            r => {
+                let (h, t) = self.value(r, s.span)?;
+                match self.inf.get(&t) {
+                    Ty::Ref(t) => (None, Some(h), (*t).clone(), Via::Shared),
+                    Ty::Mut(t) => (None, Some(h), (*t).clone(), Via::Mut),
+                    t => (None, Some(h), t, Via::Own),
+                }
+            }
+        };
+        let (mut ty, mut all) = (want, vec![]);
+        let before = self.uninit.clone();
+        let (out, moves) = self.rows(arms, &t, via, &mut ty, &mut all, Some(span))?;
         let subj = match (place, temp) {
             (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
             (Some((p, ..)), _) if via == Via::Mut => H::RefMut(p),
@@ -1689,6 +1708,7 @@ impl Checker {
                 let (rx, ry) = (self.expr(x, None)?, self.expr(y, None)?);
                 let wild = [&rx, &ry].iter().any(|r| matches!(r, R::Val { wild: true, .. }));
                 let ((a, ta), (c, tc)) = (self.raw(rx, x.span)?, self.raw(ry, y.span)?);
+                let (a, c) = (sealed(a), sealed(c));
                 let (ta, tc) = (self.unref(&ta), self.unref(&tc));
                 let int = |t: &Ty| matches!(t, Ty::Int(_) | Ty::Math | Ty::IVar(_));
                 let t = if int(&ta) && int(&tc) {
@@ -1820,7 +1840,8 @@ impl Checker {
                             return err(t.span, "今読めるのは、整数と f64 だけです");
                         }
                         let tag = H::Const(Value::Int(if ty == Ty::F64 { -1 } else { id as i128 }));
-                        let h = self.or_err(H::Method(Parse, vec![H::Read(p), tag], span), fail::PARSE, span);
+                        let H::Obj(k, _) = self.obj_h(fail::PARSE, None, vec![], vec![], span) else { unreachable!() };
+                        let h = H::Method(Parse, vec![H::Read(p), tag, H::Const(Value::Int(k as i128))], span);
                         self.pending.push((span, "parse".into(), BTreeSet::from([fail::PARSE])));
                         return Ok(val(h, ty));
                     }
@@ -2211,9 +2232,8 @@ impl Checker {
                 let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };
                 // h = Werewolf { .. } else { .. }: 実際の型が同じときだけ入れ替える
                 let (p, t) = self.place_mut(l)?;
-                let old = self.catch.replace(BTreeSet::new());
-                let h = self.to(v, &t)?;
-                self.catch = old;
+                let (r, _) = self.catching(v)?;
+                let h = self.coerce(r, &t, v.span)?;
                 let before = self.uninit.clone();
                 let (eh, _) = self.block(bl, Some(&unit()))?;
                 self.uninit = before;

@@ -191,6 +191,9 @@ fn sure(p: &Program, h: &H) -> (BTreeSet<usize>, bool) {
             tail.1 |= arms.iter().filter_map(|a| a.1.as_ref()).any(|g| sure(p, g).1);
         }
         H::Catch(a, _) => tail.1 = sure(p, a).1,
+        H::Sift(a, arms, ..) => {
+            tail.1 = sure(p, a).1 || arms.iter().any(|a| sure(p, &a.2).1);
+        }
         H::Else(a, e, _) => {
             let (a, e) = (sure(p, a), sure(p, e));
             // a は途中で失敗するかもしれない
@@ -362,7 +365,9 @@ impl<'a> Flow<'a> {
                 self.unbind(p, &mut t);
                 return self.go(c, &t | &e);
             }
-            H::Match(s, arms, _) => {
+            H::Match(s, arms, _) | H::Sift(s, arms, ..) => {
+                // 受けなかったエラーは外へ出るので、外の else の先も見る
+                let sift = matches!(h, H::Sift(..));
                 let mut rest = Set::new();
                 for (p, g, h) in arms.iter().rev() {
                     let mut a = self.go(h, out.clone());
@@ -371,6 +376,13 @@ impl<'a> Flow<'a> {
                     }
                     p.iter().for_each(|p| self.unbind(p, &mut a));
                     rest.extend(a);
+                }
+                if sift {
+                    rest.extend(&out);
+                    self.always.push(rest.clone());
+                    let out = self.go(s, rest);
+                    self.always.pop();
+                    return out;
                 }
                 return self.go(s, rest);
             }
