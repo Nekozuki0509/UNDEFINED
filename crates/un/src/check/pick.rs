@@ -39,7 +39,7 @@ struct Snap {
 
 impl Checker {
     /// 試しに読んで、結果だけを見る。型の推論や宣言した変数は、元に戻す。
-    fn attempt<X>(&mut self, f: impl FnOnce(&mut Self) -> Res<X>) -> Res<X> {
+    pub fn attempt<X>(&mut self, f: impl FnOnce(&mut Self) -> Res<X>) -> Res<X> {
         let i = &self.ins;
         let s = Snap {
             inf: self.inf.clone(),
@@ -234,7 +234,7 @@ impl Checker {
         let (mut binds, mut seen) = (vec![], HashMap::new());
         let hold = |s: &mut Self, h: &mut Option<H>, name: &str, ty: &Ty| {
             let (slot, id) = (s.vars.len(), s.id(ty, span));
-            s.vars.push(Var { name: format!(" {name}"), ty: ty.clone(), mutable: false, at: None, errs: None });
+            s.vars.push(Var { name: format!(" {name}"), ty: ty.clone(), mutable: false, at: None, errs: None, range: None });
             let h = h.replace(H::Take(slot, id, span)).unwrap();
             ((name.to_string(), slot), H::Bind(PatH::Bind(slot), Box::new(h)))
         };

@@ -126,7 +126,7 @@ impl Checker {
             let p = k.map(|k| self.tps[k].clone());
             self.inf.rts.insert(i, p.as_ref().map_or("?".into(), |p| p.name.clone()));
             let name = p.as_ref().map_or(String::new(), |p| p.name.clone());
-            self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false, at: None, errs: None });
+            self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false, at: None, errs: None, range: None });
         }
         let with = f.attrs.with.as_ref().map(|e| self.val(e, None)).transpose()?.map(|x| x.0);
         let file = self.file_hook.clone();
@@ -139,12 +139,12 @@ impl Checker {
         }
         let mut pre = vec![];
         for (k, (_, m, t)) in f.params.iter().enumerate() {
-            if *m {
-                self.no_mut_range(t)?;
-            }
             if has_range(t) || has_len(t) {
                 let p = Place { root: Root::Slot(k, t.span), proj: vec![] };
                 pre.push(self.ranged(t, H::Read(p))?);
+            }
+            if *m && has_range(t) {
+                self.keep_range(k, t, &mut pre)?;
             }
         }
         self.ret = r.clone();
@@ -290,7 +290,7 @@ impl Checker {
                 return err(span, format!("{} は {} のどれかですが、{} です", p.name, self.show(&all), self.show(t)));
             }
             for k in &b.has {
-                if !self.has_trait(t, *k) {
+                if !self.has_trait(t, *k) && !self.has_given(t, *k) {
                     let (t, k) = (self.show(t), &self.inf.traits[*k]);
                     return err_help(span, format!("{} には {k} が要りますが、{t} にはありません", p.name), format!("{t} に has {k} を付けます"));
                 }
@@ -317,8 +317,8 @@ impl Checker {
                 if self.ts.adts[*i].traits.contains(&k) {
                     return true;
                 }
-                // Hash は、中身が全部対応していれば自動で付く
-                if n != "Hash" || !builtin {
+                // Hash と Show は、中身が全部対応していれば自動で付く
+                if !matches!(n, "Hash" | "Show") || !builtin {
                     return false;
                 }
                 if seen.contains(i) {
@@ -326,17 +326,23 @@ impl Checker {
                 }
                 seen.push(*i);
                 let d = &self.ts.adts[*i];
-                d.kids.is_empty() && d.fields.iter().chain(d.variants.iter().flat_map(|v| &v.fields)).all(|f| self.has_trait_in(&f.ty.subst(a), k, seen))
+                let alone = n == "Show" || d.kids.is_empty();
+                alone && d.fields.iter().chain(d.variants.iter().flat_map(|v| &v.fields)).all(|f| self.has_trait_in(&f.ty.subst(a), k, seen))
             }
-            Ty::Dyn(i, _) => self.ts.adts[*i].traits.contains(&k),
-            _ if !builtin => false,
+            Ty::Dyn(i, _) => self.ts.adts[*i].traits.contains(&k) || (builtin && n == "Show"),
+            _ if !builtin || ["Index", "IndexSet", "Iter", "FromList", "FromPairs"].contains(&n) => false,
+            Ty::Int(_) if n == "Concat" => false,
             Ty::Int(_) => n != "Neg" || matches!(t, Ty::Int(i) if i.signed),
-            Ty::F64 => n != "Hash",
-            _ if n != "Ord" && n != "Hash" => false,
+            Ty::F64 => ["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Ord", "Show"].contains(&n),
+            Ty::String | Ty::Vec(_) | Ty::Deque(_) if n == "Concat" => true,
+            Ty::Bool if n == "Not" => true,
+            _ if !matches!(n, "Ord" | "Hash" | "Show") => false,
             Ty::Bool | Ty::Char | Ty::String | Ty::Str | Ty::Never => true,
             Ty::Tup(v) => v.iter().all(|t| self.has_trait_in(t, k, seen)),
             Ty::Arr(t) | Ty::Vec(t) | Ty::Deque(t) | Ty::Slice(t) | Ty::Opt(t) | Ty::Ref(t) | Ty::Mut(t) => self.has_trait_in(t, k, seen),
-            Ty::Union(v) => n == "Hash" && v.iter().all(|t| self.has_trait_in(t, k, seen)),
+            Ty::Map(k2, v) if n == "Show" => self.has_trait_in(k2, k, seen) && self.has_trait_in(v, k, seen),
+            Ty::Set(t) if n == "Show" => self.has_trait_in(t, k, seen),
+            Ty::Union(v) => n != "Ord" && v.iter().all(|t| self.has_trait_in(t, k, seen)),
             _ => false,
         }
     }

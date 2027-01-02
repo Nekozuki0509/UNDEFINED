@@ -20,6 +20,8 @@ cargo test --release
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
 - `struct` のフィールドにいつも成り立つこと (`parent` のどの要素も `n` 未満、`head < buf.len` など) を、書かなくても調べて証明に使う。自分で書くなら `parent: [usize<0..n>; n]`。書けるのは整数と、その配列 (`Vec` `Deque` も) と組。書いたフィールドは `&mut` で借りられない
 - 親が同じ `struct` を並べた `[Dog { .. }, Cat { .. }]` は、`dyn 親` の配列になる
+- 自作の型でも使える構文。`has Index<usize, T>` を付けて `index` を書けば `b[i]` と読める。ほかに `b[i] = x` (`IndexSet`)、`for it |x|` (`Iter`)、`B[1, 2]` (`FromList`)、`B["a": 1]` (`FromPairs`)、`<` と並べ替え (`Ord` の `cmp`。書かなければフィールドの順)、表示 (`Show` の `show`。書かなければ `名前 { .. }`)、`+ - * / % ++ & | ^ << >> !`、`+% +|` など、それぞれの `+=` の形
+- 変数やフィールドの型に範囲を書く (`let mut n: usize<0..5> = 1;`)。`mut` なら、入れるたびに調べる
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)

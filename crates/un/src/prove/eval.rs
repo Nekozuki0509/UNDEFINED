@@ -1468,6 +1468,7 @@ impl<'a> Cx<'a> {
                 V::Int(self.pick(st, &c, x, y))
             }
             (M::ToString | M::Trim | M::Join, _) => V::Str(self.fresh_len()),
+            (M::Order(_), _) => V::Bool(self.flag()),
             (M::ToDigit, _) => V::Opt(self.flag(), Rc::new(V::Int(Lin::atom(self.at.free(Some(0), Some(9)))))),
             (M::Code, V::Tag(_, l)) => V::Int(l),
             (M::Code, _) => V::Int(Lin::atom(self.at.free(Some(0), Some(0x10ffff)))),

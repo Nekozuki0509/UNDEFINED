@@ -80,7 +80,7 @@ impl Checker {
     pub fn dyn_ty(&mut self, t: &TyExpr) -> Res<Ty> {
         let TyK::Name(n, a) = &t.k else { return err(t.span, "dyn の後には、struct か trait の名前を書きます") };
         match self.ts.names.get(n) {
-            Some(Named::Trait(_)) => Ok(Ty::DynT(self.trait_ref(&(n.clone(), t.span, a.clone()))?)),
+            Some(Named::Trait(_)) => Ok(Ty::DynT(self.trait_ref(&(n.clone(), t.span, a.clone()), false)?)),
             Some(&Named::Adt(i)) if !self.ts.adts[i].is_enum => {
                 let a = a.iter().map(|t| self.ty(t)).collect::<Res<_>>()?;
                 Ok(Ty::Dyn(i, Rc::new(self.adt_args(i, a, t.span)?)))
@@ -365,7 +365,7 @@ impl Checker {
     }
     fn temp(&mut self, ty: Ty, span: Span) -> usize {
         self.id(&ty, span);
-        self.vars.push(Var { name: String::new(), ty, mutable: true, at: None, errs: None });
+        self.vars.push(Var { name: String::new(), ty, mutable: true, at: None, errs: None, range: None });
         self.vars.len() - 1
     }
     fn sees(&self, f: &FieldT) -> bool {
@@ -680,9 +680,7 @@ impl Checker {
         if !Self::has_methods(&t) {
             return Ok(Err(r));
         }
-        if let Some(Named::Trait(k)) = self.ts.names.get(tr)
-            && !self.has_trait(&t, *k)
-        {
+        if !self.has_base(&t, tr) {
             return err_help(span, format!("{} にこの計算はありません", self.show(&t)), format!("has {tr} を付けて、{name} を書きます"));
         }
         Ok(Ok(self.user_method(r, &t, &format!("{tr}::{name}"), &[], args, span, false)?))

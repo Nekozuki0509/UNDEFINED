@@ -27,6 +27,8 @@ pub type Pending = (Span, String, BTreeSet<usize>, Option<usize>);
 pub const RESULT: usize = 0;
 pub const INPUT: usize = 1;
 pub const PARSE: usize = 2;
+/// `Ordering`
+pub const ORDER: usize = 3;
 
 /// 最初からある型を足す。同じ名前で宣言したものがあれば、そちらが見える
 pub fn with_prelude(f: &File) -> File {
@@ -524,7 +526,7 @@ impl Checker {
             if matches!(t, Ty::Adt(i, _) if self.ts.adts[i].is_enum) {
                 return Ok((r, None, None));
             }
-            self.later(err(s.span, "失敗することが無いので、Ok と Err や else |e| では受けられません"))?;
+            self.later(err_help(s.span, "失敗することが無いので、Ok と Err や else |e| では受けられません", "Option の None や添字の失敗には、理由の値がありません。else { .. } で受けます"))?;
         }
         let (h, t) = self.value(r, s.span)?;
         let all = all.into_iter().flat_map(|p| p.2).collect::<BTreeSet<_>>();
