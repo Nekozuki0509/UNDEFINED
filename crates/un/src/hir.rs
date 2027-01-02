@@ -46,7 +46,7 @@ pub enum H {
     /// 中で失敗したら、代わりを使う
     /// 最後は `else { .. }` の位置。コンパイラが作ったものなら空
     Else(Box<H>, Box<H>, Span),
-    /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは `?` の位置
+    /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは、失敗した呼び出しの位置
     Pass(Box<H>, Span),
     /// エラーの値を作って、この関数を抜ける (`fail`)
     /// 最後は、大事かどうか。投げ直しただけなら `None`。受け方は検査で決まるので、実行時には照合にだけ使う
@@ -370,6 +370,8 @@ pub type Claims = HashMap<Span, Option<bool>>;
 #[derive(Clone, Debug)]
 pub struct Written {
     pub name: String,
+    /// メソッドなら、型の名前
+    pub of: String,
     pub span: Span,
     pub body: Span,
     /// `pub` か `sub` が付いていて、パッケージの外からも呼べるか

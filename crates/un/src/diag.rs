@@ -18,22 +18,24 @@ pub struct Error {
     pub span: Span,
     pub msg: String,
     pub help: Option<String>,
-    /// エラーが通ってきた `?` の位置。起きた所に近いものが先
+    /// 通ってきた呼び出しの位置。起きた所に近いものが先
     pub via: Vec<(Span, String)>,
     /// 失敗の元になった所と、その前に付ける説明
     pub why: Option<(String, Span)>,
     /// 別のエラーに変わる前のエラー。新しいものが先
     pub from: Vec<(String, Span)>,
+    /// 実行中のエラーなら、人が書いた関数の範囲と名前
+    pub funcs: Vec<(Span, String)>,
 }
 
 pub type Res<T> = Result<T, Box<Error>>;
 
 pub fn err<T>(span: Span, msg: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None, from: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None, from: vec![], funcs: vec![] }))
 }
 
 pub fn err_help<T>(span: Span, msg: impl Into<String>, help: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None, from: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None, from: vec![], funcs: vec![] }))
 }
 
 /// 通ってきた所を並べる数の上限
@@ -42,42 +44,25 @@ const VIA: usize = 20;
 impl Error {
     /// `main.un:3:5` と、該当の行に印を付けたものを返す。
     pub fn render(&self, file: &str, src: &str) -> String {
-        let lo = src.floor_char_boundary(self.span.lo as usize);
-        let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
-        let line = src[start..].lines().next().unwrap_or("");
-        let no = src[..start].matches('\n').count() + 1;
-        let col = src[start..lo].chars().count() + 1;
-        // ファイルの終わりなどを指すときも、文字の途中で切らない
-        let hi = src.floor_char_boundary((self.span.hi as usize).clamp(lo, start + line.len().max(lo - start)));
-        let pad = " ".repeat(no.to_string().len());
-        let mark = "^".repeat(width(&src[lo..hi]).max(1));
-        let mut out = format!(
-            "エラー: {}\n{pad}--> {file}:{no}:{col}\n{pad} |\n{no} | {line}\n{pad} | {}{mark}",
-            self.msg,
-            " ".repeat(width(&src[start..lo]))
-        );
+        // `Row.save (main.un:3:5)` のように、どの関数の中かも見せる
+        let quote = |s: Span, mark: char, note: &str| {
+            let inside = self.funcs.iter().filter(|f| f.0.lo <= s.lo && s.hi <= f.0.hi);
+            let name = inside.max_by_key(|f| f.0.lo).map_or("", |f| &f.1);
+            quote(file, src, s, mark, name, note)
+        };
+        let mut out = format!("エラー: {}{}", self.msg, quote(self.span, '^', ""));
+        let pad = " ".repeat(line_no(src, self.span).to_string().len());
         if let Some(h) = &self.help {
             out += &format!("\n{pad} = {h}");
         }
         if let Some((text, s)) = &self.why {
             let at = src.floor_char_boundary(s.lo as usize);
             let to = src.floor_char_boundary((s.hi as usize).max(at));
-            let code = src[at..to].lines().next().unwrap_or("");
-            let short: String = code.chars().take(40).collect();
+            let short: String = src[at..to].lines().next().unwrap_or("").chars().take(40).collect();
             let more = if short.len() < to - at { " .." } else { "" };
-            out += &format!("\n{pad} = 失敗の元は、{}行目の {text}{short}{more} です", src[..at].matches('\n').count() + 1);
+            out += &format!("\n{pad} = 失敗の元は、{}行目の {text}{short}{more} です{}", line_no(src, *s), quote(*s, '~', ""));
         }
-        // 位置と、その行
-        let place = |s: Span| {
-            let lo = src.floor_char_boundary(s.lo as usize);
-            let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
-            let (no, line) = (src[..start].matches('\n').count() + 1, src[start..].lines().next().unwrap_or("").trim());
-            format!("\n  {file}:{no}:{}  {line}", src[start..lo].chars().count() + 1)
-        };
-        if !self.via.is_empty() {
-            out += "\n通ってきた所:";
-        }
-        // 再帰などで同じ所を続けて通ったら、1行にまとめる
+        // 再帰などで同じ所を続けて通ったら、1つにまとめる
         let mut groups: Vec<(&(Span, String), usize)> = vec![];
         for s in &self.via {
             match groups.last_mut() {
@@ -86,22 +71,41 @@ impl Error {
             }
         }
         for ((s, note), n) in groups.iter().take(VIA) {
-            out += &place(*s);
-            if *n > 1 {
-                out += &format!(" ({n}回)");
-            }
+            out += &quote(*s, '~', &if *n > 1 { format!(" ({n}回)") } else { String::new() });
             if !note.is_empty() {
-                out += &format!("\n    {note}");
+                out += &format!("\n{} = {note}", " ".repeat(line_no(src, *s).to_string().len()));
             }
         }
         if groups.len() > VIA {
-            out += &format!("\n  ほかに {} か所", groups.len() - VIA);
+            out += &format!("\nほかに {} か所", groups.len() - VIA);
         }
         for (text, s) in &self.from {
-            out += &format!("\n元のエラー: {text}{}", place(*s));
+            out += &format!("\n元のエラー: {text}{}", quote(*s, '~', ""));
         }
         out
     }
+}
+
+fn line_no(src: &str, s: Span) -> usize {
+    src[..src.floor_char_boundary(s.lo as usize)].matches('\n').count() + 1
+}
+/// 位置と、その行と、該当する部分の下に引いた線。`note` は位置の後ろに付ける
+fn quote(file: &str, src: &str, s: Span, mark: char, name: &str, note: &str) -> String {
+    let lo = src.floor_char_boundary(s.lo as usize);
+    // 改行してから `.save()?` と続けたものは、その行を見せる
+    let hi = src.floor_char_boundary((s.hi as usize).max(lo));
+    let skip = src[lo..hi].len() - src[lo..hi].trim_start_matches(|c: char| c == '.' || c.is_whitespace()).len();
+    let lo = if lo + skip < hi { lo + skip } else { lo };
+    let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
+    let line = src[start..].lines().next().unwrap_or("");
+    let no = src[..start].matches('\n').count() + 1;
+    let col = src[start..lo].chars().count() + 1;
+    // ファイルの終わりなどを指すときも、文字の途中で切らない
+    let hi = src.floor_char_boundary((s.hi as usize).clamp(lo, start + line.len().max(lo - start)));
+    let pad = " ".repeat(no.to_string().len());
+    let under = mark.to_string().repeat(width(&src[lo..hi]).max(1));
+    let at = if name.is_empty() { format!("{file}:{no}:{col}") } else { format!("{name} ({file}:{no}:{col})") };
+    format!("\n{pad}--> {at}{note}\n{pad} |\n{no} | {line}\n{pad} | {}{under}", " ".repeat(width(&src[start..lo])))
 }
 
 /// 端末での幅。日本語などは2桁ぶん。

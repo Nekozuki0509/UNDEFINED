@@ -43,6 +43,14 @@ pub fn with_prelude(f: &File) -> File {
     f
 }
 
+/// `a?` のうち、失敗した呼び出しの部分。`load(x)?.save()?` の2つ目なら `save()?` だけ
+fn hop(a: &Expr, hi: u32) -> Span {
+    match &a.k {
+        E::Method(x, ..) => Span { lo: x.span.hi, hi },
+        E::Else(x, _) | E::ElseMatch(x, _) => hop(x, x.span.hi),
+        _ => Span { lo: a.span.lo, hi },
+    }
+}
 /// 大事なエラーを、受ける所の外まで運ぶ
 pub fn warm(h: H, hot: &[usize]) -> H {
     if hot.is_empty() { h } else { H::Hot(b(h), hot.to_vec()) }
@@ -416,9 +424,10 @@ impl Checker {
         if !all.is_empty() {
             self.leaves(span, "?")?;
             self.tries.push((at, true));
-            let (h, all) = self.hooked(h, all, span)?;
+            let hop = hop(a, span.hi);
+            let (h, all) = self.hooked(h, all, hop)?;
             self.now.extend(all);
-            return Ok(val(H::Pass(b(h), at), t));
+            return Ok(val(H::Pass(b(h), hop), t));
         }
         if let Ty::Opt(x) = self.inf.get(&t) {
             if !self.can_return {
@@ -784,9 +793,9 @@ impl Checker {
             OnFail::Pass(s) => {
                 self.leaves(*s, "?")?;
                 self.seen.insert(INPUT);
-                let (h, all) = self.hooked(h, BTreeSet::from([self.level(INPUT, None)]), span)?;
+                let (h, all) = self.hooked(h, BTreeSet::from([self.level(INPUT, None)]), span.to(*s))?;
                 self.now.extend(all);
-                Ok((H::Pass(b(h), *s), unit()))
+                Ok((H::Pass(b(h), span.to(*s)), unit()))
             }
             OnFail::Bind(p, body) => {
                 self.raise(BTreeSet::from([INPUT]), "read", span);

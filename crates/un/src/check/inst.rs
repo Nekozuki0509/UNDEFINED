@@ -225,7 +225,12 @@ impl Checker {
         let shared = |f: &decl::FnInfo| f.self_ty.is_some() && (f.body_of.is_none() || fns.iter().filter(|g| g.self_ty.is_some() && g.decl.name == f.decl.name).count() > 1);
         let one = |f: &decl::FnInfo| {
             let body = f.decl.body.as_ref().filter(|_| !made(&f.decl))?.span;
-            Some(Written { name: f.decl.name.clone(), span: f.decl.span, body, open: f.decl.attrs.open, fixed: shared(f) || f.decl.alt.is_some() })
+            let of = f.self_ty.as_ref().map_or(String::new(), |t| match t {
+                Ty::Adt(i, _) | Ty::Dyn(i, _) => self.ts.adts[*i].name.trim().into(),
+                Ty::DynT(i) => self.inf.traits[*i].clone(),
+                _ => String::new(),
+            });
+            Some(Written { name: f.decl.name.clone(), of, span: f.decl.span, body, open: f.decl.attrs.open, fixed: shared(f) || f.decl.alt.is_some() })
         };
         fns.iter().filter_map(one).collect()
     }
