@@ -115,7 +115,6 @@ struct S { t: (u8<0..3>, u8) } fn main() { let mut v = Vec[S { t: (1, 2) }]; for
 struct A { } struct B { } fn main() { let v = [A { }, B { }]; }  //! A が必要ですが、B です
 fn main() { let s = Set[1; 3]; }  //! Set は、[値; 個数] の形では作れません
 return; print(1 + "a");  //! 数が必要ですが
-read { n: u8 }?;  //! @read { .. } に変わりました
 @read { n u8 }?;  //! @read の書き方が合いません: : が来るはずです
 @read { n: u8, n2: 5 }?;  //! 名前が来るはずですが、5 があります
 @red { n: u8 }?;  //! comptime fn red がありません

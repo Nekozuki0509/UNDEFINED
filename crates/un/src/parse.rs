@@ -779,9 +779,6 @@ impl Parser<'_> {
             self.want(";")?;
             return Ok(S::Let(p, t, e));
         }
-        if self.is("read") && *self.peek2() == T::P("{") {
-            return err_help(self.span(), "read { .. } は、@read { .. } に変わりました", "1つだけなら let n = read<u64>()?; とも書けます");
-        }
         if self.eat("assert") {
             let e = self.expr()?;
             self.want(";")?;
