@@ -36,6 +36,8 @@ cargo test --release
 - `@critical error DataLoss { .. }` は、名前を書かないと受けられない。投げる所で `fail @critical e`、`fail @minor e`、ファイル全体で `@file critical(NetError);`、`@file minor(..);` と変えられる。`fails _` には入らない
 - `@try(|e| ..)` で、関数の全部の `?` に同じ処理を入れる (`@file try(..);` ならファイル全体)。`@with("ユーザー {id} の保存")` で、失敗したときの説明を足す
 - エラーが `main` から抜けるか、途中で止まったら、通ってきた関数と行 (該当する部分に波線) と、別のエラーに変わる前のエラーも表示する
+- `if b == 0 fail Bad;` や `v.pop() else return;` のように、抜けるだけなら `{ }` を省ける。失敗を無視するときは `if s.parse<i64>() |Ok(n)| { .. }` と書く
+- いくつかの腕に共通の処理は `any => { 共通の処理 match { 腕 } }` にまとめる
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder) と [`crates/un/tests/exercism`](crates/un/tests/exercism)、
@@ -153,6 +155,7 @@ const DEBUG: bool = false;
   - [x] PLDB の機能一覧 174 項目を、ある・まだ・入れないに分ける: [docs/features.md](docs/features.md) ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
   - [x] 文字列や並びの関数、`0o17` `1e3` `/* */`、表示の桁数、コマンドの引数 ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
   - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる ([#36](https://github.com/Nekozuki0509/Liquet/pull/36))
+  - [x] Exercism を書いて長かった所を短く書けるようにする: `if c fail Bad;`、`|Ok(x)|`、共通の処理を持つ腕 `any => { .. match { .. } }` ([#37](https://github.com/Nekozuki0509/Liquet/pull/37))
 - [ ] **4-8 関数や型を書き換える印を、自分で作る** ← 今ここ
   - [ ] コンパイル中に型を調べる: フィールドの名前と型、付いている trait
   - [ ] `struct` などを受け取って、メソッドを足す: `@json struct User { .. }`

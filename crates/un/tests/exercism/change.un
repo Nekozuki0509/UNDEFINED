@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn find_fewest_coins(coins: &[usize], target: i64) -> Vec<usize> {
-    if target < 0 { fail Bad { }; }
+    if target < 0 fail Bad;
     let t = target as usize;
     let mut best: Vec<Option<Vec<usize>>> = Vec[None; t + 1];
     best[0] = Some(Vec[]);
@@ -14,7 +14,7 @@ fn find_fewest_coins(coins: &[usize], target: i64) -> Vec<usize> {
             }
         }
     }
-    best[t].clone() else { fail Bad { } }
+    best[t].clone() else fail Bad
 }
 
 // ---- ここから下は tools/exercism.py が作る ----

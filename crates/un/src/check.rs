@@ -25,6 +25,13 @@ mod prim;
 mod useful;
 
 use decl::{Bound, Named, Tp};
+
+/// `any => { .. }` の腕と、パターンで取り出した変数
+type Head<'a> = (&'a Arm, HashMap<String, usize>);
+/// 何もしない `{ }`
+fn nothing(span: Span) -> Expr {
+    Expr { k: E::Block(Block { stmts: vec![], last: None, span }), span }
+}
 use fail::{cool, warm};
 use pick::Cand;
 
@@ -105,6 +112,7 @@ impl Checker {
             direct: false,
             open_call: None,
             negs: vec![],
+            rests: vec![],
             pending: vec![],
             can_fail: true,
             passed: vec![],
@@ -255,6 +263,9 @@ struct Checker {
     open_call: Option<Span>,
     /// 型を後で決めた負の数。符号の無い型になったら、そこで知らせる
     negs: Vec<(TyId, i128, Span)>,
+    /// 読んでいる途中の `any => { .. }` の腕と、そのパターンの変数、深さ、読み終えた中身
+    #[allow(clippy::type_complexity)]
+    rests: Vec<(Vec<(Arm, HashMap<String, usize>)>, usize, Vec<H>)>,
     /// まだ誰も受けていないエラーと、その場所と、関数の名前
     pending: Vec<fail::Pending>,
     /// `?` と `fail` を使えるか。定数や既定値の中では false
@@ -1142,6 +1153,14 @@ impl Checker {
                         }
                         return self.fn_value(v[0], span);
                     }
+                    // フィールドの無い型の値は、名前だけ書く
+                    let ty = match self.ts.names.get(x) {
+                        Some(Named::Adt(i)) => !self.ts.adts[*i].is_enum,
+                        _ => x == "Self",
+                    };
+                    if ty {
+                        return self.new_value(None, x, &[], &[], None, span, want.as_ref());
+                    }
                     return err(span, format!("{x} が見つかりません"));
                 };
                 if self.uninit.contains(&i) {
@@ -1343,14 +1362,30 @@ impl Checker {
             }
             E::Method(a, m, ts, args) => self.method(a, m, ts, args, span, want.as_ref())?,
             E::Call(q, f, ts, args) => self.call(q, f, ts, args, span, want.as_ref())?,
+            // `if f() |Ok(x)| { .. }` は、失敗を無視すると書いたことになるので、else を省ける
+            E::If(c, Some(Pat { k: P::Con(None, n, PArgs::Tup(v)), .. }), t, f) if n == "Ok" && v.len() == 1 => {
+                let t = Expr { k: E::Block(t.clone()), span: t.span };
+                let f = f.as_ref().map_or_else(|| nothing(span), |f| (**f).clone());
+                let k = on_err(c, v[0].clone(), t, None, f);
+                return self.expr_in(&Expr { k, span }, want.as_ref());
+            }
+            E::While(c, Some(Pat { k: P::Con(None, n, PArgs::Tup(v)), .. }), body, f, label) if n == "Ok" && v.len() == 1 => {
+                let t = Expr { k: E::Block(body.clone()), span: body.span };
+                let f = f.as_ref().map_or_else(|| nothing(span), |f| (**f).clone());
+                let e = while_err(c, v[0].clone(), t, None, f, label.clone(), span);
+                return self.expr_in(&e, want.as_ref());
+            }
+            E::If(_, Some(_), _, Some(f)) | E::While(_, Some(_), _, Some(f), _) if matches!(&f.k, E::Block(b) if b.stmts.is_empty() && b.last.is_none()) => {
+                return err_help(f.span, "中身の無い else { } は要りません", "Option ならそのまま消します。失敗を無視するなら |Ok(x)| のように受けます");
+            }
             E::If(c, Some(p), t, Some(f)) if self.only_fails(c) => {
                 let t = Expr { k: E::Block(t.clone()), span: t.span };
-                let k = on_err(c, p.clone(), t, Pat { k: P::Wild, span: f.span }, (**f).clone());
+                let k = on_err(c, p.clone(), t, Some(Pat { k: P::Wild, span: f.span }), (**f).clone());
                 return self.expr_in(&Expr { k, span }, want.as_ref());
             }
             E::While(c, Some(p), body, Some(f), label) if self.only_fails(c) => {
                 let t = Expr { k: E::Block(body.clone()), span: body.span };
-                let e = while_err(c, p.clone(), t, Pat { k: P::Wild, span: f.span }, (**f).clone(), label.clone(), span);
+                let e = while_err(c, p.clone(), t, Some(Pat { k: P::Wild, span: f.span }), (**f).clone(), label.clone(), span);
                 return self.expr_in(&e, want.as_ref());
             }
             E::If(c, p, t, f) => {
@@ -1393,6 +1428,7 @@ impl Checker {
                 val(h, ty.unwrap_or(Ty::Never))
             }
             E::Match(s, arms) => self.match_(s, arms, span, want)?,
+            E::Rest => self.rest(want)?,
             E::Block(bl) => {
                 let (h, t) = self.block(bl, want.as_ref())?;
                 val(h, t)
@@ -1525,6 +1561,17 @@ impl Checker {
                     (Ty::Int(_) | Ty::IVar(_), Ty::Char) => return err_help(span, format!("{} には、文字にならない番号もあります", self.show(&from)), "char::from_u32(n) を使うと、Option<char> で受けられます"),
                     _ => return err(span, format!("{} は {} に変換できません", self.show(&from), self.show(&to))),
                 }
+            }
+            // 失敗したかどうかだけを見る
+            E::Is(a, p @ Pat { k: P::Con(None, n, _), .. }) if n == "Ok" || n == "Err" => {
+                let n = self.vars.len();
+                let arm = |pat, is| Arm { pat, guard: None, bind: None, body: Expr { k: E::Bool(is), span }, span, any: vec![] };
+                let k = E::Match(a.clone(), vec![arm(Some(p.clone()), true), arm(None, false)]);
+                let r = self.expr_in(&Expr { k, span }, None)?;
+                if self.vars[n..].iter().any(|v| v.at.is_some_and(|s| p.span.lo <= s.lo && s.hi <= p.span.hi)) {
+                    return err_help(span, "is では変数に取り出せません", "取り出すときは if f() |Ok(x)| を使います");
+                }
+                r
             }
             E::Is(a, p) => {
                 let (pl, t, ..) = self.place_of(a)?;
@@ -1801,8 +1848,9 @@ impl Checker {
             let r = err(a.span, "この腕には来ません。前の腕で全部受けています");
             if soft { c.later(r) } else { r }
         };
-        let mut used = vec![];
-        for a in arms {
+        let mut used: Vec<&Arm> = vec![];
+        let mut heads = vec![];
+        for (at, a) in arms.iter().enumerate() {
             if total || (known && !seen.is_empty() && self.missing(t, &seen).is_none()) {
                 dead(self, a)?;
                 continue;
@@ -1823,10 +1871,21 @@ impl Checker {
                         }
                     }
                 }
-                let g = a.guard.as_ref().map(|g| c.test(g)).transpose()?;
+                let g = a.guard.as_ref().map(|g| c.test(g)).transpose();
+                let g = match g {
+                    Err(mut e) if !a.any.is_empty() && e.help.is_none() => {
+                        e.help = Some("条件を調べる時には、any の共通の処理はまだ動いていません".into());
+                        return Err(e);
+                    }
+                    g => g?,
+                };
                 c.uninit = before.clone();
-                let h = c.arm(&a.body, ty, all)?;
-                Ok((p, g, h))
+                if !a.any.is_empty() {
+                    // 共通の処理は、まとまりの全部の腕のパターンを読んでから、1回だけ読む
+                    heads.push((a, c.scopes.last().unwrap().clone()));
+                    return Ok((p, g, H::Rest));
+                }
+                Ok((p, g, c.arm(&a.body, ty, all)?))
             })?;
             if a.pat.is_none() {
                 total = true;
@@ -1834,6 +1893,14 @@ impl Checker {
                 seen.push(a.pat.as_ref().unwrap());
             }
             out.push(row);
+            let next = arms.get(at + 1).and_then(|n| n.any.first());
+            if let (Some(x), true) = (a.any.first(), !heads.is_empty())
+                && !next.is_some_and(|y| Rc::ptr_eq(x, y))
+            {
+                let n = out.len() - heads.len();
+                let hs = self.shared(&std::mem::take(&mut heads), 0, ty, all)?;
+                out[n..].iter_mut().zip(hs).for_each(|(r, h)| r.2 = h);
+            }
         }
         for (k, a) in used.iter().enumerate().filter(|_| known) {
             let old: Vec<Vec<&PatH>> = (out[..k].iter().zip(&used)).filter(|x| x.1.pat.is_some() && x.0.1.is_none()).filter_map(|x| Some(vec![x.0.0.as_ref()?])).collect();
@@ -1846,6 +1913,45 @@ impl Checker {
                 return err_help(span, format!("{}場合がありません", if m == "残り" { "残りの".into() } else { format!("{m} の") }), "else => で残りを受けられます");
             }
         Ok((out, moves))
+    }
+
+    /// `any => { .. }` の腕の中身。共通の処理を1回だけ読み、`match { .. }` の所を、それぞれの腕に置き換えたものを返す
+    fn shared(&mut self, arms: &[Head], depth: usize, ty: &mut Option<Ty>, all: &mut Vec<BTreeSet<usize>>) -> Res<Vec<H>> {
+        let before = self.uninit.clone();
+        let mut out = vec![];
+        for g in arms.chunk_by(|a, b| matches!((a.0.any.get(depth), b.0.any.get(depth)), (Some(x), Some(y)) if Rc::ptr_eq(x, y))) {
+            self.uninit = before.clone();
+            let Some(body) = g[0].0.any.get(depth) else {
+                self.scopes.push(g[0].1.clone());
+                let h = self.arm(&g[0].0.body, ty, all);
+                self.scopes.pop();
+                out.push(h?);
+                continue;
+            };
+            self.rests.push((g.iter().map(|(a, s)| ((*a).clone(), s.clone())).collect(), depth + 1, vec![]));
+            let h = self.arm(body, ty, all);
+            let (_, _, arms) = self.rests.pop().unwrap();
+            let mut h = h?;
+            for a in arms.iter().skip(1) {
+                let mut h = h.clone();
+                h.fill(a);
+                out.push(h);
+            }
+            h.fill(&arms[0]);
+            out.insert(out.len() + 1 - arms.len(), h);
+        }
+        Ok(out)
+    }
+    /// `any => { .. }` の中の `match { .. }`
+    fn rest(&mut self, want: Option<Ty>) -> Res<R> {
+        let (arms, depth, _) = self.rests.last().unwrap();
+        let (arms, depth) = (arms.clone(), *depth);
+        let arms: Vec<Head> = arms.iter().map(|(a, s)| (a, s.clone())).collect();
+        let (mut ty, mut all, before) = (want, vec![], self.uninit.clone());
+        let hs = self.shared(&arms, depth, &mut ty, &mut all)?;
+        self.merge_all(all, before);
+        self.rests.last_mut().unwrap().2 = hs;
+        Ok(val(H::Rest, ty.unwrap_or(Ty::Never)))
     }
 
     fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
@@ -2768,7 +2874,7 @@ impl Checker {
     fn acts(&self, h: &H) -> bool {
         let by_mut = |i: &usize| matches!(self.inf.get(&self.vars[*i].ty), Ty::Mut(_));
         let hit = match h {
-            H::MutMethod(..) | H::RefMut(_) | H::Store(..) | H::StoreSame(..) | H::SortKey(..) | H::CallV(..) | H::Break(..) | H::Continue(_) | H::Return(_) | H::Fail(..) => true,
+            H::MutMethod(..) | H::RefMut(_) | H::Store(..) | H::StoreSame(..) | H::SortKey(..) | H::CallV(..) | H::Break(..) | H::Continue(_) | H::Return(_) | H::Fail(..) | H::Rest => true,
             H::Take(i, ..) | H::Read(Place { root: Root::Slot(i, _), .. }) => by_mut(i),
             _ => false,
         };

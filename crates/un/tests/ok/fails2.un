@@ -1,10 +1,10 @@
 // fails を書かなければ、入りうる関数と、今ある実装のエラーを全部集める
 error NotFound { id: u64 }
-error Busy { }
+error Busy;
 fn load(id: u64) -> u64 { if id == 0 { fail NotFound { id }; } id +| 1 }
 fn safe(id: u64) -> u64 { id +| 100 }
 fn apply(f: fn(u64) -> u64, x: u64) -> u64 { f(x)? }
-fn add(v: &mut Vec<fn(u64) -> u64>) { v.push(|x| if x > 5 { fail Busy { } } else { x }); }
+fn add(v: &mut Vec<fn(u64) -> u64>) { v.push(|x| if x > 5 { fail Busy } else { x }); }
 fn run(v: &[fn(u64) -> u64], x: u64) -> Vec<u64> { v.map(|f| f(x)?)? }
 fn pick(b: bool) -> fn(u64) -> u64 { if b { safe } else { load } }
 struct Menu { on: fn(u64) -> u64, more: Vec<fn(u64) -> u64> }
@@ -21,11 +21,11 @@ fn main() {
     print(run(&v, 9) else match { NotFound _ => Vec[1u64], Busy _ => Vec[2u64] });  //> [2]
     print(apply(safe, 1), apply(load, 1)?);  //> 101 2
     print(pick(true)(3)?);  //> 103
-    let m = Menu { on: load, more: Vec[safe, |_| fail Busy { }] };
+    let m = Menu { on: load, more: Vec[safe, |_| fail Busy] };
     print((m.on)(4)?, m.more[1](2) else { 5 });  //> 5 5
-    let all: Vec<dyn Source> = Vec[Mem { }, Disk { }];
+    let all: Vec<dyn Source> = Vec[Mem, Disk];
     print(all.map(|s| s.get(0) else match { NotFound _ => 77 }));  //> [0, 77]
-    print(Mem { }.get(5), sum(&Mem { })?, Disk { }.two(3)?);  //> 5 3 5
+    print(Mem.get(5), sum(&Mem)?, Disk.two(3)?);  //> 5 3 5
     let quiet: Vec<fn(u64) -> u64 fails !> = Vec[safe, |x| x];
     print(quiet.map(|f| f(2)));  //> [102, 2]
 }

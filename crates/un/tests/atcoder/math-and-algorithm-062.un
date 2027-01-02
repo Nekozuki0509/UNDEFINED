@@ -7,7 +7,7 @@ fn main() {
     while path.len <= k {
         now = a[now];
         if visited[now] {
-            let i = path.index_of(now) else { return };
+            let i = path.index_of(now) else return;
             print(path[(k - i) % (path.len - i) + i] + 1);
             return;
         }

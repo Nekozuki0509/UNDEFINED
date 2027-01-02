@@ -83,7 +83,7 @@ fn main() {
     let mut r = Ring::new(2);
     for 1..=3 |x| { r.put(x); }
     print(r.buf);  //> [3, 2]
-    let mut h = Heap {};
+    let mut h = Heap;
     h.add(7);
     h.add(8);
     for &h.data |(d, i)| { print(d, h.pos[i]); }

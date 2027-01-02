@@ -10,6 +10,6 @@ fn main() {
 }
 
 fn same(v: &[char]) -> bool {
-    for v |x| { if x != v[0] { return false; } }
+    for v |x| { if x != v[0] return false; }
     true
 }

@@ -1,8 +1,8 @@
 // 失敗する関数を、値として渡す。|x| の中の ? は、その |x| から抜けるだけ
 error DbError { id: u64 }
-error NotFound : DbError { }
+error NotFound : DbError;
 error Timeout : DbError { sec: u64 }
-error Busy { }
+error Busy;
 
 fn load(id: u64) -> u64 {
     if id == 0 { fail NotFound { id }; }
@@ -17,7 +17,7 @@ fn twice(f: fn(u64) -> u64 fails _, x: u64) -> u64 { apply(f, apply(f, x)?)? }
 // この種類で失敗するものだけを受け取る
 fn only(f: fn(u64) -> u64 fails NotFound, x: u64) -> u64 { f(x) else match { NotFound e => e.id +| 7 } }
 fn strict(f: fn(u64) -> u64, x: u64) -> u64 { f(x) }
-fn make(n: u64) -> fn(u64) -> u64 fails Busy { |x| if x == n { fail Busy { } } else { x } }
+fn make(n: u64) -> fn(u64) -> u64 fails Busy { |x| if x == n { fail Busy } else { x } }
 
 // 本体の無い関数は、どのエラーで失敗してよいかを書く
 trait Source { fn get(&self, id: u64) -> u64 fails DbError; }
@@ -40,7 +40,7 @@ fn all(ps: &[dyn Plugin], n: u64) -> Vec<u64> {
 struct Button { on: fn(u64) -> u64 fails _ }
 
 struct Animal { n: u64, fn cry(&self) -> u64 fails Busy { self.n } }
-struct Dog : Animal { @override fn cry(&self) -> u64 { if self.n == 3 { fail Busy { }; } 7 } }
+struct Dog : Animal { @override fn cry(&self) -> u64 { if self.n == 3 { fail Busy; } 7 } }
 fn hear(a: &dyn Animal) -> u64 { a.cry()? }
 
 fn main() {
@@ -62,10 +62,10 @@ fn main() {
     print(g(4)?, g(0) else { 9 });  //> 5 9
     let f = make(3);
     print(f(3) else { 1 }, f(4)?);  //> 1 4
-    print(Mem { base: 5 }.get(3), total(&Mem { base: 5 }, &xs)?, total(&Disk { }, &xs)?);  //> 8 21 9
-    let ps: Vec<dyn Plugin> = Vec[P1 { }, P2 { }];
-    print(all(&ps, 4), all(&ps, 8), P1 { }.or_zero(8), P2 { }.run(3));  //> [4, 5] [58, 9] 0 4
-    let b = Button { on: |x| if x > 3 { fail Busy { } } else { x } };
+    print(Mem { base: 5 }.get(3), total(&Mem { base: 5 }, &xs)?, total(&Disk, &xs)?);  //> 8 21 9
+    let ps: Vec<dyn Plugin> = Vec[P1, P2];
+    print(all(&ps, 4), all(&ps, 8), P1.or_zero(8), P2.run(3));  //> [4, 5] [58, 9] 0 4
+    let b = Button { on: |x| if x > 3 { fail Busy } else { x } };
     print((b.on)(2)?, (b.on)(9) else { 77 });  //> 2 77
     print(hear(&Dog { n: 3 }) else match { Busy _ => 1 }, hear(&Animal { n: 4 })?, hear(&Dog { n: 1 })?);  //> 1 4 7
 }

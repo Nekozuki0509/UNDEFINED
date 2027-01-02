@@ -5,7 +5,7 @@ fn rank(hand: &str) -> (Kind, Vec<u8>) {
     let cards: Vec<(u8, char)> = hand.split_whitespace().filter_map(|c| {
         let cs = c.chars();
         let suit = cs.last()?;
-        let n = (cs.first() else { return None }) match { 'A' => 14, 'K' => 13, 'Q' => 12, 'J' => 11, '1' => 10, else |d| => d.to_digit()? };
+        let n = (cs.first() else return None) match { 'A' => 14, 'K' => 13, 'Q' => 12, 'J' => 11, '1' => 10, else |d| => d.to_digit()? };
         Some((n, suit))
     });
     let ns = cards.map(|(n, _)| n);

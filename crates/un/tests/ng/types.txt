@@ -1,60 +1,60 @@
 // struct
-struct A { x: u64 } fn main() { A { }; }  //! A の x がありません
+struct A { x: u64 } fn main() { A; }  //! A の x がありません
 struct A { x: u64 } fn main() { A { x: 1, y: 2 }; }  //! y というフィールドはありません
 struct A { x: u64 } fn main() { let a = A { x: 1 }; a.x = 2; }  //! a は書き換えられません
 struct A { x: u64 } fn main() { let a = A { x: 1 }; print(a.y); }  //! y というフィールドはありません
 struct A { x: u8 } fn main() { A { x: "a" }; }  //! u8 が必要ですが
 struct A { x: u64, x: u8 } fn main() { }  //! 2回定義されています
-struct a { } fn main() { }  //! 大文字で始めます
-struct A { fn f(&self) { } } fn main() { A { }.f; }  //! f はメソッドです
-struct A { fn f(&mut self) { } } fn main() { let a = A { }; a.f(); }  //! a は書き換えられません
-struct A { fn f(self) { } } fn main() { let a = A { }; (&a).f(); }  //! 借りたものからは呼べません
-struct A { pri x: u64 = 0 } fn main() { print(A { }.x); }  //! x は pri なので
-struct A { pri x: u64 } struct B : A { } fn main() { B { }; }  //! 親の値から埋めます
-struct A { pri fn f(&self) { } } fn main() { A { }.f(); }  //! f は pri なので
+struct a; fn main() { }  //! 大文字で始めます
+struct A { fn f(&self) { } } fn main() { A.f; }  //! f はメソッドです
+struct A { fn f(&mut self) { } } fn main() { let a = A; a.f(); }  //! a は書き換えられません
+struct A { fn f(self) { } } fn main() { let a = A; (&a).f(); }  //! 借りたものからは呼べません
+struct A { pri x: u64 = 0 } fn main() { print(A.x); }  //! x は pri なので
+struct A { pri x: u64 } struct B : A; fn main() { B; }  //! 親の値から埋めます
+struct A { pri fn f(&self) { } } fn main() { A.f(); }  //! f は pri なので
 struct A { name: String } fn main() { let v = Vec[A { name: "a" }]; let n = v[0].name; }  //! 要素は移動できません
 struct A { x: &mut u64 } fn main() { }  //! &mut をフィールドに入れるのは
 const X: u64 = X; fn main() { print(X); }  //! 自分自身を使っています
 // 継承
 struct A { fn f(&self) { } } struct B : A { fn f(&self) { } } fn main() { }  //! 親か trait に同じ名前があります
-struct A { } struct B : A { @override fn f(&self) { } } fn main() { }  //! 上書きする元の f がありません
+struct A; struct B : A { @override fn f(&self) { } } fn main() { }  //! 上書きする元の f がありません
 struct A { @final fn f(&self) { } } struct B : A { @override fn f(&self) { } } fn main() { }  //! f は @final なので
-@final struct A { } struct B : A { } fn main() { }  //! A は @final なので
-struct A { fn f(&self) -> u64; } struct B : A { } fn main() { }  //! B に f がありません
-struct A { fn f(&self) -> u64; } fn main() { A { }; }  //! f の本体が無いので
+@final struct A; struct B : A; fn main() { }  //! A は @final なので
+struct A { fn f(&self) -> u64; } struct B : A; fn main() { }  //! B に f がありません
+struct A { fn f(&self) -> u64; } fn main() { A; }  //! f の本体が無いので
 struct A { fn f(&self) -> u64 { 1 } } struct B : A { @override fn f(&self) -> u8 { 1 } } fn main() { }  //! f の型が、元と違います
-struct A : B { } struct B : A { } fn main() { }  //! 継承が輪になっています
-struct A { } struct B : A { } fn main() { let a: A = B { }; }  //! dyn A と書くと入ります
-@sealed struct A { } struct B : A { } fn main() { A { }; }  //! @sealed なので、直接は作れません
-struct A { } fn f(a: &mut dyn A) { a = A { }; } fn main() { }  //! 丸ごと入れ替えられるとは限りません
-struct A { } fn f(a: &mut dyn A) { let mut x = 1; (a, x) = (A { }, 2); } fn main() { }  //! 丸ごと入れ替えられるとは限りません
-@sealed struct A { } struct B : A { } fn f(a: &mut A) { } fn main() { let mut b = B { }; f(&mut b); }  //! &mut A が必要ですが、&mut B です
+struct A : B; struct B : A; fn main() { }  //! 継承が輪になっています
+struct A; struct B : A; fn main() { let a: A = B; }  //! dyn A と書くと入ります
+@sealed struct A; struct B : A; fn main() { A; }  //! @sealed なので、直接は作れません
+struct A; fn f(a: &mut dyn A) { a = A; } fn main() { }  //! 丸ごと入れ替えられるとは限りません
+struct A; fn f(a: &mut dyn A) { let mut x = 1; (a, x) = (A, 2); } fn main() { }  //! 丸ごと入れ替えられるとは限りません
+@sealed struct A; struct B : A; fn f(a: &mut A) { } fn main() { let mut b = B; f(&mut b); }  //! &mut A が必要ですが、&mut B です
 struct A { fn f(&self) { super.g(); } } fn main() { }  //! super は、継承した struct
 // trait
-trait T { fn f(&self); } struct A has T { } fn main() { }  //! T の f がありません
+trait T { fn f(&self); } struct A has T; fn main() { }  //! T の f がありません
 trait T { fn f(&self); } struct A has T { fn f(&self) { } } fn main() { }  //! 親か trait に同じ名前があります
 trait T { fn f(&self); } struct A has T { @override fn f(&self) -> u8 { 1 } } fn main() { }  //! f の型が、元と違います
-trait T { fn f(&self); } struct A { } fn g(x: &dyn T) { } fn main() { g(&A { }); }  //! &dyn T が必要ですが
+trait T { fn f(&self); } struct A; fn g(x: &dyn T) { } fn main() { g(&A); }  //! &dyn T が必要ですが
 trait T { fn f(&self); } struct A { x: T } fn main() { }  //! &dyn T のように書きます
-trait T { fn f(&self); } trait U { fn f(&self); } struct A { } impl T for A { fn f(&self) { } } impl U for A { fn f(&self) { } } fn main() { A { }.f(); }  //! f の候補が2つ以上あります
+trait T { fn f(&self); } trait U { fn f(&self); } struct A; impl T for A { fn f(&self) { } } impl U for A { fn f(&self) { } } fn main() { A.f(); }  //! f の候補が2つ以上あります
 trait T { fn f(&self); } impl T for u64 { fn f(&self) { } } fn main() { let a = 1u64; let b: &dyn T = &a; }  //! 自分で宣言した struct と enum だけです
-struct A { } fn main() { A { } + A { }; }  //! has Add を付けて
-struct A { } fn main() { print(A { } < A { }); }  //! 大小を比べられない型です
+struct A; fn main() { A + A; }  //! has Add を付けて
+struct A; fn main() { print(A < A); }  //! 大小を比べられない型です
 // enum
 enum E { A, B } fn main() { E::C; }  //! C という値はありません
 enum E { A, B } fn main() { let e = .A; }  //! どの enum の値かわかりません
 enum E { A, B(u64) } fn main() { E::B; }  //! B の中身は 1 個ですが
 enum E { A, B(u64) } fn f(e: E) -> u64 match { .A => 0 } fn main() { }  //! B の場合がありません
 enum E { A, B(Option<u64>) } fn f(e: E) -> u64 match { .A => 0, .B(None) => 1 } fn main() { }  //! B(Some(_)) の場合がありません
-@sealed struct R { } struct X : R { } struct Y : R { } fn f(r: &R) -> u64 match { X _ => 0 } fn main() { }  //! Y の場合がありません
+@sealed struct R; struct X : R; struct Y : R; fn f(r: &R) -> u64 match { X _ => 0 } fn main() { }  //! Y の場合がありません
 enum E { A, B } fn main() { E::A match { x => 1, else => 2 }; }  //! x は何にでも当てはまります
 // union
 fn f(x: u64 | String) -> u64 match { u64 n => n } fn main() { }  //! String の場合がありません
 fn f(x: u64 | String) { } fn main() { f(1.5); }  //! String | u64 が必要ですが、f64 です
 fn f(x: u64 | u8) { } fn main() { f(1); }  //! どの整数の型かわかりません
 fn f(x: u64 | String) -> u64 { x } fn main() { }  //! u64 が必要ですが、String | u64 です
-struct A { } struct B : A { } fn f(x: A | B) { } fn main() { }  //! B は A の子です
-struct A { } struct B { } fn f(x: A) { print(x is B); } fn main() { }  //! A の値が B になることはありません
+struct A; struct B : A; fn f(x: A | B) { } fn main() { }  //! B は A の子です
+struct A; struct B; fn f(x: A) { print(x is B); } fn main() { }  //! A の値が B になることはありません
 // |x| ..
 fn main() { let mut n = 1; let f = |x: u64| { n += x; }; }  //! 外の変数 n は、クロージャの中からはまだ書き換えられません
 fn main() { let mut v = Vec[1]; let f = || v.push(2); }  //! 外の変数 v は、クロージャの中からはまだ書き換えられません
@@ -68,18 +68,18 @@ fn f<T>(a: T, b: T) -> bool { a < b } fn main() { }  //! 大小を比べられ�
 fn f<T>(a: T, b: T) -> T { a + b } fn main() { }  //! T にこの計算はありません
 fn f<T>(a: &T) { a.show(); } fn main() { }  //! show というメソッドがあるとは限りません
 fn f<T>(a: &T) -> T { a } fn main() { }  //! T が必要ですが、&T です
-fn f<T has Ord>(a: T) { } struct A { } fn main() { f(A { }); }  //! T には Ord が要りますが、A にはありません
+fn f<T has Ord>(a: T) { } struct A; fn main() { f(A); }  //! T には Ord が要りますが、A にはありません
 fn f<T has Ord>(a: T) { } fn g<U>(u: U) { f(u); } fn main() { }  //! T には Ord が要りますが、U にはありません
 fn f<T: i64 | f64>(a: T) { } fn main() { f("x"); }  //! f64 | i64 のどれか
-struct A { } struct B { } fn f<T: A>(a: &T) { } fn main() { f(&B { }); }  //! T には A かその子が要ります
+struct A; struct B; fn f<T: A>(a: &T) { } fn main() { f(&B); }  //! T には A かその子が要ります
 fn f<T>() { } fn main() { f(); }  //! 型の引数が決まりません
 fn f<T>(x: T) { } fn main() { f<u64, u8>(1); }  //! 型の引数は 1 個ですが、2 個
 struct S<T> { x: T } fn f(s: S) { } fn main() { }  //! S の型の引数がありません
 struct S<T> { x: T } fn main() { let s = S<u64> { x: "a" }; }  //! u64 が必要ですが
 struct S<T> { x: T } fn f(s: S<u64>) { } fn main() { f(S { x: "a" }); }  //! u64 が必要ですが
-struct S<T has Ord> { x: T } struct A { } fn f(s: &S<A>) { } fn main() { }  //! T には Ord が要りますが、A
-struct M<const n: usize> { } fn f(m: M<u64>) { } fn main() { }  //! n には数を書きます
-struct M<const n: usize> { } fn f(m: M<3>) { } fn main() { f(M<2> { }); }  //! M<3> が必要ですが、M<2> です
+struct S<T has Ord> { x: T } struct A; fn f(s: &S<A>) { } fn main() { }  //! T には Ord が要りますが、A
+struct M<const n: usize>; fn f(m: M<u64>) { } fn main() { }  //! n には数を書きます
+struct M<const n: usize>; fn f(m: M<3>) { } fn main() { f(M<2> { }); }  //! M<3> が必要ですが、M<2> です
 struct S<T> { x: T } impl Show for S<u64> { } trait Show { } fn main() { }  //! 型の引数は、そのまま並べます
 struct A has Ord { f: fn(u64) -> u64 } fn main() { }  //! A に Ord は付けられません
 fn f<T>(n: u64, x: T) { if n > 0 { f(n - 1, Some(x)); } } fn main() { f(1, 1u8); }  //! 増え続けています
@@ -96,10 +96,10 @@ fn main() { [1, 2].filter(|x| x); }  //! bool が必要ですが
 enum E { A(u64), B } fn main() { let E::A(x) = E::B; }  //! 必ず当てはまるパターンだけ
 enum E { A(u64), B } fn main() { let E::A(x) = E::B else { print(1); }; }  //! この先へ進めません
 // 実行時に決まる、数の引数
-struct D<const n: usize> { } fn main() { let mut k: usize = 3; let d = D<k> { }; }  //! k は mut なので
-struct D<const n: usize> { } fn f<const n: usize>(a: &D<n>, b: &D<n>) { } fn main() { let (j, k) = (3usize, 3usize); f(&D<j> { }, &D<k> { }); }  //! &D<j> が必要ですが、&D<k> です
-struct D<const n: usize> { } fn main() { let k = "a"; let d = D<k> { }; }  //! k は整数とは限らない
-struct D<const n: u8> { } fn main() { let k: usize = 3; let d = D<k> { }; }  //! n は u8 ですが、k は usize です
+struct D<const n: usize>; fn main() { let mut k: usize = 3; let d = D<k> { }; }  //! k は mut なので
+struct D<const n: usize>; fn f<const n: usize>(a: &D<n>, b: &D<n>) { } fn main() { let (j, k) = (3usize, 3usize); f(&D<j> { }, &D<k> { }); }  //! &D<j> が必要ですが、&D<k> です
+struct D<const n: usize>; fn main() { let k = "a"; let d = D<k> { }; }  //! k は整数とは限らない
+struct D<const n: u8>; fn main() { let k: usize = 3; let d = D<k> { }; }  //! n は u8 ですが、k は usize です
 // 呼び分けと引数
 fn f { (x: u8) { } (x: u64) { } } fn main() { f(5); }  //! f の候補が2つ以上あります
 fn f { (x: u8) { } (x: &str) { } } fn main() { f(1.5); }  //! (f64) に合う f がありません
@@ -123,18 +123,18 @@ fn f(a: u8, b: u8 = a + c) { } fn main() { let c = 1u8; f(1); }  //! c が見つ
 fn f(a: u8, b: u8 = a) { } fn main() { f(1); print(a); }  //! a が見つかりません
 struct A { fn f { (&self, x: u8) { } (&self, x: &str) { } } } struct B : A { @override fn f { (&self, x: bool) { } } } fn main() { }  //! 上書きする元の f がありません
 // From
-struct A { x: u8 } struct B { } fn main() { let b: B = A { x: 1 }.into(); }  //! B に From がありません
+struct A { x: u8 } struct B; fn main() { let b: B = A { x: 1 }.into(); }  //! B に From がありません
 struct A { x: u8 } @from(A) struct B { x: u8 } fn main() { let b = A { x: 1 }.into(); }  //! どの型に変えるのか
 struct A { x: u8 } @from(A) struct B { x: u8 } fn main() { let b: B = A { x: 1 }; }  //! B が必要ですが、A です
 struct A { x: u8 } @from(A) struct B { y: u8 } fn main() { }  //! A に y がないので
 struct A { x: u8 } @from(A) struct B { x: &str } fn main() { }  //! &str が必要ですが
 struct A { x: u8 } @implicit @from(A) struct B { x: u8 } @implicit @from(B) struct C { x: u8 } fn main() { let c: C = A { x: 1 }; }  //! C が必要ですが、A です
-struct A { } impl From<A> for Nai { fn from(a: A) -> Self { } } fn main() { }  //! Nai という型はありません
-trait T<X> { fn f(&self, x: X); } struct A has T { } fn main() { }  //! T の型の引数は 1 個ですが、0 個
+struct A; impl From<A> for Nai { fn from(a: A) -> Self { } } fn main() { }  //! Nai という型はありません
+trait T<X> { fn f(&self, x: X); } struct A has T; fn main() { }  //! T の型の引数は 1 個ですが、0 個
 trait T<X> { fn f(&self, x: X); } struct A has T<u8> { @override fn f(&self, x: u64) { } } fn main() { }  //! f の型が、元と違います
 trait T<X> { fn f(&self, x: X); } fn g<Y, C has T<Y>>(c: C) { } fn main() { }  //! まだ決まった型しか書けません
 @implicit struct A { x: u8 } fn main() { }  //! @implicit は、@from か @into の付いた
 @implicit fn f() { } fn main() { }  //! @implicit は、@from か @into の付いた
-trait T { } @implicit impl T for A { } struct A { } fn main() { }  //! @implicit は、@from か @into の付いた
+trait T { } @implicit impl T for A { } struct A; fn main() { }  //! @implicit は、@from か @into の付いた
 struct A { @from(x) fn f() { } } fn main() { }  //! @from と @into を付けられるのは
-@from(A) enum B { X } struct A { } fn main() { }  //! @from と @into を付けられるのは
+@from(A) enum B { X } struct A; fn main() { }  //! @from と @into を付けられるのは

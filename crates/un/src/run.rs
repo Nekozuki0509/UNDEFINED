@@ -260,7 +260,7 @@ fn write<E>(v: &Value, s: &mut String, own: &mut dyn FnMut(&Value) -> Result<Opt
                     list(a[..a.len() - c.nums].iter(), s, own)?;
                     s.push(')');
                 }
-                Shape::Named(ns) if ns.is_empty() => s.push_str(" {}"),
+                Shape::Named(ns) if ns.is_empty() => {}
                 Shape::Named(ns) => {
                     s.push_str(" { ");
                     for (i, (n, x)) in ns.iter().zip(a.iter()).enumerate() {

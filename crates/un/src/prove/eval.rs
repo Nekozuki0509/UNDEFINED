@@ -108,6 +108,7 @@ impl<'a> Cx<'a> {
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
             }
+            H::Rest => unreachable!("検査の終わりまでに、腕に置き換えてある"),
             H::Pass(a, _) | H::Hot(a, _) | H::Cool(a) | H::Inner(a, _) => self.eval(st, a),
             H::Fail(a, ..) => {
                 self.eval(st, a);

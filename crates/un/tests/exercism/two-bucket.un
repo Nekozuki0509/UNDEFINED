@@ -1,4 +1,4 @@
-error Impossible { }
+error Impossible;
 
 fn measure(one: u64, two: u64, goal: u64, start: &str) -> (u64, String, u64) {
     let first = if start == "one" { (one, 0) } else { (0, two) };
@@ -14,7 +14,7 @@ fn measure(one: u64, two: u64, goal: u64, start: &str) -> (u64, String, u64) {
             if !seen.contains(&s) { seen.insert(s); queue.push_back((n +| 1, s)); }
         }
     }
-    fail Impossible { }
+    fail Impossible
 }
 
 // ---- ここから下は tools/exercism.py が作る ----

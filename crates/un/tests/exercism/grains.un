@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn square(square: i64) -> u64 {
-    if square < 1 || square > 64 { fail Bad { }; }
+    if square < 1 || square > 64 fail Bad;
     1u64 << (square - 1)
 }
 fn total() -> u64 { u64::MAX }

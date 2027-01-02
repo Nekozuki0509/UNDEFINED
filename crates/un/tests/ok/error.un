@@ -1,7 +1,7 @@
 // エラー。どのエラーで失敗するかは、書かなくても推論される
 @sealed error DbError { query: String }
 error NotFound : DbError { id: u64 }
-error Timeout : DbError { }
+error Timeout : DbError;
 error NetError { code: u64 }
 
 struct User { name: String, id: u64 }

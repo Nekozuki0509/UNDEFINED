@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn create(row: i64, column: i64) -> u8 {
-    if row < 0 || row > 7 || column < 0 || column > 7 { fail Bad { }; }
+    if row < 0 || row > 7 || column < 0 || column > 7 fail Bad;
     0
 }
 fn can_attack(a: (i64, i64), b: (i64, i64)) -> bool {

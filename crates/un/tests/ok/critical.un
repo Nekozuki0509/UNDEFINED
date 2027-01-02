@@ -1,7 +1,7 @@
 // @critical のエラーは、名前を書かないと受けられない
 @critical error DataLoss { path: String }
 error NetError { code: u64 }
-error Lost : DataLoss { }   // 親が @critical なら、子も @critical
+error Lost : DataLoss;   // 親が @critical なら、子も @critical
 fn save(n: u64) -> u64 {
     if n == 1 { fail DataLoss { path: "a" }; }
     if n == 2 { fail NetError { code: n }; }
@@ -24,7 +24,7 @@ fn main() {
     for 1..=4u64 |n| {
         print(save(n) else match { DataLoss _ => 10, else => 20 }, cache(n) else { 30 }, soft(n) else { 40 });
         print(part(n) else match { DataLoss _ => 11, }, part2(n) else match { DataLoss _ => 12 });
-        print(pay(n) else match { DataLoss _ => 1, NetError _ => 2 }, keep(n) else match { DataLoss _ => 3 }, run(&S { }, n));
+        print(pay(n) else match { DataLoss _ => 1, NetError _ => 2 }, keep(n) else match { DataLoss _ => 3 }, run(&S, n));
         save(n) match { Ok(x) => print(x), Err(DataLoss _) => print("lost"), Err(_) => print("net") };
     }
 }

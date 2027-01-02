@@ -1,4 +1,4 @@
-error Missing { }
+error Missing;
 
 fn find(array: &[i64], value: i64) -> usize {
     let mut lo = 0;
@@ -11,7 +11,7 @@ fn find(array: &[i64], value: i64) -> usize {
             else => hi = mid,
         }
     }
-    fail Missing { }
+    fail Missing
 }
 
 // ---- ここから下は tools/exercism.py が作る ----

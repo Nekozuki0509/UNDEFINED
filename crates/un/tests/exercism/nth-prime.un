@@ -1,12 +1,12 @@
-error Bad { }
+error Bad;
 
 fn prime(number: u64) -> u64 {
-    if number == 0 { fail Bad { }; }
+    if number == 0 fail Bad;
     let mut found: Vec<u64> = Vec[];
     let mut n = 2;
     loop {
         if found.take_while(|p| p *| p <= n).all(|p| n % p != 0) { found.push(n); }
-        if found.len >= number { return n; }
+        if found.len >= number return n;
         n += 1;
     }
 }

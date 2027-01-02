@@ -1,10 +1,10 @@
-error Bad { }
+error Bad;
 
 fn largest_product(digits: &str, span: i64) -> u64 {
-    if span < 0 || span > digits.len { fail Bad { }; }
+    if span < 0 || span > digits.len fail Bad;
     let mut v: Vec<u64> = Vec[];
-    for digits.chars() |c| { v.push(c.to_digit() else { fail Bad { } }); }
-    if span == 0 { return 1; }
+    for digits.chars() |c| { v.push(c.to_digit() else fail Bad); }
+    if span == 0 return 1;
     v.windows(span as usize).map(|w| w.fold(1, |a, x| a *| x)).max() else { 0 }
 }
 

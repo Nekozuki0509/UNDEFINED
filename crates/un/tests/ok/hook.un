@@ -4,7 +4,7 @@
 @critical error DataLoss { path: String }
 error NetError { code: u64 }
 error DbError { id: u64 }
-error SaveFailed { }
+error SaveFailed;
 struct User { id: u64, name: String }
 
 fn load(id: u64) -> u64 {
@@ -19,7 +19,7 @@ fn save(id: u64) -> u64 { let a = load(id)?; a +| load(0)? }
 fn direct(u: User) -> u64 { if u.id > 3 { fail DbError { id: u.id }; } let v = u; v.id }
 @try(|e| e match {
     NetError x => fail @critical x,
-    DbError _ => fail SaveFailed { },
+    DbError _ => fail SaveFailed,
     else => print("その他", tag),
 })
 fn charge(id: u64, tag: &str) -> u64 { let tag2 = tag; load(id)? }

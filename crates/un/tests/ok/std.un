@@ -1,9 +1,9 @@
 // 標準ライブラリの関数と、数や文字列の書き方
 struct P { n: u64, s: String }
-error E { }
+error E;
 fn big(x: u64) -> bool { x > 1 }
 fn pick(x: u64) -> Option<u64> {
-    if x == 9 { fail E { }; }
+    if x == 9 { fail E; }
     if x > 1 { Some(x) } else { None }
 }
 

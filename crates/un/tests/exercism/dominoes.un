@@ -1,5 +1,5 @@
 fn can_chain(dominoes: &[(u8, u8)]) -> bool {
-    let (a, b) = dominoes.first() else { return true };
+    let (a, b) = dominoes.first() else return true;
     go(&dominoes[1..], a, b)
 }
 /// 残りを全部つないで、`start` に戻れるか
