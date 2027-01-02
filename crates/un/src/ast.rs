@@ -185,8 +185,15 @@ pub enum P {
     /// 名前と、`mut` かどうか
     Bind(String, bool),
     Lit(Box<Expr>),
-    Range(Box<Expr>, Box<Expr>, bool),
+    /// 端を省くと、そちらは終わりが無い
+    Range(Option<Box<Expr>>, Option<Box<Expr>>, bool),
     Tup(Vec<Pat>),
+    /// `[a, .., z]`
+    Row(Vec<Pat>),
+    /// 組や配列の中の `..`
+    Rest,
+    /// `x @ 1..5`、`rest @ ..`
+    At(String, bool, Box<Pat>),
     Some(Box<Pat>),
     None,
     /// `Werewolf w`、`u64 _`。型だけなら中は `Wild`
@@ -194,6 +201,42 @@ pub enum P {
     /// `User { name, .. }`、`Length::Meter(x)`、`.Wolf`。1つ目は enum の名前(省いたら空)
     Con(Option<String>, String, PArgs),
     Or(Vec<Pat>),
+}
+
+impl Pat {
+    /// 当てはまらないことがある形か。型を見ないとわからないものは `false`
+    pub fn refutable(&self) -> bool {
+        match &self.k {
+            P::Wild | P::Bind(..) | P::Rest => false,
+            P::Tup(v) => v.iter().any(Pat::refutable),
+            P::At(_, _, p) => p.refutable(),
+            _ => true,
+        }
+    }
+    /// 配列のパターンを含むか
+    pub fn has_row(&self) -> bool {
+        match &self.k {
+            P::Row(_) => true,
+            P::Tup(v) | P::Or(v) | P::Con(_, _, PArgs::Tup(v)) => v.iter().any(Pat::has_row),
+            P::Con(_, _, PArgs::Named(v, _)) => v.iter().any(|x| x.2.has_row()),
+            P::At(_, _, p) | P::Some(p) => p.has_row(),
+            _ => false,
+        }
+    }
+    fn is_rest(&self) -> bool {
+        matches!(&self.k, P::Rest) || matches!(&self.k, P::At(_, _, p) if matches!(p.k, P::Rest))
+    }
+    /// `(a, .., z)` を、長さ `n` に広げる
+    pub fn spread(v: &[Pat], n: usize) -> Vec<Pat> {
+        let Some((a, r, z)) = Pat::split(v) else { return v.to_vec() };
+        let wild = Pat { k: P::Wild, span: r.span };
+        a.iter().cloned().chain(std::iter::repeat_n(wild, n.saturating_sub(v.len() - 1))).chain(z.iter().cloned()).collect()
+    }
+    /// `..` の前と、`..` と、後ろ
+    pub fn split(v: &[Pat]) -> Option<(&[Pat], &Pat, &[Pat])> {
+        let k = v.iter().position(Pat::is_rest)?;
+        Some((&v[..k], &v[k], &v[k + 1..]))
+    }
 }
 
 #[derive(Clone, Debug)]

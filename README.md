@@ -114,7 +114,7 @@ const DEBUG: bool = false;
 
 ## 進み具合
 
-**今ここ: 4-8「関数や型を書き換える印を、自分で作る」**
+**今ここ: 4-7b「元の言語より狭まっている所を、元に戻す」**
 
 | 段階 | できるようになること | 状態 |
 |---|---|---|
@@ -156,7 +156,12 @@ const DEBUG: bool = false;
   - [x] 文字列や並びの関数、`0o17` `1e3` `/* */`、表示の桁数、コマンドの引数 ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
   - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる ([#36](https://github.com/Nekozuki0509/Liquet/pull/36))
   - [x] Exercism を書いて長かった所を短く書けるようにする: `if c fail Bad;`、`|Ok(x)|`、共通の処理を持つ腕 `any => { .. match { .. } }` ([#37](https://github.com/Nekozuki0509/Liquet/pull/37))
-- [ ] **4-8 関数や型を書き換える印を、自分で作る** ← 今ここ
+- [ ] **4-7b 元の言語より狭まっている所を、元に戻す** ← 今ここ
+  - [x] パターン: `A(x) | B(x)`、`x @ 1..5`、`[a, .., z]`、定数、`..3`、`if a is Some(x) && x > 2`、確かめた後の型
+  - [ ] 関数と並び: 関数の中の `fn`、`P::g` を値に、引数の分解、`step_by` `retain`、終わりの無い並び
+  - [ ] 型と trait: `+=` だけの演算子、右が別の型の演算子、親の trait、関連型、`type U = u64;`、`struct M(u8);`、数の付いた `enum`、全部の型への `impl`
+  - [ ] `union` とオーバーロード: 共通のフィールド、`"a" | "b"`、オーバーロードへの自動の振り分け、`@foo { .. }` を置ける場所
+- [ ] **4-8 関数や型を書き換える印を、自分で作る**
   - [ ] コンパイル中に型を調べる: フィールドの名前と型、付いている trait
   - [ ] `struct` などを受け取って、メソッドを足す: `@json struct User { .. }`
   - [ ] 関数を受け取って、前後に処理を足す: `@timer fn work() { .. }`
@@ -219,7 +224,7 @@ const DEBUG: bool = false;
 - [ ] 軽いスレッド: `scope` `spawn` `timeout`
 - [ ] `lock m |v| { .. }` と、途中で落ちないことの確認
 - [ ] 別のスレッドに渡してよい型かを、自動で調べる
-- [ ] `@shared` `@weak` `@atomic` `@mutex`、`static`
+- [ ] `Shared<T>` `Weak<T>` `Atomic<T>` `Mutex<T>`、`static`
 
 ### どの段階に入れるか、まだ決めていないもの
 

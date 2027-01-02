@@ -1,0 +1,81 @@
+// パターン。Rust と同じ広さで書ける
+const MAX: u8 = 9;
+struct Limits { x: u8, const LOW: u8 = 2; }
+enum Shape { Circle(u64), Square(u64), Empty }
+struct Animal { name: String }
+struct Dog : Animal { age: u8, fn bark(&self) { print("{self.name}: ワン"); } }
+
+fn area(s: &Shape) -> u64 {
+    s match {
+        Shape::Circle(r @ 100..) | Shape::Square(r @ 100..) => 0 *| r,
+        Shape::Circle(r) | Shape::Square(r) => r *| r,
+        Shape::Empty => 0,
+    }
+}
+fn sum(v: &[i64]) -> i64 {
+    v match { [] => 0, [x, rest @ ..] => x +| sum(rest) }
+}
+fn ends(v: &[u8]) -> String {
+    v match {
+        [] => "空",
+        [a] => "1つ {a}",
+        [a, b] => "2つ {a} {b}",
+        [a, .., z] => "{a} から {z}",
+    }
+}
+// 全部の値を受けていれば、else は要らない
+fn size(x: u8) -> &str {
+    x match { MAX => "max", ..Limits::LOW => "low", Limits::LOW..=50 => "mid", 51.. => "high" }
+}
+fn pair(t: (u8, bool)) -> u8 {
+    t match { (..=9, _) => 1, (10.., true) => 2, (10.., false) => 3 }
+}
+fn greet(a: &dyn Animal) {
+    // 確かめた先では、Dog として使える
+    if a is Dog && a.age > 1 { a.bark(); print(a.age); } else { print(a.name); }
+}
+
+fn main() {
+    print(area(&Shape::Circle(3)), area(&Shape::Square(4)), area(&Shape::Square(200)), area(&Shape::Empty));  //> 9 16 0 0
+    print(sum(&[1, 2, 3]));  //> 6
+    for [Vec[], Vec[1u8], Vec[1, 2], Vec[1, 2, 3]] |v| { print(ends(&v)); }
+    //> 空
+    //> 1つ 1
+    //> 2つ 1 2
+    //> 1 から 3
+    print(size(1), size(2), size(9), size(60));  //> low mid max high
+    print(pair((3, true)), pair((30, true)), pair((30, false)));  //> 1 2 3
+
+    let (a, ..) = (1, 2, 3);
+    let (.., z) = (1, 2, 3);
+    let [x, y] = [7, 8];
+    let [k, v] = "key=value".split("=") else return;
+    print(a, z, x, y, k, v);  //> 1 3 7 8 key value
+
+    for [Some(3), Some(1), None] |o| {
+        if o is Some(n) && n > 2 { print("大きい", n); } else { print("-"); }
+    }
+    //> 大きい 3
+    //> -
+    //> -
+    let o = Some(5);
+    print(o is Some(n) && n > 2, if { o is Some(n) && n > 9 => n, o is Some(n) => n *| 10, else => 0 });  //> true 50
+    (1, Some(4)) match { (1, q) if q is Some(n) && n > 3 => print(n), _ => print("no") }  //> 4
+
+    greet(&Dog { name: "ポチ", age: 3 });
+    greet(&Animal { name: "タマ" });
+    //> ポチ: ワン
+    //> 3
+    //> タマ
+
+    let mut w = [1, 2, 3];
+    if &mut w |[first, .., last]| { first = 9; last = 8; }
+    print(w);  //> [9, 2, 8]
+
+    // { } で終わった文の後は、次の文
+    if w.len > 2 { print("a"); }
+    [1, 2].map(print);
+    //> a
+    //> 1
+    //> 2
+}

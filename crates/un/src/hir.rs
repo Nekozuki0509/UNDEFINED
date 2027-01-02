@@ -114,6 +114,8 @@ pub enum H {
     Match(Box<H>, Vec<(Option<PatH>, Option<H>, H)>, Span),
     /// `any => { .. }` の中の、腕が入る所。検査が終わるまでに `fill` で消える
     Rest,
+    /// 配列の長さが、どのパターンとも合わないとき。来ないことを示せなければエラーにする
+    Stuck(Span),
     While(Box<H>, Box<H>, Box<H>, usize),
     /// `while q.pop() |x|`
     WhileBind(Box<H>, bool, PatH, Box<H>, Box<H>, usize),
@@ -193,6 +195,10 @@ pub enum PatH {
     Some(Box<PatH>),
     None,
     Or(Vec<PatH>),
+    /// 同じ値を、全部に当てる
+    And(Vec<PatH>),
+    /// 配列の初めと終わり。間があれば、残りを受けるパターン。無ければ、長さがちょうど合うときだけ
+    Row(Vec<PatH>, Option<Box<PatH>>, Vec<PatH>),
     /// この中のどれかの型なら、値を全体として中のパターンに当てる
     Is(Vec<usize>, Box<PatH>),
     /// この中のどれかの型なら、フィールドを当てる
@@ -424,7 +430,7 @@ impl H {
     /// すぐ下にある式を、順に渡す。
     pub fn $name$(<$life>)?(&$($life)? $($m)? self, f: &mut dyn FnMut(&$($life)? $($m)? H)) {
         match self {
-            H::Const(_) | H::Rest | H::Take(..) | H::FnVal(_) | H::Lambda(_) | H::Continue(_) => {}
+            H::Const(_) | H::Rest | H::Stuck(_) | H::Take(..) | H::FnVal(_) | H::Lambda(_) | H::Continue(_) => {}
             H::Read(p) | H::RefMut(p) | H::Len(p) => p.$name(f),
             H::Bin(_, a, z, _) | H::Wrap(_, a, z, _) | H::BitCat(a, z, _) | H::Else(a, z, _) | H::Fill(a, z, _) | H::FillFn(_, a, z, _) => {
                 f(a);
@@ -559,11 +565,23 @@ impl H {
     }
 }
 impl PatH {
+    /// 変数の番号を付け替える
+    pub fn rename(&mut self, f: &dyn Fn(usize) -> usize) {
+        match self {
+            PatH::Bind(i) => *i = f(*i),
+            PatH::Tup(v) | PatH::Or(v) | PatH::And(v) => v.iter_mut().for_each(|p| p.rename(f)),
+            PatH::Row(a, m, z) => a.iter_mut().chain(m.iter_mut().map(|m| &mut **m)).chain(z).for_each(|p| p.rename(f)),
+            PatH::Some(p) | PatH::Is(_, p) => p.rename(f),
+            PatH::Obj(_, v) => v.iter_mut().for_each(|p| p.1.rename(f)),
+            PatH::Wild | PatH::Lit(_) | PatH::Range(..) | PatH::None => {}
+        }
+    }
     /// 束縛する変数
     pub fn slots(&self, out: &mut Vec<usize>) {
         match self {
             PatH::Bind(i) => out.push(*i),
-            PatH::Tup(v) | PatH::Or(v) => v.iter().for_each(|p| p.slots(out)),
+            PatH::Tup(v) | PatH::Or(v) | PatH::And(v) => v.iter().for_each(|p| p.slots(out)),
+            PatH::Row(a, m, z) => a.iter().chain(m.iter().map(|m| &**m)).chain(z).for_each(|p| p.slots(out)),
             PatH::Some(p) | PatH::Is(_, p) => p.slots(out),
             PatH::Obj(_, v) => v.iter().for_each(|p| p.1.slots(out)),
             _ => {}

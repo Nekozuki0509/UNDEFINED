@@ -13,6 +13,8 @@ enum Head<'a> {
     None,
     /// 組の要素の数
     Tup(usize),
+    /// 配列の長さ
+    Arr(usize),
     /// 型や enum の値の番号と、フィールドの数
     Con(usize, usize),
     /// この範囲の整数か文字
@@ -28,6 +30,13 @@ const FALSE: &Value = &Value::Bool(false);
 
 fn wild(p: &PatH) -> bool {
     matches!(p, PatH::Wild | PatH::Bind(_))
+}
+/// `x @ p` の中身
+fn bare(p: &PatH) -> &PatH {
+    match p {
+        PatH::And(v) => bare(v.iter().find(|p| !wild(bare(p))).unwrap_or(WILD)),
+        p => p,
+    }
 }
 /// 整数か文字のパターンなら、その範囲
 fn range(p: &PatH) -> Option<(i128, i128)> {
@@ -51,6 +60,10 @@ fn width(p: &PatH, id: usize) -> usize {
 /// `rows` のどれにも当てはまらず、`q` に当てはまる値があるか。
 pub fn useful(rows: &[Vec<&PatH>], q: &[&PatH]) -> bool {
     let Some((p, rest)) = q.split_first() else { return rows.is_empty() };
+    if matches!(p, PatH::And(_)) || rows.iter().any(|r| matches!(r[0], PatH::And(_))) {
+        let rows: Vec<_> = rows.iter().map(|r| [&[bare(r[0])], &r[1..]].concat()).collect();
+        return useful(&rows, &[&[bare(p)], rest].concat());
+    }
     if let PatH::Or(v) = p {
         return v.iter().any(|p| useful(rows, &[&[p], rest].concat()));
     }
@@ -74,13 +87,17 @@ pub fn useful(rows: &[Vec<&PatH>], q: &[&PatH]) -> bool {
 /// `q` に当てはまる値の種類を並べる。
 fn heads<'a>(rows: &[Vec<&'a PatH>], q: &'a PatH) -> Vec<Head<'a>> {
     let all = || rows.iter().map(|r| r[0]).chain([q]);
+    // 一番長いものより長ければ、どれも同じ扱いになる
+    let long = || all().map(|p| if let PatH::Row(a, _, z) = p { a.len() + z.len() } else { 0 }).max().unwrap_or(0) + 1;
     let width = |id: usize| all().map(|p| width(p, id)).max().unwrap_or(0);
     match q {
         PatH::Some(_) => vec![Head::Some],
         PatH::None => vec![Head::None],
         PatH::Tup(v) => vec![Head::Tup(v.len())],
         PatH::Is(ids, _) | PatH::Obj(ids, _) => ids.iter().map(|i| Head::Con(*i, width(*i))).collect(),
-        PatH::Or(_) => unreachable!("先に分けている"),
+        PatH::Row(a, None, z) => vec![Head::Arr(a.len() + z.len())],
+        PatH::Row(a, _, z) => (a.len() + z.len()..=long()).map(Head::Arr).collect(),
+        PatH::Or(_) | PatH::And(_) => unreachable!("先に分けている"),
         PatH::Lit(_) | PatH::Range(..) => {
             let Some((a, z)) = range(q) else {
                 let PatH::Lit(v) = q else { unreachable!() };
@@ -99,6 +116,7 @@ fn heads<'a>(rows: &[Vec<&'a PatH>], q: &'a PatH) -> Vec<Head<'a>> {
         PatH::Wild | PatH::Bind(_) => match all().find(|p| !wild(p)) {
             Some(PatH::Tup(v)) => vec![Head::Tup(v.len())],
             Some(PatH::Some(_) | PatH::None) => vec![Head::Some, Head::None],
+            Some(PatH::Row(..)) => (0..=long()).map(Head::Arr).collect(),
             Some(PatH::Lit(Value::Bool(_))) => vec![Head::Lit(TRUE), Head::Lit(FALSE)],
             _ => vec![Head::Other],
         },
@@ -114,12 +132,15 @@ fn pick<'a>(h: &Head, r: &[&'a PatH]) -> Option<Vec<&'a PatH>> {
         (Head::Some, PatH::Some(p)) => vec![p],
         (Head::None, PatH::None) => vec![],
         (Head::Tup(_), PatH::Tup(v)) => v.iter().collect(),
+        (Head::Arr(n), PatH::Row(a, m, z)) if a.len() + z.len() == *n || (m.is_some() && a.len() + z.len() < *n) => {
+            a.iter().chain(std::iter::repeat_n(WILD, n - a.len() - z.len())).chain(z).collect()
+        }
         (Head::Int(a, z), p) if range(p).is_some_and(|(x, y)| x <= *a && *z <= y) => vec![],
         (Head::Lit(v), PatH::Lit(w)) if *v == w => vec![],
         (h, PatH::Wild | PatH::Bind(_)) => {
             let n = match h {
                 Head::Some => 1,
-                Head::Tup(n) | Head::Con(_, n) => *n,
+                Head::Tup(n) | Head::Con(_, n) | Head::Arr(n) => *n,
                 _ => 0,
             };
             vec![WILD; n]

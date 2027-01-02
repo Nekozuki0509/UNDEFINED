@@ -26,6 +26,15 @@ mod useful;
 
 use decl::{Bound, Named, Tp};
 
+/// 長さの決まった配列を含む型か
+fn holds_arr(inf: &Infer, t: &Ty) -> bool {
+    match inf.get(t) {
+        Ty::Arr(_) => true,
+        Ty::Ref(t) | Ty::Mut(t) | Ty::Opt(t) => holds_arr(inf, &t),
+        Ty::Tup(v) => v.iter().any(|t| holds_arr(inf, t)),
+        _ => false,
+    }
+}
 /// `any => { .. }` の腕と、パターンで取り出した変数
 type Head<'a> = (&'a Arm, HashMap<String, usize>);
 /// 何もしない `{ }`
@@ -1118,6 +1127,13 @@ impl Checker {
                     val(H::Fmt(v), Ty::String)
                 }
             },
+            E::Var(_) if let Some(w) = &want
+                && let Some(c) = self.cast(e)
+                && let E::Var(n) = &c.k
+                && self.unref(&self.vars[self.lookup(n).unwrap()].ty) == self.unref(w) =>
+            {
+                return self.expr_in(&c, want.as_ref());
+            }
             E::Var(x) => {
                 let Some(i) = self.lookup(x) else {
                     // 展開の中の名前で、変数でなければ、外の関数や定数
@@ -1348,6 +1364,11 @@ impl Checker {
             E::Member(a, m) => {
                 let (mut p, t, via, mutable, name) = self.place_of(a)?;
                 let t = self.inf.get(&t);
+                if let Some(c) = self.cast(a)
+                    && !matches!(self.attempt(|s| s.field(&t, m, span)), Ok(Some(_)))
+                {
+                    return self.expr_in(&Expr { k: E::Member(Box::new(c), m.clone()), span }, want.as_ref());
+                }
                 if let Some((k, ft)) = self.field(&t, m, span)? {
                     self.push_proj(&mut p, Proj::Field(k), span)?;
                     return Ok(self.peel(p, ft, via, mutable, name));
@@ -1360,7 +1381,10 @@ impl Checker {
                 }
                 return err_help(span, format!("{} に {m} はありません", self.show(&t)), format!("メソッドなら {m}() と書きます"));
             }
-            E::Method(a, m, ts, args) => self.method(a, m, ts, args, span, want.as_ref())?,
+            E::Method(a, m, ts, args) => match self.cast(a) {
+                Some(c) if self.attempt(|s| s.method(a, m, ts, args, span, want.as_ref())).is_err() => self.method(&c, m, ts, args, span, want.as_ref())?,
+                _ => self.method(a, m, ts, args, span, want.as_ref())?,
+            },
             E::Call(q, f, ts, args) => self.call(q, f, ts, args, span, want.as_ref())?,
             // `if f() |Ok(x)| { .. }` は、失敗を無視すると書いたことになるので、else を省ける
             E::If(c, Some(Pat { k: P::Con(None, n, PArgs::Tup(v)), .. }), t, f) if n == "Ok" && v.len() == 1 => {
@@ -1389,14 +1413,18 @@ impl Checker {
                 return self.expr_in(&e, want.as_ref());
             }
             E::If(c, p, t, f) => {
-                let (head, patb) = self.cond(c, p.as_ref())?;
+                let ((head, patb), names) = self.head(c, p.as_ref())?;
                 let before = self.uninit.clone();
                 let Some(f) = f else {
-                    let t = self.scoped(|s| Ok((s.bind_head(patb)?, s.block(t, Some(&unit()))?.0)))?;
+                    let t = self.scoped(|s| {
+                        s.scopes.last_mut().unwrap().extend(names);
+                        Ok((s.bind_head(patb)?, s.block(t, Some(&unit()))?.0))
+                    })?;
                     self.uninit = before;
                     return Ok(val(if_h(head, t, unit_h()), unit()));
                 };
                 let ((ph, th), tt) = self.scoped(|s| {
+                    s.scopes.last_mut().unwrap().extend(names);
                     let p = s.bind_head(patb)?;
                     let (h, tt) = s.block(t, want.as_ref())?;
                     Ok(((p, h), tt))
@@ -1415,9 +1443,11 @@ impl Checker {
                 let mut ty = want.clone();
                 let (mut all, mut before) = (vec![], self.uninit.clone());
                 for (c, e) in cs {
-                    let c = self.test(c)?;
-                    before = self.uninit.clone();
-                    arms.push((Some(c), self.arm(e, &mut ty, &mut all)?));
+                    arms.push(self.scoped(|s| {
+                        let c = s.test(c)?;
+                        before = s.uninit.clone();
+                        Ok((Some(c), s.arm(e, &mut ty, &mut all)?))
+                    })?);
                     self.uninit = before.clone();
                 }
                 let mut h = self.arm(els, &mut ty, &mut all)?;
@@ -1435,12 +1465,13 @@ impl Checker {
             }
             E::While(c, p, body, els, label) => {
                 let before = self.uninit.clone();
-                let (head, patb) = self.cond(c, p.as_ref())?;
+                let ((head, patb), names) = self.head(c, p.as_ref())?;
                 let after_cond = self.uninit.clone();
                 let bt = els.as_ref().map(|_| want.clone().unwrap_or_else(|| self.inf.var()));
                 let id = self.loops.len();
                 self.loops.push(Loop { label: label.clone(), ty: bt.clone(), broke: false });
                 let (ph, bh) = self.scoped(|s| {
+                    s.scopes.last_mut().unwrap().extend(names);
                     let p = s.bind_head(patb)?;
                     Ok((p, s.block(body, Some(&unit()))?.0))
                 })?;
@@ -1562,26 +1593,7 @@ impl Checker {
                     _ => return err(span, format!("{} は {} に変換できません", self.show(&from), self.show(&to))),
                 }
             }
-            // 失敗したかどうかだけを見る
-            E::Is(a, p @ Pat { k: P::Con(None, n, _), .. }) if n == "Ok" || n == "Err" => {
-                let n = self.vars.len();
-                let arm = |pat, is| Arm { pat, guard: None, bind: None, body: Expr { k: E::Bool(is), span }, span, any: vec![] };
-                let k = E::Match(a.clone(), vec![arm(Some(p.clone()), true), arm(None, false)]);
-                let r = self.expr_in(&Expr { k, span }, None)?;
-                if self.vars[n..].iter().any(|v| v.at.is_some_and(|s| p.span.lo <= s.lo && s.hi <= p.span.hi)) {
-                    return err_help(span, "is では変数に取り出せません", "取り出すときは if f() |Ok(x)| を使います");
-                }
-                r
-            }
-            E::Is(a, p) => {
-                let (pl, t, ..) = self.place_of(a)?;
-                let n = self.vars.len();
-                let p = self.scoped(|s| s.pat(p, &t, true))?;
-                if self.vars.len() != n {
-                    return err_help(span, "is では変数に取り出せません", "取り出すときは if x |p| を使います");
-                }
-                val(H::Is(b(H::Read(pl)), p), Ty::Bool)
-            }
+            E::Is(a, p) => val(self.scoped(|s| s.is_(a, p, span))?, Ty::Bool),
             E::Range(lo, hi, incl) => {
                 let (lr, hr) = (self.expr(lo, None)?, hi.as_ref().map(|h| self.expr(h, None)).transpose()?);
                 let (l, lt) = self.num(lr, lo.span)?;
@@ -1705,12 +1717,86 @@ impl Checker {
 
     /// `if` などの条件。`&&` と `||` は、片側ずつ印を付ける
     fn test(&mut self, e: &Expr) -> Res<H> {
+        // `a is Some(x) && x > 2` の x は、右側と、条件が成り立った先で使える
+        if let E::Bin(Op::And, x, y) = &e.k {
+            return Ok(H::Bin(Op::And, b(self.test(x)?), b(self.test(y)?), e.span));
+        }
+        if let E::Is(a, p) = &e.k {
+            let h = self.is_(a, p, e.span)?;
+            return Ok(if self.lint { H::Cond(b(h), e.span) } else { h });
+        }
         let h = self.to(e, &Ty::Bool)?;
         Ok(if self.lint && !matches!(e.k, E::Bin(Op::And | Op::Or, ..)) { H::Cond(b(h), e.span) } else { h })
+    }
+    /// `a is p`。取り出した変数は、今の `{ }` に入れる
+    fn is_(&mut self, a: &Expr, p: &Pat, span: Span) -> Res<H> {
+        if let P::Con(None, n, PArgs::Tup(_)) = &p.k
+            && (n == "Ok" || n == "Err")
+        {
+            let arm = |pat, is| Arm { pat, guard: None, bind: None, body: Expr { k: E::Bool(is), span }, span, any: vec![] };
+            let arms = [arm(Some(p.clone()), true), arm(None, false)];
+            let n = self.vars.len();
+            let all = Expr { k: E::Match(Box::new(a.clone()), arms.to_vec()), span };
+            let plain = self.attempt(|s| {
+                s.expr_in(&all, None)?;
+                Ok(!s.vars[n..].iter().any(|v| v.at.is_some_and(|s| p.span.lo <= s.lo && s.hi <= p.span.hi)))
+            });
+            if !matches!(plain, Ok(false)) {
+                // 変数を取り出していなければ、`match` と同じ
+                let r = self.expr_in(&all, None)?;
+                return Ok(self.value(r, span)?.0);
+            }
+            let (r, _, _) = self.subject(a, &arms)?;
+            let from = self.soft.take();
+            let (h, t) = self.value(r, a.span)?;
+            let t = self.unref(&t);
+            let q = self.pat_via(p, &t, true, Via::Own)?;
+            for k in n..self.vars.len() {
+                if self.holds_error(&self.vars[k].ty.clone()) {
+                    self.vars[k].errs = from.clone();
+                }
+            }
+            return Ok(H::Is(b(h), q));
+        }
+        // `x is B` と確かめた先では、x を B としても使える。入れ替えられる変数は、後で変わるかもしれないので除く
+        let mut p = p.clone();
+        let mut own = None;
+        if let (E::Var(x), P::Ty(te, q)) = (&a.k, &p.k)
+            && matches!(q.k, P::Wild)
+            && self.const_pat(&p).is_none()
+            && let Some(i) = self.lookup(x)
+            && (!self.vars[i].mutable || matches!(self.inf.get(&self.vars[i].ty), Ty::Ref(_) | Ty::Mut(_)))
+        {
+            own = Some(format!(" is {i}"));
+            p.k = P::Ty(te.clone(), Box::new(Pat { k: P::Bind(own.clone().unwrap(), false), span: q.span }));
+        }
+        let (pl, t, via, ..) = self.place_of(a)?;
+        let n = self.vars.len();
+        let via = if via == Via::Mut { Via::Mut } else { Via::Shared };
+        let q = self.pat_via(&p, &t, true, via)?;
+        if own.is_some() {
+            self.vars[n..].iter_mut().for_each(|v| v.at = None);
+        }
+        let h = if via == Via::Mut && self.vars[n..].iter().any(|v| matches!(v.ty, Ty::Mut(_))) { H::RefMut(pl) } else { H::Read(pl) };
+        Ok(H::Is(b(h), q))
+    }
+    /// `x is B` と確かめた後なら、B としての x
+    fn cast(&self, e: &Expr) -> Option<Expr> {
+        let E::Var(x) = &e.k else { return None };
+        let n = format!(" is {}", self.lookup(x)?);
+        self.lookup(&n).map(|_| Expr { k: E::Var(n), span: e.span })
     }
     /// エラーで失敗する式か。`else { .. }` は、`else |_| { .. }` と同じになる
     fn only_fails(&mut self, c: &Expr) -> bool {
         self.attempt(|s| Ok(!s.catching(c)?.1.is_empty())).unwrap_or(false)
+    }
+    /// 条件と、そこで取り出した変数
+    #[allow(clippy::type_complexity)]
+    fn head(&mut self, c: &Expr, p: Option<&Pat>) -> Res<((H, Option<(bool, Pat, Ty)>), HashMap<String, usize>)> {
+        self.scoped(|s| {
+            let h = s.cond(c, p)?;
+            Ok((h, s.scopes.last().unwrap().clone()))
+        })
     }
     /// 条件。`|x|` が付くときは、取り出す前の値と、`Option` かどうかと、中身の型を返す。
     fn cond(&mut self, c: &Expr, p: Option<&Pat>) -> Res<(H, Option<(bool, Pat, Ty)>)> {
@@ -1837,7 +1923,7 @@ impl Checker {
     fn rows(&mut self, arms: &[Arm], t: &Ty, via: Via, ty: &mut Option<Ty>, all: &mut Vec<BTreeSet<usize>>, whole: Option<Span>) -> Res<(Vec<(Option<PatH>, Option<H>, H)>, bool)> {
         let mut moves = false;
         let mut out = vec![];
-        let (mut total, mut seen) = (false, vec![]);
+        let (mut total, mut seen): (bool, Vec<Pat>) = (false, vec![]);
         let before = self.uninit.clone();
         // 型の引数ごとに読み直すときは、その型では来ない腕もある
         let known = self.reading.1 || self.targs.is_empty();
@@ -1851,7 +1937,7 @@ impl Checker {
         let mut used: Vec<&Arm> = vec![];
         let mut heads = vec![];
         for (at, a) in arms.iter().enumerate() {
-            if total || (known && !seen.is_empty() && self.missing(t, &seen).is_none()) {
+            if total || (known && !seen.is_empty() && self.missing(t, &seen.iter().collect::<Vec<_>>()).is_none()) {
                 dead(self, a)?;
                 continue;
             }
@@ -1890,7 +1976,7 @@ impl Checker {
             if a.pat.is_none() {
                 total = true;
             } else if a.guard.is_none() {
-                seen.push(a.pat.as_ref().unwrap());
+                seen.push(self.shape(a.pat.as_ref().unwrap(), t));
             }
             out.push(row);
             let next = arms.get(at + 1).and_then(|n| n.any.first());
@@ -1909,7 +1995,12 @@ impl Checker {
             }
         }
         if let (false, Some(span)) = (total, whole)
-            && let Some(m) = self.missing(t, &seen) {
+            && let Some(m) = self.missing(t, &seen.iter().collect::<Vec<_>>()) {
+                if seen.iter().any(Pat::has_row) && holds_arr(&self.inf, t) {
+                    // `[T; n]` の長さは証明器が知っているので、ほかの長さが来ないことは、そちらで示す
+                    out.push((None, None, H::Stuck(span)));
+                    return Ok((out, moves));
+                }
                 return err_help(span, format!("{}場合がありません", if m == "残り" { "残りの".into() } else { format!("{m} の") }), "else => で残りを受けられます");
             }
         Ok((out, moves))
@@ -2020,9 +2111,47 @@ impl Checker {
                     self.inf.unify(&t, &Ty::Tup(v));
                 }
                 match self.inf.get(&t) {
-                    Ty::Tup(ts) if ts.len() == ps.len() => PatH::Tup(ps.iter().zip(&ts).map(|(p, t)| self.pat_via(p, t, refutable, via)).collect::<Res<_>>()?),
+                    Ty::Tup(ts) if ts.len() == Pat::spread(ps, ts.len()).len() => PatH::Tup(Pat::spread(ps, ts.len()).iter().zip(&ts).map(|(p, t)| self.pat_via(p, t, refutable, via)).collect::<Res<_>>()?),
                     t => return err(p.span, format!("{} 個の組で受けていますが、値は {} です", ps.len(), self.show(&t))),
                 }
+            }
+            P::Ty(..) | P::Con(..) if let Some(e) = self.const_pat(p) => {
+                only(refutable)?;
+                PatH::Lit(self.pat_const(&e, &t)?)
+            }
+            P::Rest => return err(p.span, ".. は、組か配列の中で、1か所だけ使えます"),
+            P::At(x, m, q) => {
+                let n = self.vars.len();
+                let q = self.pat_via(q, &t, refutable, via)?;
+                let whole = Pat { k: P::Bind(x.clone(), *m), span: p.span };
+                let own = self.vars[n..].iter().any(|v| self.inf.copy(&v.ty) != Some(true));
+                let whole = self.pat_via(&whole, &t, refutable, via)?;
+                if own && self.inf.copy(&self.vars.last().unwrap().ty) != Some(true) {
+                    return err_help(p.span, format!("{x} とその中身を、両方は取り出せません"), "対象に & を付けて借りるか、どちらかを _ にします");
+                }
+                PatH::And(vec![whole, q])
+            }
+            P::Row(v) => {
+                let Some(el) = self.elem(&t) else { return err(p.span, format!("配列のパターンで受けていますが、値は {} です", self.show(&t))) };
+                let (a, r, z) = Pat::split(v).map_or((&v[..], None, &[][..]), |(a, r, z)| (a, Some(r), z));
+                if !(a.is_empty() && z.is_empty() && r.is_some()) {
+                    only(refutable)?;
+                }
+                let row = |s: &mut Self, v: &[Pat]| v.iter().map(|p| s.pat_via(p, &el, refutable, via)).collect::<Res<Vec<_>>>();
+                let a = row(self, a)?;
+                let m = match r.map(|r| (&r.k, r.span)) {
+                    None => None,
+                    Some((P::At(x, m, _), at)) => {
+                        let t = match via {
+                            Via::Own => Ty::Vec(rc(el.clone())),
+                            Via::Shared => Ty::Ref(rc(Ty::Slice(rc(el.clone())))),
+                            Via::Mut => return err_help(at, "&mut で借りた配列の残りは、まだ取り出せません", ".. だけにすれば受けられます"),
+                        };
+                        Some(Box::new(PatH::Bind(self.declare(x, t, *m, at))))
+                    }
+                    Some(_) => Some(Box::new(PatH::Wild)),
+                };
+                PatH::Row(a, m, row(self, z)?)
             }
             P::Ty(te, q) => self.ty_pat(p, te, q, &t, refutable, via)?,
             P::Con(q, n, a) => self.con_pat(p, q.as_deref(), n, a, &t, refutable, via)?,
@@ -2037,12 +2166,32 @@ impl Checker {
                 PatH::None
             }
             P::Or(v) => {
+                // どれで合っても、同じ名前に同じ型の値が入る
                 let n = self.vars.len();
-                let v = v.iter().map(|p| self.pat_via(p, &t, refutable, via)).collect::<Res<_>>()?;
-                if self.vars.len() != n {
-                    return err(p.span, "| で並べたパターンの中では、変数に取り出せません");
+                let mut out = vec![self.pat_via(&v[0], &t, refutable, via)?];
+                let first: Vec<Var> = self.vars[n..].to_vec();
+                for q in &v[1..] {
+                    let k = self.vars.len();
+                    let mut h = self.scoped(|s| s.pat_via(q, &t, refutable, via))?;
+                    let mut to = vec![];
+                    for i in k..self.vars.len() {
+                        let w = self.vars[i].clone();
+                        let Some(j) = first.iter().position(|f| f.name == w.name && f.mutable == w.mutable) else {
+                            return err(q.span, format!("{} は、| で並べたほかのパターンにありません", w.name));
+                        };
+                        if !self.inf.unify(&first[j].ty, &w.ty) {
+                            return err(q.span, format!("{} の型が、| で並べたパターンごとに違います ({} と {})", w.name, self.show(&first[j].ty), self.show(&w.ty)));
+                        }
+                        (self.vars[i].at, self.vars[i].name) = (None, String::new());
+                        to.push(n + j);
+                    }
+                    if let Some(f) = first.iter().enumerate().find(|f| !to.contains(&(n + f.0))) {
+                        return err(q.span, format!("{} がありません。| で並べるパターンは、全部が同じ変数を取り出します", f.1.name));
+                    }
+                    h.rename(&|i| if i >= k { to[i - k] } else { i });
+                    out.push(h);
                 }
-                PatH::Or(v)
+                PatH::Or(out)
             }
             P::Lit(e) => {
                 only(refutable)?;
@@ -2050,11 +2199,16 @@ impl Checker {
             }
             P::Range(a, z, incl) => {
                 only(refutable)?;
-                let (a, z) = match (self.pat_const(a, &t)?, self.pat_const(z, &t)?) {
-                    (Value::Int(a), Value::Int(z)) => (a, z),
-                    (Value::Char(a), Value::Char(z)) => (a as i128, z as i128),
-                    _ => return err(p.span, "範囲のパターンは、整数と文字に使えます"),
+                if !matches!(t, Ty::Int(_) | Ty::IVar(_) | Ty::Char) {
+                    return err(p.span, "範囲のパターンは、整数と文字に使えます");
+                }
+                let mut end = |e: &Option<Box<Expr>>, none: i128| match e.as_ref().map(|e| self.pat_const(e, &t)).transpose()? {
+                    Some(Value::Int(n)) => Ok(n),
+                    Some(Value::Char(c)) => Ok(c as i128),
+                    None => Ok(none),
+                    _ => err(p.span, "範囲のパターンは、整数と文字に使えます"),
                 };
+                let (a, z) = (end(a, -adt::END)?, end(z, adt::END)?);
                 PatH::Range(a, if *incl { z } else { z - 1 })
             }
         })
@@ -2105,7 +2259,7 @@ impl Checker {
         use Op::*;
         match op {
             And | Or => {
-                let (a, c) = (self.test(x)?, self.test(y)?);
+                let (a, c) = if op == And { self.scoped(|s| Ok((s.test(x)?, s.test(y)?)))? } else { (self.scoped(|s| s.test(x))?, self.scoped(|s| s.test(y))?) };
                 return Ok(val(H::Bin(op, b(a), b(c), span), Ty::Bool));
             }
             Eq | Ne | Lt | Le | Gt | Ge => return self.compare(op, x, y, span),
@@ -2794,7 +2948,13 @@ impl Checker {
                 (H::Block(out), unit())
             }
             // let Werewolf w = role else { return };
-            S::Let(p, None, Some(Expr { k: E::Else(a, bl), .. })) if matches!(p.k, P::Ty(..) | P::Con(..) | P::Some(_) | P::Lit(_) | P::Range(..)) => {
+            // `let [a, b] = v;`。長さが合うことは、証明器が示す
+            S::Let(p, None, Some(e)) if p.has_row() && !matches!(e.k, E::Else(..)) => {
+                let (h, t) = self.val(e, None)?;
+                let q = self.pat(p, &t, true)?;
+                (H::If(b(H::Is(b(h), q)), b(unit_h()), b(H::Stuck(p.span))), unit())
+            }
+            S::Let(p, None, Some(Expr { k: E::Else(a, bl), .. })) if p.refutable() => {
                 let r = self.catch_all(a)?;
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = self.value(r, a.span)?;
