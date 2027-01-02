@@ -148,3 +148,13 @@ fn f<T>(x: T, y: T) -> bool { x.cmp(&y) match { .Less => true, else => false } }
 struct S { v: u64 } fn main() { let s = S { v: 1 }; let t = S { v: 2 }; print(s < t); }  //! 大小を比べられない型です (S)
 fn main() { let o = Some(1); if o |x| { print(x); } else |e| { print(e); } }  //! Option の None や添字の失敗には、理由の値がありません
 struct Ordering { x: u8 } struct P has Ord { a: u8, @override fn cmp(&self, o: &P) -> Ordering { Ordering { x: 1 } } } fn main() { }  //! cmp
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for u8 { fn h(&self) -> u64 { 1 } } impl H for u8 { fn h(&self) -> u64 { 1 } } fn main() { }  //! u8 に H は、もう付いています
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for Vec<u8> { fn h(&self) -> u64 { 1 } } impl<T> H for Vec<T> { fn h(&self) -> u64 { 1 } } fn main() { }  //! Vec<T> に H は、もう付いています
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for u8 { fn h(&self) -> u64 { 1 } } impl J for u8 { fn h(&self) -> u64 { 2 } } fn main() { let a = 1u8; print(a.h()); }  //! h の候補が2つ以上あります: u8 の H、u8 の J
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for u8 { } fn main() { }  //! u8 に、H の h がありません
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for u8 { fn h(&self) -> u8 { 1 } } fn main() { }  //! h の型が、元と違います
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl H for u8 { fn h(&self) -> u64 { 1 } } fn main() { print(3.h()); }  //! 3u8 のように型を付けます
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl Show for u8 { fn show(&self) -> String { "" } } fn main() { }  //! 最初からあるものなので
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl<T> H for T { fn h(&self) -> u64 { 1 } } fn main() { }  //! どの型にも付ける impl は書けません
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } fn g<T has H>(x: T) { } fn main() { g(3u8); }  //! impl H for u8 { .. } を書きます
+trait H { fn h(&self) -> u64; } trait J { fn h(&self) -> u64; } impl<T has H> H for Vec<T> { fn h(&self) -> u64 { 1 } } fn main() { Vec[1u8].h(); }  //! Vec<u8> に h というメソッドはありません

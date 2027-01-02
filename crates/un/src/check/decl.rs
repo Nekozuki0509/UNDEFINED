@@ -38,6 +38,7 @@ trait FromList<T> { fn from_list(v: Vec<T>) -> Self; }
 trait FromPairs<K, V> { fn from_pairs(v: Vec<(K, V)>) -> Self; }
 trait From<T> { fn from(x: T) -> Self; }
 trait Read { fn read() -> Self; }
+trait Unwrap<T> { fn unwrap(self) -> T; }
 enum Result<T, E> { Ok(T), Err(E) }
 error InputError { message: String }
 error ParseError { message: String }
@@ -50,9 +51,9 @@ pub struct Types {
     pub traits: Vec<Trait>,
     /// trait の宣言と、型の引数を入れて作った trait の番号
     trait_decls: Vec<Rc<TraitDecl>>,
-    trait_ids: HashMap<(usize, Vec<Ty>), usize>,
+    pub trait_ids: HashMap<(usize, Vec<Ty>), usize>,
     /// 型の引数を決める前の trait の番号
-    bases: Vec<usize>,
+    pub bases: Vec<usize>,
     pub names: HashMap<String, Named>,
     /// メソッドの番号から、名前
     pub sels: Vec<String>,
@@ -116,7 +117,7 @@ pub struct FnInfo {
     pub fails: Option<BTreeSet<usize>>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Trait {
     /// 名前、番号、宣言(既定の本体があればそれを使う)
     pub methods: Vec<(String, usize, usize)>,
@@ -171,7 +172,7 @@ impl Checker {
         let mine: Vec<&str> = f.traits.iter().map(|t| t.name.as_str()).collect();
         let mut traits: Vec<TraitDecl> = prelude.traits.into_iter().filter(|t| !mine.contains(&t.name.as_str())).collect();
         // 演算子などが呼ぶ関数は、失敗できない
-        traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = g.name != "read");
+        traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = !["read", "unwrap"].contains(&g.name.as_str()));
         // 同じ名前の型を自分で書いたときは、名前を変えて残してある
         if f.types[super::fail::ORDER].name != "Ordering"
             && let Some(t) = traits.iter_mut().find(|t| t.name == "Ord").and_then(|t| t.funcs[0].ret.as_mut())
@@ -301,7 +302,7 @@ impl Checker {
                 return err(im.tr.1, format!("{} という trait はありません", im.tr.0));
             }
             let Some(Named::Adt(i)) = self.ts.names.get(&im.target.0) else {
-                return err_help(im.target.1, format!("{} に trait は足せません", im.target.0), "今足せるのは、自分で宣言した struct と enum だけです");
+                continue;
             };
             let same = im.target.2.len() == im.tps.len() && im.target.2.iter().zip(&im.tps).all(|(a, t)| matches!(&a.k, TyK::Name(n, v) if *n == t.name && v.is_empty()));
             if !same || im.tps.len() != self.ts.adts[*i].tps.len() {
@@ -315,6 +316,12 @@ impl Checker {
         for i in order {
             let impls: Vec<&Impl> = f.impls.iter().chain(&made).filter(|m| m.target.0 == f.types[i].name).collect();
             self.build_adt(i, &f.types[i], &impls)?;
+        }
+        for im in &f.impls {
+            if !matches!(self.ts.names.get(&im.target.0), Some(Named::Adt(_))) {
+                self.add_prim(im)?;
+                self.leave();
+            }
         }
         // `has Ord` の型は、フィールドも全部比べられないといけない
         if let Some(&Named::Trait(ord)) = self.ts.names.get("Ord") {
@@ -787,7 +794,7 @@ impl Checker {
         Ok((cands.len() == 1).then_some(0))
     }
     /// 元の関数と、引数と戻り値の型が同じか。
-    fn same_sig(&mut self, id: usize, of: usize, me: &Ty) -> Res<()> {
+    pub fn same_sig(&mut self, id: usize, of: usize, me: &Ty) -> Res<()> {
         let mine = self.ts.fns[id].decl.clone();
         // 元が trait でも親でも、`Self` は自分の型に読み替えて比べる
         let want = self.sig_as(of, me)?;

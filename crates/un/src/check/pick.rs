@@ -308,7 +308,19 @@ impl Checker {
         let (i, a) = match t {
             Some(Ty::Adt(i, a)) => (i, a),
             Some(Ty::Var(_)) | None => return err_help(span, "どの型に変えるのかわかりません", "let b: 型 = x.into(); のように書きます"),
-            Some(t) => return err(span, format!("{} への変換は、From では作れません", self.show(&t))),
+            Some(t) => {
+                let v = self.prim_from(&t);
+                if v.is_empty() {
+                    return err_help(span, format!("{} に From がありません", self.show(&t)), format!("impl From<..> for {} を書きます", self.show(&t)));
+                }
+                let c: Vec<Cand> = v.iter().map(|(id, a)| Cand { id: *id, owner: a.clone(), me: None }).collect();
+                let args = std::slice::from_ref(x);
+                let (id, a) = v[self.choose(&c, &[], args, "from", span)?].clone();
+                let targs = self.fn_args(id, a, &[], span)?;
+                let (ps, r) = self.sig_of(id, &targs);
+                let hs = self.args_for(id, &targs, &ps, None, args, span)?;
+                return Ok(val(self.call_h(id, targs, hs, span), r));
+            }
         };
         let v = self.conversions_to(i);
         if v.is_empty() {

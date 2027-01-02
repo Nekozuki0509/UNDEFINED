@@ -398,7 +398,15 @@ impl Checker {
         self.direct = true;
         let r = self.expr(e, None)?;
         self.direct = false;
+        // 失敗する関数なら、受けるのはその失敗。そうでなければ、`Unwrap` の型の中身を取り出す
+        let r = if self.pending.len() == mark { self.opened(r, e.span)? } else { r };
         Ok((r, self.pending.drain(mark..).collect()))
+    }
+    /// `has Unwrap<T>` の型なら、`unwrap` を呼んで中身を取り出す
+    pub fn opened(&mut self, r: R, span: Span) -> Res<R> {
+        let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
+        let t = self.unref(ty);
+        if self.has_base(&t, "Unwrap") { self.user_method(r, &t, "unwrap", &[], &[], span, false) } else { Ok(r) }
     }
     /// `i` かその子の、実際の型になりうるものを足す
     pub fn kinds_of(&self, i: usize, out: &mut BTreeSet<usize>) {

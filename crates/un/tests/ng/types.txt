@@ -37,7 +37,7 @@ trait T { fn f(&self); } struct A has T { @override fn f(&self) -> u8 { 1 } } fn
 trait T { fn f(&self); } struct A { } fn g(x: &dyn T) { } fn main() { g(&A { }); }  //! &dyn T が必要ですが
 trait T { fn f(&self); } struct A { x: T } fn main() { }  //! &dyn T のように書きます
 trait T { fn f(&self); } trait U { fn f(&self); } struct A { } impl T for A { fn f(&self) { } } impl U for A { fn f(&self) { } } fn main() { A { }.f(); }  //! f の候補が2つ以上あります
-trait T { fn f(&self); } impl T for u64 { fn f(&self) { } } fn main() { }  //! 自分で宣言した struct と enum だけです
+trait T { fn f(&self); } impl T for u64 { fn f(&self) { } } fn main() { let a = 1u64; let b: &dyn T = &a; }  //! 自分で宣言した struct と enum だけです
 struct A { } fn main() { A { } + A { }; }  //! has Add を付けて
 struct A { } fn main() { print(A { } < A { }); }  //! 大小を比べられない型です
 // enum
@@ -129,7 +129,7 @@ struct A { x: u8 } @from(A) struct B { x: u8 } fn main() { let b: B = A { x: 1 }
 struct A { x: u8 } @from(A) struct B { y: u8 } fn main() { }  //! A に y がないので
 struct A { x: u8 } @from(A) struct B { x: &str } fn main() { }  //! &str が必要ですが
 struct A { x: u8 } @implicit @from(A) struct B { x: u8 } @implicit @from(B) struct C { x: u8 } fn main() { let c: C = A { x: 1 }; }  //! C が必要ですが、A です
-struct A { } impl From<A> for Nai { fn from(a: A) -> Self { } } fn main() { }  //! Nai に trait は足せません
+struct A { } impl From<A> for Nai { fn from(a: A) -> Self { } } fn main() { }  //! Nai という型はありません
 trait T<X> { fn f(&self, x: X); } struct A has T { } fn main() { }  //! T の型の引数は 1 個ですが、0 個
 trait T<X> { fn f(&self, x: X); } struct A has T<u8> { @override fn f(&self, x: u64) { } } fn main() { }  //! f の型が、元と違います
 trait T<X> { fn f(&self, x: X); } fn g<Y, C has T<Y>>(c: C) { } fn main() { }  //! まだ決まった型しか書けません

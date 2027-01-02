@@ -21,6 +21,7 @@ mod fail;
 mod func;
 mod inst;
 mod pick;
+mod prim;
 mod useful;
 
 use decl::{Bound, Named, Tp};
@@ -83,6 +84,7 @@ impl Checker {
             ret: unit(),
             can_return: true,
             self_ty: None,
+            prims: vec![],
             owner: None,
             tys: vec![],
             allow_clone,
@@ -131,7 +133,7 @@ impl Checker {
         let allow_at = c.allow_at;
         c.declare_types(f)?;
         for g in &f.funcs {
-            if ["print", "min", "max", "read"].contains(&g.name.as_str()) {
+            if ["read", "Some"].contains(&g.name.as_str()) {
                 return err(g.span, format!("{} は最初からある関数なので、定義できません", g.name));
             }
             if g.params.first().is_some_and(|p| p.0 == "self") {
@@ -181,6 +183,8 @@ struct Checker {
     inf: Infer,
     ts: decl::Types,
     ins: inst::Insts,
+    /// 組み込みの型に足した trait
+    prims: Vec<prim::Prim>,
     /// 今読んでいる宣言の、型の引数と、その中身と、条件
     tps: Rc<Vec<Tp>>,
     targs: Vec<Ty>,
@@ -743,6 +747,7 @@ impl Checker {
             (w, Ty::Opt(t)) if self.inf.get(&t) == w => err_help(span, m, "無い場合を else { .. } で書きます"),
             (Ty::Int(_), Ty::F64) => err_help(span, m, "切り捨てるなら as で変換します"),
             (_, t) if is_unit(&t) => err_help(span, m, "ブロックの最後の式に ; が付いていると、値は返りません"),
+            (Ty::Ref(w), t) if matches!(self.inf.get(&w), Ty::DynT(_)) && !Self::has_methods(&self.unref(&t)) => err_help(span, m, "dyn で受けられるのは、自分で宣言した struct と enum だけです。型の引数 <T has ..> なら、どの型でも受けられます"),
             _ => err(span, m),
         }
     }
@@ -1083,6 +1088,14 @@ impl Checker {
                     if let Some(c) = self.ts.consts.get(x).cloned() {
                         return self.use_const(&c, Default::default(), span);
                     }
+                    if let (false, "print" | "min" | "max") = (self.funcs.contains_key(x), x.as_str()) {
+                        // 値として渡すときは、|a| print(a) や |a, b| min(a, b) と同じ
+                        let names: &[&str] = if x == "print" { &[" a"] } else { &[" a", " b"] };
+                        let ps: Vec<_> = names.iter().map(|n| (Pat { k: P::Bind(n.to_string(), false), span }, None)).collect();
+                        let args = names.iter().map(|n| Expr { k: E::Var(n.to_string()), span }).collect();
+                        let body = Expr { k: E::Call(String::new(), x.clone(), vec![], args), span };
+                        return self.closure(&ps, &body, span, want.as_ref());
+                    }
                     if let Some(v) = self.funcs.get(x) {
                         if v.len() > 1 {
                             return err_help(span, format!("{x} は引数の型で呼び分けるので、そのままでは値にできません"), format!("|x| {x}(x) のように包みます"));
@@ -1118,6 +1131,7 @@ impl Checker {
                 (None, _) if let Some(r) = self.path_value(t, m, span)? => r,
                 (Some(i), "MAX") => val(H::Const(Value::Int(i.range().1)), Ty::Int(i)),
                 (Some(i), "MIN") => val(H::Const(Value::Int(i.range().0)), Ty::Int(i)),
+                _ if let Some(r) = self.path_value(t, m, span)? => r,
                 _ => return err(span, format!("{t}::{m} が見つかりません")),
             },
             E::Tup(v) => {
@@ -1402,7 +1416,14 @@ impl Checker {
             }
             E::Else(a, bl) => {
                 // 失敗しうる式の全体を包む。`Option` なら中身を取り出すところまで
-                let (r, pend) = self.catching(a)?;
+                let (r, mut pend) = self.catching(a)?;
+                // `f() else { .. }` は、失敗も、返ってきた値の中身が無いことも、まとめて受ける
+                let r = if pend.is_empty() { r } else {
+                    let mark = self.pending.len();
+                    let r = self.opened(r, a.span)?;
+                    pend.extend(self.pending.drain(mark..));
+                    r
+                };
                 let (_, hot) = self.part(pend, &BTreeSet::new());
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = match &want {
@@ -1594,6 +1615,7 @@ impl Checker {
     fn cond(&mut self, c: &Expr, p: Option<&Pat>) -> Res<(H, Option<(bool, Pat, Ty)>)> {
         let Some(p) = p else { return Ok((self.test(c)?, None)) };
         let r = self.expr(c, None)?;
+        let r = self.opened(r, c.span)?;
         let (h, t) = self.value(r, c.span)?;
         // `if o |x|` は移動して取り出す。`if &o |x|` なら借りるので、中身は参照になる
         let t = match self.inf.get(&t) {
@@ -2137,7 +2159,9 @@ impl Checker {
             return self.call_value(&Expr { k: E::Var(f.into()), span }, args, span);
         }
         let f = unmark(f);
+        // 同じ名前の関数を自分で書いたら、そちらを使う
         match f {
+            _ if self.funcs.contains_key(f) => {}
             "read" => {
                 let [t] = ts else { return err_help(span, "何として読むかを書きます", "read<u64>() か、let n: u64 = read()?; と書きます") };
                 if !args.is_empty() {
@@ -2240,8 +2264,6 @@ impl Checker {
         })
     }
     fn method(&mut self, a: &Expr, m: &str, ts: &[TyExpr], args: &[Expr], span: Span, want: Option<&Ty>) -> Res<R> {
-        use M::*;
-        let argc = |n: usize| if args.len() == n { Ok(()) } else { err(span, format!("{m} の引数は {n} 個です")) };
         if let ("or_insert", E::Method(inner, e, _, k), [v]) = (m, &a.k, args)
             && let ("entry", [k]) = (e.as_str(), &k[..])
         {
@@ -2254,12 +2276,23 @@ impl Checker {
         let r = if is_super { self.expr(&Expr { k: E::Var("self".into()), span: a.span }, None)? } else { self.expr(a, None)? };
         let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
         let t = self.unref(ty);
+        if !Self::has_methods(&t)
+            && let Some(r) = self.prim_method(a, &t, m, ts, args, span)?
+        {
+            return Ok(r);
+        }
         if let Some(r) = self.shared_method(a, &t, m, args, span)? {
             return Ok(r);
         }
         if Self::has_methods(&t) && !matches!(m, "clone" | "to_string") {
             return self.user_method(r, &t, m, ts, args, span, is_super);
         }
+        self.built_in(a, r, m, ts, args, span)
+    }
+    /// 組み込みの型のメソッド
+    fn built_in(&mut self, a: &Expr, r: R, m: &str, ts: &[TyExpr], args: &[Expr], span: Span) -> Res<R> {
+        use M::*;
+        let argc = |n: usize| if args.len() == n { Ok(()) } else { err(span, format!("{m} の引数は {n} 個です")) };
         // 計算の途中の値にも使えるもの
         if let R::Val { ty, wild, .. } = &r
             && matches!(self.inf.get(ty), Ty::Int(_) | Ty::IVar(_) | Ty::Math) {

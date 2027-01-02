@@ -31,3 +31,4 @@ fn f(mut k: usize<0..5>) -> usize { k = 7; k } fn main() { print(f(2)); }  //! �
 fn main() { @read { k: usize, mut n: usize<1..=k> - 1 } else { return }; n = k; print(n); }  //! 範囲に入ると示せません
 struct S has Ord { f: usize, @override fn cmp(&self, o: &S) -> Ordering { if Vec[1][self.f] == o.f { .Less } else { .Equal } } } fn main() { let s = S { f: 3 }; print(s < s); }  //! 添字が範囲の中だと示せません
 struct S has Show { f: usize, @override fn show(&self) -> String { "{[1, 2][self.f]}" } } fn main() { @read { n: usize }?; print(Some(S { f: n })); }  //! 添字が範囲の中だと示せません
+trait H { fn h(&self) -> u64; } impl H for usize { fn h(&self) -> u64 { [1, 2][self] } } fn main() { print(5usize.h()); }  //! h の中で要ります
