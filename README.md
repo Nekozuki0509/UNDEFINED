@@ -157,7 +157,7 @@ const DEBUG: bool = false;
   - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる ([#36](https://github.com/Nekozuki0509/Liquet/pull/36))
   - [x] Exercism を書いて長かった所を短く書けるようにする: `if c fail Bad;`、`|Ok(x)|`、共通の処理を持つ腕 `any => { .. match { .. } }` ([#37](https://github.com/Nekozuki0509/Liquet/pull/37))
 - [ ] **4-7b 元の言語より狭まっている所を、元に戻す** ← 今ここ
-  - [x] パターン: `A(x) | B(x)`、`x @ 1..5`、`[a, .., z]`、定数、`..3`、`if a is Some(x) && x > 2`、確かめた後の型
+  - [x] パターン: `A(x) | B(x)`、`x @ 1..5`、`[a, .., z]`、定数、`..3`、`if a is Some(x) && x > 2`、確かめた後の型 ([#38](https://github.com/Nekozuki0509/Liquet/pull/38))
   - [ ] 関数と並び: 関数の中の `fn`、`P::g` を値に、引数の分解、`step_by` `retain`、終わりの無い並び
   - [ ] 型と trait: `+=` だけの演算子、右が別の型の演算子、親の trait、関連型、`type U = u64;`、`struct M(u8);`、数の付いた `enum`、全部の型への `impl`
   - [ ] `union` とオーバーロード: 共通のフィールド、`"a" | "b"`、オーバーロードへの自動の振り分け、`@foo { .. }` を置ける場所
