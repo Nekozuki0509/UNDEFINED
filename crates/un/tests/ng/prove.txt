@@ -9,8 +9,9 @@ read { n: usize }?; let a: usize<0..5> = n; print(a);  //! 範囲に入ると示
 print((0..).map(|x| x));  //! 終わりの無い範囲なので、止まりません
 let x = (2.0).sqrt() as i64; print(x);  //! この小数を、整数に変えられると示せません
 let x = 300.5 as u8; print(x);  //! 結果が型に収まると示せません
-fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { read { k: usize }?; print(pick(&Vec[1u64], k)); }  //! pick の中で使う: v[i] (1行目)
-fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(f: fn(&Vec<u64>, usize) -> u64, k: usize) { print(f(&Vec[1u64], k)); } fn main() { ap(pick, 5); }  //! pick の中で使う: v[i] (1行目)
+fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { read { k: usize }?; print(pick(&Vec[1u64], k)); }  //! pick の中で要ります:
+fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(f: fn(&Vec<u64>, usize) -> u64, k: usize) { print(f(&Vec[1u64], k)); } fn main() { ap(pick, 5); }  //! pick の中で要ります:
 let n = 3; assert(n > 5);  //! この assert は、必ず失敗します
 fn f(x: u8) -> u8 { x } fn main() { read { i: usize }?; let v = [1u8, 2]; print(f(v[i]) else { 0 }); }  //! 添字が範囲の中だと示せません
 read { i: usize }?; let v = [1u8, 2]; print(min(v[i], 1) else { 0 });  //! 添字が範囲の中だと示せません
+fn g(v: &[u64], i: usize) -> u64 { v[i] } fn h(v: &[u64]) -> u64 { g(v, 5) } fn main() { print(h(&[1, 2])); }  //! --> h (test.un:1:

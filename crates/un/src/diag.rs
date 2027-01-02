@@ -1,5 +1,7 @@
 //! エラーの持ち方と表示。
 
+use crate::ast::{File, Func};
+
 /// ソースの中の位置(バイト)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Span {
@@ -22,20 +24,18 @@ pub struct Error {
     pub via: Vec<(Span, String)>,
     /// 失敗の元になった所と、その前に付ける説明
     pub why: Option<(String, Span)>,
-    /// 別のエラーに変わる前のエラー。新しいものが先
+    /// 後ろに並べる所と、その前に書く文。別のエラーに変わる前のエラーや、証明に要る条件を使う所
     pub from: Vec<(String, Span)>,
-    /// 実行中のエラーなら、人が書いた関数の範囲と名前
-    pub funcs: Vec<(Span, String)>,
 }
 
 pub type Res<T> = Result<T, Box<Error>>;
 
 pub fn err<T>(span: Span, msg: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None, from: vec![], funcs: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None, from: vec![] }))
 }
 
 pub fn err_help<T>(span: Span, msg: impl Into<String>, help: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None, from: vec![], funcs: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None, from: vec![] }))
 }
 
 /// 通ってきた所を並べる数の上限
@@ -44,9 +44,10 @@ const VIA: usize = 20;
 impl Error {
     /// `main.un:3:5` と、該当の行に印を付けたものを返す。
     pub fn render(&self, file: &str, src: &str) -> String {
-        // `Row.save (main.un:3:5)` のように、どの関数の中かも見せる
+        // `Row.save (main.un:3:5)` のように、どの関数の中かも見せる。構文エラーのときはわからない
+        let funcs = crate::parse::parse(src).map_or(vec![], |f| funcs(&f));
         let quote = |s: Span, mark: char, note: &str| {
-            let inside = self.funcs.iter().filter(|f| f.0.lo <= s.lo && s.hi <= f.0.hi);
+            let inside = funcs.iter().filter(|f| f.0.lo <= s.lo && s.hi <= f.0.hi);
             let name = inside.max_by_key(|f| f.0.lo).map_or("", |f| &f.1);
             quote(file, src, s, mark, name, note)
         };
@@ -80,12 +81,34 @@ impl Error {
             out += &format!("\nほかに {} か所", groups.len() - VIA);
         }
         for (text, s) in &self.from {
-            out += &format!("\n元のエラー: {text}{}", quote(*s, '~', ""));
+            if !text.is_empty() {
+                out += &format!("\n{text}");
+            }
+            out += &quote(*s, '~', "");
         }
         out
     }
 }
 
+/// 人が書いた関数の範囲と名前
+fn funcs(f: &File) -> Vec<(Span, String)> {
+    let mut out = vec![];
+    let mut add = |of: &str, v: &[Func]| {
+        for g in v {
+            let name = if of.is_empty() { g.name.clone() } else { format!("{of}.{}", g.name) };
+            if let Some(h) = &g.attrs.hook {
+                out.extend(h.arms.iter().map(|a| (a.span.to(a.body.span), format!("{name} の @try"))));
+            }
+            out.extend(g.body.as_ref().map(|b| (g.span.to(b.span), name)));
+        }
+    };
+    add("", &f.funcs);
+    f.types.iter().for_each(|t| add(&t.name, &t.funcs));
+    f.traits.iter().for_each(|t| add(&t.name, &t.funcs));
+    f.impls.iter().for_each(|t| add(&t.target.0, &t.funcs));
+    out.extend(f.hook.iter().flat_map(|h| &h.arms).map(|a| (a.span.to(a.body.span), "@file try".into())));
+    out
+}
 fn line_no(src: &str, s: Span) -> usize {
     src[..src.floor_char_boundary(s.lo as usize)].matches('\n').count() + 1
 }

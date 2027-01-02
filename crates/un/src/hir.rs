@@ -370,8 +370,6 @@ pub type Claims = HashMap<Span, Option<bool>>;
 #[derive(Clone, Debug)]
 pub struct Written {
     pub name: String,
-    /// メソッドなら、型の名前
-    pub of: String,
     pub span: Span,
     pub body: Span,
     /// `pub` か `sub` が付いていて、パッケージの外からも呼べるか
