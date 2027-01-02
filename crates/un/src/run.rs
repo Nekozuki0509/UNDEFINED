@@ -267,6 +267,8 @@ enum Ctl {
     Fail(Box<Error>),
     /// エラー。`else` か `match` が受ける
     Throw(Box<Thrown>),
+    /// 大事なエラー。`H::Cool` まで来たら `Throw` に戻る
+    Hold(Box<Thrown>),
     /// エラーを持って、今の関数を抜ける途中
     Out(Box<Thrown>),
     Panic(Box<Error>),
@@ -276,6 +278,8 @@ type R = Result<Value, Ctl>;
 /// 起きたエラーの値と、起きた所と、通ってきた `?`
 struct Thrown {
     v: Value,
+    /// 大事なものか。照合用
+    crit: bool,
     at: Span,
     via: Vec<Span>,
 }
@@ -343,7 +347,7 @@ impl Vm<'_> {
         if self.caught.len() == CAUGHT {
             self.caught.pop_front();
         }
-        self.caught.push_back(Thrown { v: e.v.clone(), at: e.at, via: e.via.clone() });
+        self.caught.push_back(Thrown { v: e.v.clone(), crit: e.crit, at: e.at, via: e.via.clone() });
     }
     /// その場で動く `|x| ..` の中。`?` と `fail` は、ここまでで止まり、呼び出しのエラーになる
     fn inner(&mut self, h: &H) -> R {
@@ -652,7 +656,8 @@ impl Vm<'_> {
                 _ => return fail(*span, "値がありません (None)".into()),
             },
             H::Else(a, e, span) => match self.eval(a) {
-                Err(Ctl::Fail(_) | Ctl::Throw(_)) => {
+                r @ Err(Ctl::Fail(_) | Ctl::Throw(_)) => {
+                    debug_assert!(!matches!(&r, Err(Ctl::Throw(e)) if e.crit), "大事なエラーを else が受けた");
                     if self.p.claims.get(span) == Some(&None) {
                         return wrong(*span);
                     }
@@ -669,7 +674,7 @@ impl Vm<'_> {
                 }
                 r => r?,
             },
-            H::Fail(a, span) => {
+            H::Fail(a, span, level) => {
                 let v = match self.eval(a)? {
                     Value::Obj(c, f) if matches!(c.shape, Shape::Case) => f[0].clone(),
                     v => v,
@@ -680,13 +685,23 @@ impl Vm<'_> {
                 {
                     let mut t = self.caught.remove(i).unwrap();
                     t.via.push(*span);
+                    t.crit = level.unwrap_or(t.crit);
                     return Err(Ctl::Out(Box::new(t)));
                 }
-                return Err(Ctl::Out(Box::new(Thrown { v, at: *span, via: vec![] })));
+                return Err(Ctl::Out(Box::new(Thrown { v, crit: level.unwrap_or(false), at: *span, via: vec![] })));
             }
+            H::Hot(a, ids) => match self.eval(a) {
+                Err(Ctl::Throw(e)) if matches!(&e.v, Value::Obj(c, _) if ids.contains(&c.id)) => return Err(Ctl::Hold(e)),
+                r => r?,
+            },
+            H::Cool(a) => match self.eval(a) {
+                Err(Ctl::Hold(e)) => return Err(Ctl::Throw(e)),
+                r => r?,
+            },
             H::Arg(a) => self.sealed(a)?,
             H::Sift(a, arms, errs, _) => match self.eval(a) {
                 Err(Ctl::Throw(e)) => {
+                    debug_assert!(!(e.crit && errs.any), "大事なエラーを、名前を書かずに受けた");
                     let v = self.as_err(errs, &e.v);
                     // 腕の中で投げ直すかもしれないので、先に覚える
                     self.keep(&e);
@@ -697,7 +712,7 @@ impl Vm<'_> {
             H::OrErr(a, k, _) => match self.eval(a) {
                 Err(Ctl::Fail(e)) => {
                     let con = self.p.objs[*k].as_ref().expect("作り方").0.clone();
-                    return Err(Ctl::Throw(Box::new(Thrown { v: Value::Obj(con, Rc::new(vec![Value::str(&e.msg)])), at: e.span, via: vec![] })));
+                    return Err(Ctl::Throw(Box::new(Thrown { v: Value::Obj(con, Rc::new(vec![Value::str(&e.msg)])), crit: false, at: e.span, via: vec![] })));
                 }
                 r => r?,
             },
@@ -1300,7 +1315,7 @@ impl Vm<'_> {
                     Some(v) => v,
                     None => {
                         let text = format!("{:?} を {name} として読めません", x.s());
-                        return Err(Ctl::Throw(Box::new(Thrown { v: self.make(a[1].int() as usize, Value::str(&text)), at: span, via: vec![] })));
+                        return Err(Ctl::Throw(Box::new(Thrown { v: self.make(a[1].int() as usize, Value::str(&text)), crit: false, at: span, via: vec![] })));
                     }
                 }
             }

@@ -59,6 +59,9 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     if let Some(s) = p.allow_at.filter(|_| r.sites.iter().all(|s| s.ok)) {
         add("needless", s, "全部示せているので、allow(panic) は要りません".into(), "消せば、後で失敗する所ができたときに、エラーで気づけます");
     }
+    for s in &p.marks {
+        add("needless", *s, "このエラーは一度も起きないので、この指定は要りません".into(), "消せます");
+    }
     for s in &p.tries {
         add("needless", *s, "失敗することが無いので、この ? は要りません".into(), "消せます");
     }
@@ -449,7 +452,7 @@ impl<'a> Flow<'a> {
                 return self.go(v, to);
             }
             H::Continue(id) => return self.frames.iter().rfind(|f| f.0 == *id).map_or(Set::new(), |f| f.2.clone()),
-            H::Return(v) | H::Fail(v, _) => return self.go(v, Set::new()),
+            H::Return(v) | H::Fail(v, ..) => return self.go(v, Set::new()),
             H::Catch(a, _) => {
                 self.always.push(out.clone());
                 let out = self.go(a, out);

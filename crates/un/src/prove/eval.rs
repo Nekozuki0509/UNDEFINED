@@ -107,8 +107,8 @@ impl<'a> Cx<'a> {
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
             }
-            H::Pass(a, _) => self.eval(st, a),
-            H::Fail(a, _) => {
+            H::Pass(a, _) | H::Hot(a, _) | H::Cool(a) => self.eval(st, a),
+            H::Fail(a, ..) => {
                 self.eval(st, a);
                 st.dead = true;
                 UNKNOWN

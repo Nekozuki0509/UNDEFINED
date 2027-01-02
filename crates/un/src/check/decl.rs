@@ -41,6 +41,9 @@ pub struct Types {
     pub cons: usize,
     /// error の子。`fails DbError` は trait の宣言にも書けるので、ほかの親子より先に調べる
     pub error_kids: Vec<Vec<usize>>,
+    pub error_parent: Vec<Option<usize>>,
+    /// error の番号から、大事かどうか。宣言の `@critical` と、`@file critical(..)` など
+    pub crits: HashMap<usize, bool>,
     /// 最初からある trait の数。番号はここまで
     pub prelude: usize,
     /// 定数や既定値を展開している深さ
@@ -179,13 +182,26 @@ impl Checker {
             });
         }
         self.ts.error_kids = vec![vec![]; f.types.len()];
+        self.ts.error_parent = vec![None; f.types.len()];
         for (i, t) in f.types.iter().enumerate().filter(|t| t.1.is_error) {
             if let Some(TyExpr { k: TyK::Name(n, _), .. }) = &t.parent
                 && let Some(Named::Adt(p)) = self.ts.names.get(n)
                 && f.types[*p].is_error
             {
                 self.ts.error_kids[*p].push(i);
+                self.ts.error_parent[i] = Some(*p);
             }
+            if t.attrs.critical {
+                self.ts.crits.insert(i, true);
+            }
+        }
+        // このファイルでの受け取り方。ほかのパッケージから来るものを変えるのは、パッケージを作るときに
+        for (c, n, s) in &f.marks {
+            let Some(Named::Adt(i)) = self.ts.names.get(n).filter(|t| matches!(t, Named::Adt(i) if f.types[*i].is_error)) else {
+                return err(*s, format!("{n} という error はありません"));
+            };
+            self.ts.crits.insert(*i, *c);
+            self.marks.push((*i, *s));
         }
         for (n, s, t) in &f.unions {
             self.name_type(n, *s, Named::Union(t.clone()))?;

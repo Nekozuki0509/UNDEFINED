@@ -1,0 +1,49 @@
+// @critical のエラーは、名前を書かないと受けられない
+@critical error DataLoss { path: String }
+error NetError { code: u64 }
+error Lost : DataLoss { }   // 親が @critical なら、子も @critical
+fn save(n: u64) -> u64 {
+    if n == 1 { fail DataLoss { path: "a" }; }
+    if n == 2 { fail NetError { code: n }; }
+    if n == 4 { fail Lost { path: "b" }; }
+    n
+}
+fn cache(n: u64) -> u64 {
+    if n == 1 { fail @minor DataLoss { path: "c" }; }
+    n
+}
+fn soft(n: u64) -> u64 { save(n) else match { DataLoss e => fail @minor e }? }
+fn pay(n: u64) -> u64 { save(n) else match { NetError e => fail @critical e }? }
+fn keep(n: u64) -> u64 { save(n) else match { DataLoss e => { print("keep"); fail e }, NetError _ => 0 } }
+fn part(n: u64) -> u64 { save(n) else { 50 }? }
+fn part2(n: u64) -> u64 { save(n) else |e| { print(e); 60 }? }
+pub trait T { fn fire(&self, n: u64) -> u64 fails _ | DataLoss; }
+struct S has T { @override fn fire(&self, n: u64) -> u64 { save(n)? } }
+fn run(t: &dyn T, n: u64) -> u64 { t.fire(n) else match { DataLoss e => e.path.len as u64, else => 9 } }
+fn main() {
+    for 1..=4u64 |n| {
+        print(save(n) else match { DataLoss _ => 10, else => 20 }, cache(n) else { 30 }, soft(n) else { 40 });
+        print(part(n) else match { DataLoss _ => 11, }, part2(n) else match { DataLoss _ => 12 });
+        print(pay(n) else match { DataLoss _ => 1, NetError _ => 2 }, keep(n) else match { DataLoss _ => 3 }, run(&S { }, n));
+        save(n) match { Ok(x) => print(x), Err(DataLoss _) => print("lost"), Err(_) => print("net") };
+    }
+}
+//> 10 30 40
+//> 11 12
+//> keep
+//> 1 3 1
+//> lost
+//> 20 2 40
+//> NetError { code: 2 }
+//> 50 60
+//> 2 0 9
+//> net
+//> 3 3 3
+//> 3 3
+//> 3 3 3
+//> 3
+//> 10 4 40
+//> 11 12
+//> keep
+//> 1 3 1
+//> lost

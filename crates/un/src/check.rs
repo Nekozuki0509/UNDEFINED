@@ -22,6 +22,7 @@ mod pick;
 mod useful;
 
 use decl::{Bound, Named, Tp};
+use fail::{cool, warm};
 use pick::Cand;
 
 /// `lint` が true なら、警告に使う印も付ける。実行するだけなら要らない。
@@ -42,11 +43,11 @@ fn check_once(f: &File, lint: bool, known: &mut fail::Known) -> (Res<Program>, b
         Ok(c) => c,
         Err(e) => return (Err(e), false),
     };
-    (c.fails, c.inf.slots, c.made) = (std::mem::take(&mut known.fails), known.slots.clone(), std::mem::take(&mut known.made));
+    (c.fails, c.inf.slots, c.made, c.raised) = (std::mem::take(&mut known.fails), known.slots.clone(), std::mem::take(&mut known.made), known.raised.clone());
     let r = c.program(f);
     let size = |k: &Rc<HashMap<usize, BTreeSet<usize>>>| k.values().map(BTreeSet::len).sum::<usize>();
-    let more = c.learn() | (size(&c.inf.slots) > size(&known.slots));
-    *known = fail::Known { fails: std::mem::take(&mut c.fails), slots: c.inf.slots.clone(), made: std::mem::take(&mut c.made) };
+    let more = c.learn() | (size(&c.inf.slots) > size(&known.slots)) | (c.raised.len() > known.raised.len());
+    *known = fail::Known { fails: std::mem::take(&mut c.fails), slots: c.inf.slots.clone(), made: std::mem::take(&mut c.made), raised: std::mem::take(&mut c.raised) };
     (r, more)
 }
 impl Checker {
@@ -111,7 +112,11 @@ impl Checker {
             tries: vec![],
             first_error: None,
             late: vec![],
-            soft: false,
+            soft: None,
+            origin: None,
+            marks: vec![],
+            seen: BTreeSet::new(),
+            raised: BTreeSet::new(),
         })
     }
     fn program(&mut self, f: &File) -> Res<Program> {
@@ -157,7 +162,7 @@ impl Checker {
             })
             .collect();
         let steps = f.steps.unwrap_or(crate::prove::STEPS);
-        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), throwing: std::mem::take(&mut c.throwing), lambdas: i.lambdas })
+        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), marks: c.useless_marks(), throwing: std::mem::take(&mut c.throwing), lambdas: i.lambdas })
     }
 }
 
@@ -249,7 +254,15 @@ struct Checker {
     /// エラーの種類がまだ揃っていないだけかもしれない間違い。読み直しても残れば、知らせる
     late: Vec<Box<crate::diag::Error>>,
     /// 次に読む腕は、起きたエラーを受けるものか
-    soft: bool,
+    soft: Option<Rc<BTreeSet<usize>>>,
+    /// 次に読む腕の対象が、受けたエラーの入った変数なら、そのエラー
+    origin: Option<Rc<BTreeSet<usize>>>,
+    /// `@file critical(..)` などに書いた error と、その位置
+    marks: Vec<(usize, Span)>,
+    /// どこかで起きるエラー
+    seen: BTreeSet<usize>,
+    /// どこかで、大事なものとして投げたエラー
+    raised: BTreeSet<usize>,
 }
 
 #[derive(Clone)]
@@ -260,6 +273,8 @@ struct Var {
     mutable: bool,
     /// 人が書いた変数なら、宣言した位置
     at: Option<Span>,
+    /// 受けたエラーなら、その種類。投げ直したときに、大事かどうかを引き継ぐ
+    errs: Option<Rc<BTreeSet<usize>>>,
 }
 
 struct Loop {
@@ -450,7 +465,7 @@ impl Checker {
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) -> usize {
         // 型が決まったことを、検査の終わりに確かめる
         self.id(&ty, span);
-        self.vars.push(Var { name: name.into(), ty, mutable, at: Some(span) });
+        self.vars.push(Var { name: name.into(), ty, mutable, at: Some(span), errs: None });
         let i = self.vars.len() - 1;
         self.scopes.last_mut().unwrap().insert(name.into(), i);
         i
@@ -1114,7 +1129,8 @@ impl Checker {
             }
             E::Else(a, bl) => {
                 // 失敗しうる式の全体を包む。`Option` なら中身を取り出すところまで
-                let (r, _) = self.catching(a)?;
+                let (r, pend) = self.catching(a)?;
+                let (_, hot) = self.part(pend, &BTreeSet::new());
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = match &want {
                     Some(w) => (self.coerce(r, w, a.span)?, w.clone()),
@@ -1126,7 +1142,7 @@ impl Checker {
                 if self.inf.get(&et) != Ty::Never && !self.inf.unify(&et, &t) {
                     return self.mismatch(bl.span, &t, &et);
                 }
-                val(H::Else(b(h), b(eh), bl.span), t)
+                val(cool(H::Else(b(warm(h, &hot)), b(eh), bl.span), &hot), t)
             }
             E::ElseMatch(a, arms) => self.else_match(a, arms, span, want.as_ref())?,
             E::As(a, t, wrap) => {
@@ -1218,19 +1234,15 @@ impl Checker {
                 val(H::Return(b(h)), Ty::Never)
             }
             E::Try(a) => self.try_(a, span)?,
-            E::Fail(a) => {
+            E::Fail(a, mark) => {
                 let (h, t) = self.val(a, None)?;
                 let t = self.inf.get(&t);
                 let many = if let Ty::Union(v) = &t { v.to_vec() } else { vec![t.clone()] };
                 if many.iter().all(|t| matches!(t, Ty::Adt(i, _) if self.ts.adts[*i].is_error)) {
                     self.leaves(span, "fail")?;
-                    for t in many {
-                        let Ty::Adt(i, _) = t else { unreachable!() };
-                        let mut s = BTreeSet::new();
-                        self.kinds_of(i, &mut s);
-                        self.now.extend(s);
-                    }
-                    return Ok(val(H::Fail(b(h), span), Ty::Never));
+                    let many: Vec<usize> = many.iter().filter_map(|t| if let Ty::Adt(i, _) = t { Some(*i) } else { None }).collect();
+                    let level = self.throw(a, &h, &many, *mark);
+                    return Ok(val(H::Fail(b(h), span, level), Ty::Never));
                 }
                 let Ty::Adt(..) = t else { return err_help(a.span, format!("fail で返せるのは error の値だけです。これは {} です", self.show(&t)), "error NotFound { .. } のように宣言します") };
                 return err_help(a.span, format!("{} は error ではありません", self.show(&t)), format!("struct ではなく error {} {{ .. }} と宣言します", self.show(&t)));
@@ -1375,7 +1387,9 @@ impl Checker {
         let before = self.uninit.clone();
         // 型の引数ごとに読み直すときは、その型では来ない腕もある
         let known = self.reading.1 || self.targs.is_empty();
-        let soft = std::mem::take(&mut self.soft);
+        let soft = self.soft.take();
+        let from = soft.clone().or(self.origin.take());
+        let soft = soft.is_some();
         let dead = |c: &mut Self, a: &Arm| {
             let r = err(a.span, "この腕には来ません。前の腕で全部受けています");
             if soft { c.later(r) } else { r }
@@ -1395,6 +1409,13 @@ impl Checker {
                 };
                 // 複製できないものを取り出す腕が1つでもあれば、対象を移動する
                 moves |= c.vars[n..].iter().any(|v| c.inf.copy(&v.ty) != Some(true));
+                if let Some(from) = &from {
+                    for k in n..c.vars.len() {
+                        if c.holds_error(&c.vars[k].ty.clone()) {
+                            c.vars[k].errs = Some(from.clone());
+                        }
+                    }
+                }
                 let g = a.guard.as_ref().map(|g| c.test(g)).transpose()?;
                 c.uninit = before.clone();
                 let h = c.arm(&a.body, ty, all)?;
@@ -1439,7 +1460,11 @@ impl Checker {
         };
         let (mut ty, mut all) = (want, vec![]);
         let before = self.uninit.clone();
-        self.soft = soft.is_some();
+        if soft.is_none()
+            && let E::Var(n) = &s.k
+        {
+            self.origin = self.lookup(n).and_then(|i| self.vars[i].errs.clone());
+        }
         let (out, moves) = self.rows(arms, &t, via, &mut ty, &mut all, whole)?;
         let subj = match (place, temp) {
             (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
@@ -2100,7 +2125,7 @@ impl Checker {
             }
             // let Werewolf w = role else { return };
             S::Let(p, None, Some(Expr { k: E::Else(a, bl), .. })) if matches!(p.k, P::Ty(..) | P::Con(..) | P::Some(_) | P::Lit(_) | P::Range(..)) => {
-                let (r, _) = self.catching(a)?;
+                let r = self.catch_all(a)?;
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = self.value(r, a.span)?;
                 let (eh, et) = self.block(bl, Some(&unit()))?;
@@ -2124,7 +2149,7 @@ impl Checker {
                         let h = match &e.k {
                             // 範囲から外れたときも else で受ける
                             E::Else(a, bl) if has_range(t) => {
-                                let (r, _) = self.catching(a)?;
+                                let r = self.catch_all(a)?;
                                 let r = self.unwrap_r(r, a.span)?;
                                 let h = self.coerce(r, &ty, a.span)?;
                                 let h = self.ranged(t, h)?;
@@ -2175,6 +2200,11 @@ impl Checker {
                 }
                 match els {
                     OnFail::Else(e) => {
+                        self.raise(BTreeSet::from([fail::INPUT]), "read", s.span);
+                        let pend = self.pending.pop().into_iter().collect();
+                        let mark = self.pending.len();
+                        self.part(pend, &BTreeSet::new());
+                        self.settle(mark)?;
                         let (eh, t) = self.block(e, Some(&unit()))?;
                         if self.inf.get(&t) != Ty::Never {
                             return err_help(e.span, "読めなかったときは、この先へ進めません", "return などで抜けます");
@@ -2269,7 +2299,7 @@ impl Checker {
             let h = self.to(r, &t)?;
             let base = self.vars.len();
             for (_, t) in &ps {
-                self.vars.push(Var { name: String::new(), ty: t.clone(), mutable: false, at: None });
+                self.vars.push(Var { name: String::new(), ty: t.clone(), mutable: false, at: None, errs: None });
             }
             let mut out = vec![H::Bind(PatH::Tup((0..ps.len()).map(|i| PatH::Bind(base + i)).collect()), b(h))];
             for (i, (p, _)) in ps.into_iter().enumerate() {
@@ -2300,7 +2330,7 @@ impl Checker {
                 let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };
                 // h = Werewolf { .. } else { .. }: 実際の型が同じときだけ入れ替える
                 let (p, t) = self.place_mut(l)?;
-                let (r, _) = self.catching(v)?;
+                let r = self.catch_all(v)?;
                 let h = self.coerce(r, &t, v.span)?;
                 let before = self.uninit.clone();
                 let (eh, _) = self.block(bl, Some(&unit()))?;
@@ -2323,7 +2353,7 @@ impl Checker {
             let (p, t) = self.place_mut(l)?;
             let t = Ty::Mut(rc(t));
             self.id(&t, l.span);
-            self.vars.push(Var { name: String::new(), ty: t, mutable: false, at: None });
+            self.vars.push(Var { name: String::new(), ty: t, mutable: false, at: None, errs: None });
             let slot = self.vars.len() - 1;
             return self.scoped(|c| {
                 c.scopes.last_mut().unwrap().insert(" place".into(), slot);

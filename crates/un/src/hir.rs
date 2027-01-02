@@ -49,11 +49,15 @@ pub enum H {
     /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは `?` の位置
     Pass(Box<H>, Span),
     /// エラーの値を作って、この関数を抜ける (`fail`)
-    Fail(Box<H>, Span),
+    /// 最後は、大事かどうか。投げ直しただけなら `None`。受け方は検査で決まるので、実行時には照合にだけ使う
+    Fail(Box<H>, Span, Option<bool>),
     /// 中で失敗したら、`message` を持つエラーにする。番号は `Program::objs`
     OrErr(Box<H>, usize, Span),
     /// エラーが起きたら、腕で受ける。どの腕にも合わなければ、そのまま外へ
     Sift(Box<H>, Vec<(Option<PatH>, Option<H>, H)>, Errs, Span),
+    /// 名前を書いていない大事なエラー (error の値の番号) を、すぐ外の `else` などに受けさせず、`Cool` まで運ぶ
+    Hot(Box<H>, Vec<usize>),
+    Cool(Box<H>),
     /// 関数に渡すもの。ここで計算が失敗しても、呼び出しに付けた `else` では受けない
     Arg(Box<H>),
     /// うまくいけば `Ok`、エラーが起きれば `Err` の値にする
@@ -131,6 +135,8 @@ pub struct Errs {
     pub cases: Vec<(usize, usize)>,
     /// 全体の型
     pub ty: TyId,
+    /// 名前を書かずに、全部を受けるか。照合用
+    pub any: bool,
 }
 
 /// 変数から始まる場所。`a[i].0` なら `a` に `[i]` と `.0` が続く。
@@ -343,6 +349,8 @@ pub struct Program {
     pub dropped: Vec<Span>,
     /// 失敗しないのに付いている `?`
     pub tries: Vec<Span>,
+    /// 一度も起きないエラーを書いた `@file critical(..)` と `@file minor(..)`
+    pub marks: Vec<Span>,
     /// 失敗するかもしれない呼び出し
     pub throwing: HashSet<Span>,
     pub sups: Vec<Suppress>,
@@ -377,7 +385,7 @@ impl H {
                 f(z);
             }
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
-            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a, _) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a, _) | H::Fail(a, ..) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) | H::Hot(a, _) | H::Cool(a) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);
