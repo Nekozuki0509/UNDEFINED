@@ -3,6 +3,7 @@
 //! 読む順番: `lex` → `ast` → `parse` → `types` → `hir` → `check` (と `check/adt`) → `run`。`prove` は、実行せずに失敗しないことを示し、`lint` は警告を集める(どちらも `hir` を読む)
 
 pub mod ast;
+pub mod builtin;
 pub mod check;
 pub mod diag;
 pub mod expand;

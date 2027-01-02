@@ -1061,7 +1061,28 @@ impl Checker {
                     for p in ps {
                         v.push(match p {
                             StrPart::Lit(s) => H::Const(Value::str(s)),
-                            StrPart::Expr(e) => self.shown(e)?,
+                            StrPart::Expr(e, None) => self.shown(e)?,
+                            StrPart::Expr(e, Some(f)) => {
+                                let t = self.attempt(|c| {
+                                    let (R::Val { ty, .. } | R::Pl { ty, .. }) = c.expr(e, None)?;
+                                    Ok(c.unref(&ty))
+                                });
+                                let (int, float) = match &t {
+                                    Ok(t) => (matches!(t, Ty::Int(_) | Ty::IVar(_) | Ty::Math), *t == Ty::F64),
+                                    Err(_) => (true, true),
+                                };
+                                let t = || t.as_ref().map_or(String::new(), |t| self.show(t));
+                                if f.digits.is_some() && !float {
+                                    return err(e.span, format!("小数の桁数は f64 に使います。これは {} です", t()));
+                                }
+                                if f.radix.is_some() && !int {
+                                    return err(e.span, format!("16進などの表示は整数に使います。これは {} です", t()));
+                                }
+                                if f.zero && !int && !float {
+                                    return err(e.span, format!("0 で埋められるのは数だけです。これは {} です", t()));
+                                }
+                                H::Method(M::Fmt(*f), vec![self.shown(e)?], e.span)
+                            }
                         });
                     }
                     val(H::Fmt(v), Ty::String)
@@ -1128,6 +1149,7 @@ impl Checker {
                 self.from_list(n, "FromPairs", "from_pairs", E::List("Vec".into(), v), span)?
             }
             E::Path(t, m) => match (IntTy::parse(t), m.as_str()) {
+                (None, _) if t == "f64" && let Some(x) = crate::builtin::float(m) => val(H::Const(Value::F64(x)), Ty::F64),
                 (None, _) if let Some(r) = self.path_value(t, m, span)? => r,
                 (Some(i), "MAX") => val(H::Const(Value::Int(i.range().1)), Ty::Int(i)),
                 (Some(i), "MIN") => val(H::Const(Value::Int(i.range().0)), Ty::Int(i)),
@@ -1471,6 +1493,12 @@ impl Checker {
                         val(H::Fit(b(h), id, span), to)
                     }
                     (Ty::F64, Ty::F64) => val(h, to),
+                    (Ty::Char, Ty::Int(_)) => {
+                        let id = self.id(&to, span);
+                        val(H::Fit(b(H::Method(M::Code, vec![h], span)), id, span), to)
+                    }
+                    (Ty::Int(IntTy { signed: false, bits: ..=8, .. }), Ty::Char) => val(H::Method(M::Ext(crate::builtin::X::ToChar), vec![h], span), to),
+                    (Ty::Int(_) | Ty::IVar(_), Ty::Char) => return err_help(span, format!("{} には、文字にならない番号もあります", self.show(&from)), "char::from_u32(n) を使うと、Option<char> で受けられます"),
                     _ => return err(span, format!("{} は {} に変換できません", self.show(&from), self.show(&to))),
                 }
             }
@@ -2150,6 +2178,10 @@ impl Checker {
             return match (q, f) {
                 ("Vec", "new") if args.is_empty() => Ok(val(H::List(vec![]), Ty::Vec(rc(t)))),
                 ("Deque", "new") if args.is_empty() => Ok(val(H::List(vec![]), Ty::Deque(rc(t)))),
+                ("char", "from_u32") if let [a] = args => {
+                    let h = self.to(a, &Ty::Int(IntTy::parse("u32").unwrap()))?;
+                    Ok(val(H::Method(M::Ext(crate::builtin::X::FromU32), vec![h], span), Ty::Opt(rc(Ty::Char))))
+                }
                 ("String", "new") if args.is_empty() => Ok(val(H::Const(Value::str("")), Ty::String)),
                 _ => err(span, format!("{q}::{f} が見つかりません")),
             };
@@ -2185,6 +2217,7 @@ impl Checker {
                 let (h, t) = self.val(a, w.as_ref())?;
                 return Ok(val(H::Some(b(h)), Ty::Opt(rc(t))));
             }
+            "args" if args.is_empty() => return Ok(val(H::Method(M::Ext(crate::builtin::X::Args), vec![unit_h()], span), Ty::Vec(rc(Ty::String)))),
             "print" => {
                 let v = args.iter().map(|a| self.shown(a)).collect::<Res<_>>()?;
                 return Ok(val(H::Print(v), unit()));
@@ -2310,6 +2343,8 @@ impl Checker {
         let t = self.inf.get(&t);
         if m == "clone" {
             argc(0)?;
+            // &str や &[T] は、参照そのものが増える
+            let t = if let Ty::Str | Ty::Slice(_) = t { Ty::Ref(rc(t)) } else { t };
             return Ok(val(H::Read(p), t));
         }
         if m == "to_string" {
@@ -2325,6 +2360,14 @@ impl Checker {
             return self.map_method(p, &t, m, args, mutable, &name, span);
         }
         let none = |c: &Self| err(span, format!("{} に {m} というメソッドはありません", c.show(&t)));
+        if let Some((x, ps, r)) = crate::builtin::find(&t, m) {
+            argc(ps.len())?;
+            let mut v = vec![H::Read(p)];
+            for (a, t) in args.iter().zip(&ps) {
+                v.push(self.to(a, t)?);
+            }
+            return Ok(val(H::Method(M::Ext(x), self.with_bits(v, &t), span), r));
+        }
         match &t {
             Ty::Int(_) | Ty::IVar(_) => return self.int_method(H::Read(p), t, false, m, args, span),
             Ty::F64 => {
@@ -2438,10 +2481,10 @@ impl Checker {
                 let i = self.int(&args[0])?;
                 return Ok(val(H::Method(Get, vec![H::Read(p), i], span), opt(lent)));
             }
-            "contains" | "find" => {
+            "contains" | "index_of" => {
                 argc(1)?;
                 let x = self.to(&args[0], &Ty::Ref(rc(el)))?;
-                let (k, r) = if m == "find" { (Find, opt(USIZE)) } else { (Contains, Ty::Bool) };
+                let (k, r) = if m == "index_of" { (Find, opt(USIZE)) } else { (Contains, Ty::Bool) };
                 return Ok(val(H::Method(k, vec![H::Read(p), x], span), r));
             }
             "join" => {
@@ -2492,7 +2535,20 @@ impl Checker {
         }
         if mutable { Ok(()) } else { err_help(span, format!("{name} は書き換えられません"), "let mut か &mut が要ります") }
     }
+    /// 整数なら、幅も渡す
+    fn with_bits(&self, mut v: Vec<H>, t: &Ty) -> Vec<H> {
+        if let Ty::Int(_) | Ty::IVar(_) = t {
+            v.push(H::Const(Value::Int(if let Ty::Int(i) = self.inf.full(t) { i.bits as i128 } else { 64 })));
+        }
+        v
+    }
     fn int_method(&mut self, h: H, t: Ty, wild: bool, m: &str, args: &[Expr], span: Span) -> Res<R> {
+        if let Some((x, _, r)) = crate::builtin::find(&t, m) {
+            if !args.is_empty() {
+                return err(span, format!("{m} の引数は 0 個です"));
+            }
+            return Ok(val(H::Method(M::Ext(x), self.with_bits(vec![h], &t), span), r));
+        }
         let (k, n) = match m {
             "abs" => (M::Abs, 0),
             "pow" => (M::Pow, 1),

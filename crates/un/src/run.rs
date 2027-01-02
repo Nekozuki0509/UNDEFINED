@@ -117,19 +117,19 @@ impl Value {
     pub fn str(s: &str) -> Value {
         Value::Str(Rc::new(s.into()))
     }
-    fn arr(v: impl IntoIterator<Item = Value>) -> Value {
+    pub fn arr(v: impl IntoIterator<Item = Value>) -> Value {
         Value::Arr(Rc::new(v.into_iter().collect()))
     }
-    fn int(&self) -> i128 {
+    pub fn int(&self) -> i128 {
         if let Value::Int(n) = self { *n } else { unreachable!("整数のはず: {self:?}") }
     }
-    fn f64(&self) -> f64 {
+    pub fn f64(&self) -> f64 {
         if let Value::F64(n) = self { *n } else { unreachable!("f64 のはず: {self:?}") }
     }
     fn bool(&self) -> bool {
         if let Value::Bool(n) = self { *n } else { unreachable!("bool のはず: {self:?}") }
     }
-    fn s(&self) -> &str {
+    pub fn s(&self) -> &str {
         if let Value::Str(s) = self { s } else { unreachable!("文字列のはず: {self:?}") }
     }
     fn a(&self) -> &VecDeque<Value> {
@@ -1496,6 +1496,14 @@ impl Vm<'_> {
                     Op::Gt => o.is_gt(),
                     _ => o.is_ge(),
                 })
+            }
+            M::Ext(f) => match crate::builtin::eval(f, &x, &a) {
+                Ok(v) => v,
+                Err(m) => return fail(span, m),
+            },
+            M::Fmt(f) => {
+                let t = self.text(&x, span)?;
+                Value::Str(Rc::new(f.show(&x, t)))
             }
             M::ToDigit | M::Code => {
                 let Value::Char(c) = x else { unreachable!() };

@@ -1,0 +1,38 @@
+// 標準ライブラリの関数と、数や文字列の書き方
+struct P { n: u64, s: String }
+error E { }
+fn big(x: u64) -> bool { x > 1 }
+fn pick(x: u64) -> Option<u64> {
+    if x == 9 { fail E { }; }
+    if x > 1 { Some(x) } else { None }
+}
+
+fn main() {
+    let v: Vec<u64> = Vec[3, 1, 2];
+    print(v.is_empty(), v.enumerate(), v.zip(&["a", "b"]));  //> false [(0, 3), (1, 1), (2, 2)] [(3, a), (1, b)]
+    print(v.take(2), v.skip(1), [1, 2, 3].take(1));  //> [3, 1] [1, 2] [1]
+    print(v.take_while(|x| x > 2), v.skip_while(|x| x > 2));  //> [3] [1, 2]
+    print(v.chunks(2), v.windows(2));  //> [[3, 1], [2]] [[3, 1], [1, 2]]
+    print(v.find(big), v.find(|x| x == 7), v.index_of(1));  //> Some(3) None Some(1)
+    print(v.filter_map(pick)?, v.flat_map(|x| Vec[x, x]));  //> [3, 2] [3, 3, 1, 1, 2, 2]
+    print(v.filter_map(|x| if x < 3 { Some("{x}") } else { None }));  //> [1, 2]
+    print(v.partition(|x| x > 1), v.reduce(|a, b| a +| b));  //> ([3, 2], [1]) Some(6)
+    print(v.min_by_key(|x| x % 3), v.max_by_key(|x| x % 3));  //> Some(3) Some(2)
+    print(v.sorted(), v.sorted_by(|a, b| b.cmp(a)), v);  //> [1, 2, 3] [3, 2, 1] [3, 1, 2]
+    print(Vec[1, 1, 2].unique(), Vec[Vec[1], Vec[2, 3]].flatten());  //> [1, 2] [1, 2, 3]
+    print(Some(3).map(|x| x +| 1), Some(3).is_some(), v.first().and_then(pick)?);  //> Some(4) true Some(3)
+    let (a, b) = (Set[1, 2], Set[2, 3]);
+    print(a.union(&b), a.intersection(&b), a.difference(&b), a.is_subset(&b));  //> {1, 2, 3} {2} {1} false
+    let ps = Vec[P { n: 2, s: "b" }, P { n: 1, s: "a" }];
+    print(ps.min_by_key(|p| p.n), ps.sorted_by(|a, b| a.s.cmp(&b.s)).map(|p| p.n), ps.find(|p| p.s == "a"));
+    //> Some(P { n: 1, s: a }) [1, 2] Some(P { n: 1, s: a })
+
+    /* ここは /* 入れ子の */ コメント */
+    print(0o17, 1e3, 1.5e-2, 0xffu8, "\u{3042}");  //> 15 1000 0.015 255 あ
+    print("{3.14159:.2}|{5:>4}|{-5:04}|{255:x}|{5:b}|{"ab":^6}|{"ab":*<5}|{1.5:8.3}|");  //> 3.14|   5|-005|ff|101|  ab  |ab***|   1.500|
+    print("aXbX".replace("X", "-"), "abc".find("c"), "ab".repeat(3), "aB".to_uppercase());  //> a-b- Some(2) ababab AB
+    print("a b  c".split_whitespace(), "k=v".split_once("="), "x.rs".strip_suffix(".rs"), "a\nb".lines());  //> [a, b, c] Some((k, v)) Some(x) [a, b]
+    let c = 97u8 as char;
+    print(c, char::from_u32(0x3042), c as u32, c.to_uppercase(), c.is_alphabetic());  //> a Some(あ) 97 A true
+    print(2.0.pow(3.0), f64::PI.sin() < 1e-9, 13u8.count_ones(), 1u8.leading_zeros(), 8.trailing_zeros());  //> 8 true 3 7 3
+}

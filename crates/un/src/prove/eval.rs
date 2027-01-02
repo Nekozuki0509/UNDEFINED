@@ -1,5 +1,6 @@
 //! 式を記号のまま計算する。`run` の `eval` と同じ順に並べてある。
 
+use crate::builtin::X;
 use super::effect::*;
 use super::solve::{F, *};
 use super::*;
@@ -1467,7 +1468,19 @@ impl<'a> Cx<'a> {
                 let c = if m == M::Min { self.le(x, y) } else { self.le(y, x) };
                 V::Int(self.pick(st, &c, x, y))
             }
-            (M::ToString | M::Trim | M::Join, _) => V::Str(self.fresh_len()),
+            (M::Ext(X::FindStr), V::Str(n)) => {
+                let (i, f) = (self.fresh_len(), self.flag());
+                let g = self.le(&i, &n);
+                st.assume(F::or(vec![f.not(), g]));
+                V::Opt(f, Rc::new(V::Int(i)))
+            }
+            (M::Ext(X::CountOnes | X::LeadingZeros | X::TrailingZeros), _) => {
+                let bits = a.first().and_then(|b| if let V::Int(b) = b { b.constant() } else { None });
+                V::Int(Lin::atom(self.at.free(Some(0), Some(bits.unwrap_or(128)))))
+            }
+            (M::Ext(X::IsEmpty), V::Str(n)) => V::Bool(self.le(&n, &Lin::n(0))),
+            (M::Ext(x), _) => self.fresh(&crate::builtin::ret(x)),
+            (M::Fmt(_) | M::ToString | M::Trim | M::Join, _) => V::Str(self.fresh_len()),
             (M::Order(_), _) => V::Bool(self.flag()),
             (M::ToDigit, _) => V::Opt(self.flag(), Rc::new(V::Int(Lin::atom(self.at.free(Some(0), Some(9)))))),
             (M::Code, V::Tag(_, l)) => V::Int(l),

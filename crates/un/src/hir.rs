@@ -275,6 +275,10 @@ pub enum M {
     ToString,
     /// 自分で書いた `cmp` を使うかもしれない、大小の比較
     Order(Op),
+    /// `builtin` の表にあるもの
+    Ext(crate::builtin::X),
+    /// `{x:>8}`
+    Fmt(crate::builtin::Spec),
     ToDigit,
     Code,
     Chars,

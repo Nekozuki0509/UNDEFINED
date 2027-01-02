@@ -48,7 +48,8 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum StrPart {
     Lit(String),
-    Expr(Expr),
+    /// 式と、`{x:>8.2}` のような表示の指定
+    Expr(Expr, Option<crate::builtin::Spec>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

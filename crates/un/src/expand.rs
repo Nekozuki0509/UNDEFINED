@@ -8,7 +8,7 @@
 use crate::diag::{Error, Res, Span, err, err_help};
 use crate::lex::{Piece, T, Tok, lex, lex_range};
 use crate::parse::{Fragments, KEYWORDS, is_type_name};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// 初めから使えるもの。利用者が書くものと同じ書き方で書いてある
 const STD: &str = "
@@ -38,6 +38,8 @@ fn plain(s: &str) -> String {
 /// 展開した後のソース
 pub struct Expanded {
     pub text: String,
+    /// 後ろに付けた標準ライブラリの始まり
+    pub std_at: u32,
     /// `text` のどこが、どこから来たか。何も展開しなければ空
     segs: Vec<Seg>,
     calls: Vec<Span>,
@@ -64,7 +66,7 @@ struct Tk {
 
 impl Expanded {
     fn same(src: &str) -> Expanded {
-        Expanded { text: src.into(), segs: vec![], calls: vec![], idle: vec![] }
+        Expanded { text: src.into(), std_at: std_at(src), segs: vec![], calls: vec![], idle: vec![] }
     }
     fn seg(&self, at: u32) -> Option<&Seg> {
         let k = self.segs.partition_point(|s| s.lo <= at);
@@ -95,7 +97,7 @@ impl Expanded {
     }
     /// 人が書いた所か。雛形から来たのでなければ true
     pub fn user(&self, s: Span) -> bool {
-        !matches!(self.seg(s.lo), Some(Seg { org: Org::Code(..), .. }))
+        s.lo < self.std_at && !matches!(self.seg(s.lo), Some(Seg { org: Org::Code(..), .. }))
     }
     /// 引数に書いた名前を、同じ引数のほかの所でも使っているか
     fn also(&self, s: Span) -> bool {
@@ -111,6 +113,16 @@ impl Expanded {
     }
     /// エラーの位置を、人が書いたソースの位置に直す
     pub fn fix(&self, mut e: Error) -> Error {
+        // 標準ライブラリの中の位置は見せず、呼んだ所を示す
+        let inside = |s: &Span| s.lo >= self.std_at;
+        if inside(&e.span) {
+            let at = e.via.iter().map(|v| v.0).chain(e.from.iter().map(|f| f.1)).find(|s| !inside(s));
+            e.span = at.unwrap_or(Span { lo: 0, hi: 0 });
+            e.help.get_or_insert("標準ライブラリの関数の中で起きました".into());
+        }
+        e.via.retain(|v| !inside(&v.0));
+        e.from.retain(|f| !inside(&f.1));
+        e.why = e.why.filter(|w| !inside(&w.1));
         if self.segs.is_empty() {
             return e;
         }
@@ -182,7 +194,69 @@ enum Bind {
 }
 type Binds = HashMap<String, Bind>;
 
+/// 標準ライブラリの前に置く行。人が書くソースには現れない
+const MARK: &str = "\n//· 標準ライブラリ\n";
+const LIB: &str = include_str!("std.un");
+pub fn std_at(text: &str) -> u32 {
+    text.find(MARK).unwrap_or(text.len()) as u32
+}
+/// 使っている関数だけを、後ろに付ける
+fn with_std(mut e: Expanded) -> Expanded {
+    e.std_at = e.text.len() as u32;
+    let words = |s: &str| -> HashSet<String> { s.split(|c: char| !c.is_alphanumeric() && c != '_').map(String::from).collect() };
+    let mut used = words(&e.text);
+    // (impl の行, 関数の名前, 関数)
+    let mut all: Vec<(&str, &str, String)> = vec![];
+    let mut head = "";
+    for l in LIB.lines() {
+        if l.starts_with("impl") {
+            head = l;
+        } else if let Some(f) = l.strip_prefix("    fn ") {
+            all.push((head, f.split(['(', '<']).next().unwrap(), l.into()));
+        } else if l.starts_with("    ") && !l.starts_with("    ///") {
+            let f = &mut all.last_mut().expect("関数の中").2;
+            f.push('\n');
+            f.push_str(l);
+        }
+    }
+    let mut take = vec![false; all.len()];
+    loop {
+        let new: Vec<usize> = (0..all.len()).filter(|i| !take[*i] && used.contains(all[*i].1)).collect();
+        if new.is_empty() {
+            break;
+        }
+        for i in new {
+            take[i] = true;
+            used.extend(words(&all[i].2));
+        }
+    }
+    let mut last = "";
+    for (_, (h, _, f)) in all.iter().enumerate().filter(|x| take[x.0]) {
+        if last.is_empty() {
+            e.text += MARK;
+        }
+        if *h != last {
+            e.text += if last.is_empty() { "" } else { "}\n" };
+            e.text += h;
+            e.text.push('\n');
+            last = h;
+        }
+        e.text += f;
+        e.text.push('\n');
+    }
+    if !last.is_empty() {
+        e.text += "}\n";
+    }
+    e
+}
 pub fn expand(src: &str) -> Res<Expanded> {
+    if src.starts_with(HEAD) || src.contains(MARK) {
+        return Ok(Expanded::same(src));
+    }
+    user(src).map(with_std)
+}
+/// 人が書いた分だけを展開する
+fn user(src: &str) -> Res<Expanded> {
     if src.starts_with(HEAD) {
         return Ok(Expanded::same(src));
     }
@@ -216,7 +290,7 @@ pub fn expand(src: &str) -> Res<Expanded> {
         i += 1;
     }
     let out = x.run(rest, At::File, 0)?;
-    let mut e = Expanded { text: HEAD.into(), segs: vec![], calls: x.calls, idle: vec![] };
+    let mut e = Expanded { text: HEAD.into(), std_at: 0, segs: vec![], calls: x.calls, idle: vec![] };
     if e.calls.is_empty() && x.defs.iter().all(|d| d.std) {
         return Ok(Expanded::same(src));
     }
@@ -790,7 +864,7 @@ fn shape_vars<'a>(v: &'a [M], out: &mut Vec<&'a String>) {
 pub fn warnings(x: &Expanded, v: Vec<crate::lint::Warning>) -> Vec<crate::lint::Warning> {
     let mut out: Vec<crate::lint::Warning> = vec![];
     let mut code: BTreeMap<(Span, &str, String), (usize, crate::lint::Warning)> = BTreeMap::new();
-    for mut w in v {
+    for mut w in v.into_iter().filter(|w| w.error.span.lo < x.std_at) {
         let (user, (_, def)) = (x.user(w.error.span), x.map(w.error.span));
         w.error = x.fix(w.error);
         match def {
