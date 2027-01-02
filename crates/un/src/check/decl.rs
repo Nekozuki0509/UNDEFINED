@@ -39,6 +39,8 @@ pub struct Types {
     /// union に入る型の包み。型ごとに1つ
     pub cases: Vec<(Ty, usize)>,
     pub cons: usize,
+    /// error の子。`fails DbError` は trait の宣言にも書けるので、ほかの親子より先に調べる
+    pub error_kids: Vec<Vec<usize>>,
     /// 最初からある trait の数。番号はここまで
     pub prelude: usize,
     /// 定数や既定値を展開している深さ
@@ -84,6 +86,8 @@ pub struct FnInfo {
     pub own: usize,
     /// 先頭の型の引数のうち、もう決まっているもの。`From<Celsius>` の関数なら Celsius
     pub fixed: Vec<Ty>,
+    /// `fails` に書いた、起きてよいエラー
+    pub fails: Option<BTreeSet<usize>>,
 }
 
 #[derive(Default)]
@@ -171,6 +175,15 @@ impl Checker {
                 consts: HashMap::new(),
                 traits: BTreeSet::new(),
             });
+        }
+        self.ts.error_kids = vec![vec![]; f.types.len()];
+        for (i, t) in f.types.iter().enumerate().filter(|t| t.1.is_error) {
+            if let Some(TyExpr { k: TyK::Name(n, _), .. }) = &t.parent
+                && let Some(Named::Adt(p)) = self.ts.names.get(n)
+                && f.types[*p].is_error
+            {
+                self.ts.error_kids[*p].push(i);
+            }
         }
         for (n, s, t) in &f.unions {
             self.name_type(n, *s, Named::Union(t.clone()))?;
@@ -378,6 +391,7 @@ impl Checker {
         args[..self.fixed.len()].clone_from_slice(&self.fixed);
         let old = self.set_env(tps.clone(), args);
         let sig = self.sig(decl, &self_ty)?;
+        let fails = decl.fails.as_ref().map(|e| self.fails_ty(e)).transpose()?;
         self.restore_env(old);
         for (k, t) in sig.0.iter().enumerate() {
             if let Ty::Str | Ty::Slice(_) = t {
@@ -389,7 +403,7 @@ impl Checker {
             n.env = (tps.clone(), bounds.clone());
         }
         self.sigs.push(sig);
-        self.ts.fns.push(FnInfo { decl: Rc::new(decl.clone()), self_ty, owner, body_of: owner.filter(|_| body), tps, bounds, own: decl.tps.len(), fixed: self.fixed.clone() });
+        self.ts.fns.push(FnInfo { decl: Rc::new(decl.clone()), self_ty, owner, body_of: owner.filter(|_| body), tps, bounds, own: decl.tps.len(), fixed: self.fixed.clone(), fails });
         let id = self.sigs.len() - 1;
         // fn send { .. } の中で、引数の型が同じものは選びようがない
         if (id - decl.alt.unwrap_or(0)..id).any(|o| self.sigs[o].0 == self.sigs[id].0) {
@@ -399,7 +413,15 @@ impl Checker {
     }
     pub fn sig(&mut self, g: &Func, self_ty: &Option<Ty>) -> Res<(Vec<Ty>, Ty)> {
         let old = std::mem::replace(&mut self.self_ty, self_ty.clone());
-        let ps = g.params.iter().map(|p| self.ty(&p.2)).collect::<Res<_>>()?;
+        let mut ps = g.params.iter().map(|p| self.ty(&p.2)).collect::<Res<Vec<_>>>()?;
+        for (k, t) in ps.iter_mut().enumerate() {
+            // 引数で受け取った関数のエラーは、呼ぶ所でわかる
+            if let Ty::Fn(.., e) = t
+                && e.contains(&ANY)
+            {
+                *e = Rc::new(BTreeSet::from([of_arg(k)]));
+            }
+        }
         let r = g.ret.as_ref().map_or(Ok(unit()), |t| self.ty(t))?;
         self.self_ty = old;
         if let (true, Some(t)) = (has_mut(&r), &g.ret) {
@@ -580,7 +602,7 @@ impl Checker {
                     return err_help(f.ty.span, "大きさの決まらない型です", "& を付けます");
                 }
                 if has_range(&f.ty) {
-                    return err(f.ty.span, "フィールドの範囲は、証明ができる段階3からです");
+                    return err_help(f.ty.span, "フィールドの範囲は、まだ書けません", "使う所で assert(..) か else { .. } を書きます");
                 }
                 Ok(FieldT { name: f.name.clone(), ty, expr: f.ty.clone(), default: f.default.clone(), pri: f.attrs.pri, owner })
             })
@@ -762,6 +784,7 @@ fn conversion(f: &File, a: &TypeDecl, z: &TypeDecl, span: Span, implicit: bool) 
         many: false,
         alt: None,
         ret: Some(name("Self")),
+        fails: None,
         body: Some(Block { stmts: vec![take], last: Some(Box::new(make)), span }),
         attrs: Attrs::default(),
     };
@@ -777,7 +800,7 @@ pub fn mentions_self(g: &Func) -> bool {
         match &t.k {
             TyK::Name(n, v) => n == "Self" || v.iter().any(has),
             TyK::Tup(v) | TyK::Union(v) => v.iter().any(has),
-            TyK::Fn(v, r) => v.iter().any(has) || has(r),
+            TyK::Fn(v, r, _) => v.iter().any(has) || has(r),
             TyK::Arr(t, _) | TyK::Ref(t, _) | TyK::Minus(t, _) | TyK::Dyn(t) => has(t),
             TyK::Ranged(..) | TyK::Num(_) => false,
         }

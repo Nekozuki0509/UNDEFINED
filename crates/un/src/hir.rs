@@ -5,7 +5,7 @@ use crate::ast::{Item, Op, Suppress};
 use crate::diag::Span;
 use crate::run::Value;
 use crate::types::Ty;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// 検査が終わってから決まる型への参照。`Program::ints` などの番号。
@@ -46,8 +46,8 @@ pub enum H {
     /// 中で失敗したら、代わりを使う
     /// 最後は `else { .. }` の位置。コンパイラが作ったものなら空
     Else(Box<H>, Box<H>, Span),
-    /// 中で起きたエラーを、この関数の外へ伝える (`?`)
-    Pass(Box<H>),
+    /// 中で起きたエラーを、この関数の外へ伝える (`?`)。後ろは `?` の位置
+    Pass(Box<H>, Span),
     /// エラーの値を作って、この関数を抜ける (`fail`)
     Fail(Box<H>, Span),
     /// 中で失敗したら、`message` を持つエラーにする。番号は `Program::objs`
@@ -345,6 +345,8 @@ pub struct Program {
     pub dropped: Vec<Span>,
     /// 失敗しないのに付いている `?`
     pub tries: Vec<Span>,
+    /// 失敗するかもしれない呼び出し
+    pub throwing: HashSet<Span>,
     pub sups: Vec<Suppress>,
     pub items: Vec<Item>,
     /// `@file allow(panic)` の位置
@@ -377,7 +379,7 @@ impl H {
                 f(z);
             }
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
-            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a, _) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);

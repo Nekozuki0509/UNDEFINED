@@ -1,5 +1,6 @@
 //! 型と、型の推論(単一化)。
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,7 +39,7 @@ pub enum Ty {
     Map(Rc<Ty>, Rc<Ty>),
     Set(Rc<Ty>),
     /// 関数とクロージャ
-    Fn(Rc<Vec<Ty>>, Rc<Ty>),
+    Fn(Rc<Vec<Ty>>, Rc<Ty>, Fx),
     /// struct と enum。番号は宣言の順。後ろは型の引数
     Adt(usize, Args),
     /// `dyn Animal`。子ならどれでも入る
@@ -63,6 +64,23 @@ pub enum Ty {
 
 pub type Args = Rc<Vec<Ty>>;
 
+/// 関数を呼んだときに起きうるエラーの、型の番号。空なら失敗しない
+pub type Fx = Rc<BTreeSet<usize>>;
+/// `fails _`。どのエラーかわからない
+pub const ANY: usize = usize::MAX;
+/// 宣言の中で、k 番目の引数に渡された関数のエラー。呼ぶ所で、渡したもののエラーに変わる
+pub fn of_arg(k: usize) -> usize {
+    ANY - 1 - k
+}
+/// `of_arg` の逆
+pub fn arg_of(i: usize) -> Option<usize> {
+    (i < ANY && i > ANY / 2).then(|| ANY - 1 - i)
+}
+/// `a` で失敗する関数を、`w` で失敗する関数として使えるか
+pub fn within(a: &BTreeSet<usize>, w: &BTreeSet<usize>) -> bool {
+    w.contains(&ANY) || a.is_subset(w)
+}
+
 impl Ty {
     /// 中の型を全部置き換えたもの。
     pub fn map(&self, f: &mut dyn FnMut(&Ty) -> Ty) -> Ty {
@@ -83,9 +101,9 @@ impl Ty {
             Ty::Union(v) => Ty::Union(Rc::new(v.iter().map(f).collect())),
             Ty::Adt(i, a) => Ty::Adt(*i, Rc::new(a.iter().map(f).collect())),
             Ty::Dyn(i, a) => Ty::Dyn(*i, Rc::new(a.iter().map(f).collect())),
-            Ty::Fn(a, z) => {
+            Ty::Fn(a, z, e) => {
                 let a = a.iter().map(&mut *f).collect();
-                Ty::Fn(Rc::new(a), rc(f(z)))
+                Ty::Fn(Rc::new(a), rc(f(z)), e.clone())
             }
             t => t.clone(),
         }
@@ -98,6 +116,13 @@ impl Ty {
             Ty::Never
         });
         hit
+    }
+    /// 関数のエラーを消したもの。動くものが同じかを比べるときに使う
+    pub fn plain(&self) -> Ty {
+        match self {
+            Ty::Fn(a, r, _) => Ty::Fn(Rc::new(a.iter().map(Ty::plain).collect()), rc(r.plain()), Fx::default()),
+            t => t.map(&mut Ty::plain),
+        }
     }
     /// 入れ子の深さ。
     pub fn depth(&self) -> usize {
@@ -223,7 +248,7 @@ impl Infer {
             (Ty::Never, _) | (_, Ty::Never) => true,
             (Ty::Tup(x), Ty::Tup(y)) => self.unify_all(x, y),
             (Ty::Adt(i, x), Ty::Adt(j, y)) | (Ty::Dyn(i, x), Ty::Dyn(j, y)) => i == j && self.unify_all(x, y),
-            (Ty::Fn(x, r), Ty::Fn(y, s)) => self.unify_all(x, y) && self.unify(r, s),
+            (Ty::Fn(x, r, e), Ty::Fn(y, s, f)) => e == f && self.unify_all(x, y) && self.unify(r, s),
             (Ty::Map(x, r), Ty::Map(y, s)) => self.unify(x, y) && self.unify(r, s),
             (Ty::Arr(x), Ty::Arr(y))
             | (Ty::Vec(x), Ty::Vec(y))
@@ -262,6 +287,33 @@ impl Infer {
     fn args(&self, a: &[Ty]) -> String {
         if a.is_empty() { String::new() } else { format!("<{}>", self.list(a, ", ")) }
     }
+    /// ` fails NotFound`。失敗しないなら空
+    fn show_fails(&self, e: &Fx) -> String {
+        let v: Vec<&str> = e.iter().filter_map(|i| self.names.get(*i)).map(|s| s.trim()).collect();
+        match (&v[..], e.len()) {
+            (_, 0) => String::new(),
+            (v, n) if v.len() < n => " fails _".into(),
+            ([x], _) => format!(" fails {x}"),
+            _ => format!(" fails ({})", v.join(" | ")),
+        }
+    }
+    /// 持ち主として渡すか、借りるだけなら、失敗の少ない関数を、失敗の多い関数として使える。その分だけ `want` に合わせる
+    pub fn relax(&self, got: &Ty, want: &Ty) -> Ty {
+        let (g, w) = (self.get(got), self.get(want));
+        let go = |a: &Rc<Ty>, b: &Rc<Ty>| rc(self.relax(a, b));
+        match (&g, &w) {
+            (Ty::Fn(p, r, e), Ty::Fn(_, s, f)) if within(e, f) => Ty::Fn(p.clone(), go(r, s), f.clone()),
+            (Ty::Tup(x), Ty::Tup(y)) if x.len() == y.len() => Ty::Tup(x.iter().zip(y).map(|(x, y)| self.relax(x, y)).collect()),
+            (Ty::Arr(x), Ty::Arr(y)) => Ty::Arr(go(x, y)),
+            (Ty::Vec(x), Ty::Vec(y)) => Ty::Vec(go(x, y)),
+            (Ty::Deque(x), Ty::Deque(y)) => Ty::Deque(go(x, y)),
+            (Ty::Slice(x), Ty::Slice(y)) => Ty::Slice(go(x, y)),
+            (Ty::Opt(x), Ty::Opt(y)) => Ty::Opt(go(x, y)),
+            (Ty::Ref(x), Ty::Ref(y)) => Ty::Ref(go(x, y)),
+            (Ty::Map(k, x), Ty::Map(_, y)) => Ty::Map(k.clone(), go(x, y)),
+            _ => g,
+        }
+    }
     /// エラーに出す名前
     pub fn show(&self, t: &Ty) -> String {
         match self.get(t) {
@@ -284,7 +336,7 @@ impl Infer {
             Ty::Mut(t) => format!("&mut {}", self.show(&t)),
             Ty::Range(t) => format!("{} の範囲", self.show(&t)),
             Ty::Pad(t) => format!("{} の並び", self.show(&t)),
-            Ty::Fn(a, r) => format!("fn({}) -> {}", self.list(&a, ", "), self.show(&r)),
+            Ty::Fn(a, r, e) => format!("fn({}) -> {}{}", self.list(&a, ", "), self.show(&r), self.show_fails(&e)),
             Ty::Adt(i, a) => self.names[i].clone() + &self.args(&a),
             Ty::Dyn(i, a) => format!("dyn {}{}", self.names[i], self.args(&a)),
             Ty::DynT(i) => format!("dyn {}", self.traits[i]),

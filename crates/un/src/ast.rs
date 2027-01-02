@@ -22,12 +22,21 @@ pub enum TyK {
     Union(Vec<TyExpr>),
     /// 数の引数。`Matrix<2, 3>` の 2 と 3
     Num(Box<Expr>),
-    /// `fn(u64) -> u64`
-    Fn(Vec<TyExpr>, Box<TyExpr>),
+    /// `fn(u64) -> u64 fails E`
+    Fn(Vec<TyExpr>, Box<TyExpr>, Option<Fails>),
     /// `dyn Animal`
     Dyn(Box<TyExpr>),
     /// `read` の中だけで使う `usize - 1`
     Minus(Box<TyExpr>, Box<Expr>),
+}
+
+/// 型の後ろに書く、失敗するときのエラー
+#[derive(Clone, Debug)]
+pub enum Fails {
+    /// `fails _`
+    Any,
+    /// `fails NotFound | Timeout`
+    Of(Box<TyExpr>),
 }
 
 #[derive(Clone, Debug)]
@@ -228,6 +237,7 @@ pub struct Func {
     /// `fn send { .. }` の何番目か。1つだけの関数なら `None`
     pub alt: Option<usize>,
     pub ret: Option<TyExpr>,
+    pub fails: Option<Fails>,
     /// 本体の無い関数は、子や実装する側で書く
     pub body: Option<Block>,
     pub attrs: Attrs,

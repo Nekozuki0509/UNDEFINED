@@ -10,7 +10,7 @@ use crate::diag::{Res, Span, err, err_help};
 use crate::hir::*;
 use crate::run::Value;
 use crate::types::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 mod adt;
@@ -28,7 +28,7 @@ use pick::Cand;
 /// 関数がどのエラーで失敗するかは、読んでみないとわからない。わかったものを使って、増えなくなるまで読み直す
 pub fn check(f: &File, lint: bool) -> Res<Program> {
     let f = &fail::with_prelude(f);
-    let mut known: fail::Fails = vec![];
+    let mut known: fail::Known = vec![];
     loop {
         let (r, more) = check_once(f, lint, &mut known);
         if !more {
@@ -37,7 +37,7 @@ pub fn check(f: &File, lint: bool) -> Res<Program> {
     }
 }
 /// 1回読む。2つ目は、呼んだ関数のエラーが、`known` よりも多かったか
-fn check_once(f: &File, lint: bool, known: &mut fail::Fails) -> (Res<Program>, bool) {
+fn check_once(f: &File, lint: bool, known: &mut fail::Known) -> (Res<Program>, bool) {
     let mut c = match Checker::new(f, lint) {
         Ok(c) => c,
         Err(e) => return (Err(e), false),
@@ -97,7 +97,11 @@ impl Checker {
             now: BTreeSet::new(),
             direct: false,
             pending: vec![],
-            closed: false,
+            can_fail: true,
+            passed: vec![],
+            last_fx: None,
+            wide: HashMap::new(),
+            throwing: HashSet::new(),
             tries: vec![],
             first_error: None,
         })
@@ -144,7 +148,7 @@ impl Checker {
             })
             .collect();
         let steps = f.steps.unwrap_or(crate::prove::STEPS);
-        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), lambdas: i.lambdas })
+        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), throwing: std::mem::take(&mut c.throwing), lambdas: i.lambdas })
     }
 }
 
@@ -198,9 +202,9 @@ struct Checker {
     /// `@file allow(panic)` の位置
     allow_at: Option<Span>,
     /// 関数ごとの、前に読んだときにわかったエラー
-    fails: fail::Fails,
+    fails: fail::Known,
     /// 今回わかったエラー
-    found: fail::Fails,
+    found: fail::Known,
     /// 呼んだ関数
     asked: BTreeSet<usize>,
     /// 今読んでいる関数のエラー
@@ -209,8 +213,16 @@ struct Checker {
     direct: bool,
     /// まだ誰も受けていないエラーと、その場所と、関数の名前
     pending: Vec<fail::Pending>,
-    /// クロージャの中か
-    closed: bool,
+    /// `?` と `fail` を使えるか。定数や既定値の中では false
+    can_fail: bool,
+    /// 今読んだ呼び出しに渡した関数の、引数の番号とエラー
+    passed: Vec<(usize, BTreeSet<usize>)>,
+    /// 最後に、関数の型に合わせた値のエラー
+    last_fx: Option<Fx>,
+    /// `T` のまま読んだときのエラー。実際の型で読み直すときも、同じだけ起きることにする
+    wide: HashMap<(usize, Span), BTreeSet<usize>>,
+    /// 失敗するかもしれない呼び出し
+    throwing: HashSet<Span>,
     /// `?` の位置と、受けるものがあったか
     tries: Vec<(Span, bool)>,
     /// 最初に見つけた間違い。ほかの関数のエラーの種類も知りたいので、最後まで読んでから返す
@@ -367,9 +379,11 @@ impl Checker {
                 H::Const(Value::Int(n)) => Ty::N(n),
                 _ => return err(t.span, "型の引数に書ける数は、決まった値だけです"),
             },
-            TyK::Fn(ps, r) => {
+            TyK::Fn(ps, r, e) => {
                 let ps = ps.iter().map(|t| self.ty(t)).collect::<Res<_>>()?;
-                Ty::Fn(Rc::new(ps), rc(self.ty(r)?))
+                let r = rc(self.ty(r)?);
+                let e = e.as_ref().map_or(Ok(BTreeSet::new()), |e| self.fails_ty(e))?;
+                Ty::Fn(Rc::new(ps), r, Rc::new(e))
             }
             TyK::Dyn(t) => self.dyn_ty(t)?,
             TyK::Union(v) => self.union_ty(v, span)?,
@@ -491,7 +505,7 @@ impl Checker {
             return match r {
                 R::Pl { p, ty, .. } => {
                     // &T を持つ変数は、中身の型 ty で見えている
-                    if self.view(&ty, inner) { Ok(H::Read(p)) } else { self.mismatch(span, &want, &ty) }
+                    if self.view(&ty, inner) || self.view(&self.inf.relax(&ty, inner), inner) { Ok(H::Read(p)) } else { self.mismatch(span, &want, &ty) }
                 }
                 r => {
                     let (h, t) = self.value(r, span)?;
@@ -499,7 +513,7 @@ impl Checker {
                         Ty::Ref(t) | Ty::Mut(t) => (*t).clone(),
                         t => t,
                     };
-                    if self.view(&t2, inner) { Ok(h) } else { self.mismatch(span, &want, &t) }
+                    if self.view(&t2, inner) || self.view(&self.inf.relax(&t2, inner), inner) { Ok(h) } else { self.mismatch(span, &want, &t) }
                 }
             };
         }
@@ -535,6 +549,9 @@ impl Checker {
             _ => got,
         };
         self.match_up(&got, &want);
+        if let (Ty::Fn(..), Ty::Fn(_, _, e)) = (&want, &got) {
+            self.last_fx = Some(e.clone());
+        }
         match (&want, &got) {
             (_, Ty::Never) => return Ok(h),
             (Ty::Int(w), Ty::Int(g)) => {
@@ -588,7 +605,7 @@ impl Checker {
                 t => t.map(&mut |t| bare(c, t)),
             }
         }
-        if self.inf.unify(got, want) {
+        if self.inf.unify(got, want) || self.inf.unify(&self.inf.relax(got, want), want) {
             return true;
         }
         let (g, w) = (bare(&self.inf, got), bare(&self.inf, want));
@@ -847,11 +864,13 @@ impl Checker {
             E::FillFn(x, v, n) => {
                 let n = self.int(n)?;
                 let w = want.as_ref().and_then(|w| self.elem(w));
-                self.scoped(|c| {
+                let (r, s) = self.inner(|c| {
                     let i = c.declare(x, USIZE, false, span);
                     let (h, t) = c.val(v, w.as_ref())?;
                     Ok(val(H::FillFn(i, b(h), b(n), span), Ty::Arr(rc(t))))
-                })?
+                })?;
+                self.raise(s, "[|x| .. ; n]", span);
+                r
             }
             E::Neg(a) => {
                 if let E::Int(n, s) = &a.k {
@@ -1173,7 +1192,9 @@ impl Checker {
                     self.leaves(span, "fail")?;
                     for t in many {
                         let Ty::Adt(i, _) = t else { unreachable!() };
-                        self.kinds_of(i);
+                        let mut s = BTreeSet::new();
+                        self.kinds_of(i, &mut s);
+                        self.now.extend(s);
                     }
                     return Ok(val(H::Fail(b(h), span), Ty::Never));
                 }
@@ -1842,7 +1863,7 @@ impl Checker {
                         let tag = H::Const(Value::Int(if ty == Ty::F64 { -1 } else { id as i128 }));
                         let H::Obj(k, _) = self.obj_h(fail::PARSE, None, vec![], vec![], span) else { unreachable!() };
                         let h = H::Method(Parse, vec![H::Read(p), tag, H::Const(Value::Int(k as i128))], span);
-                        self.pending.push((span, "parse".into(), BTreeSet::from([fail::PARSE])));
+                        self.raise(BTreeSet::from([fail::PARSE]), "parse", span);
                         return Ok(val(h, ty));
                     }
                     "push" => {
@@ -2309,7 +2330,7 @@ fn has_mut(t: &Ty) -> bool {
     match t {
         Ty::Mut(_) => true,
         // 引数として受け取るだけなら、行き先が無くなることはない
-        Ty::Fn(_, r) => has_mut(r),
+        Ty::Fn(_, r, _) => has_mut(r),
         t => {
             let mut hit = false;
             t.map(&mut |t| {
@@ -2332,7 +2353,7 @@ fn has_range(t: &TyExpr) -> bool {
         TyK::Ranged(..) => true,
         TyK::Name(_, v) | TyK::Tup(v) | TyK::Union(v) => v.iter().any(has_range),
         TyK::Num(_) => false,
-        TyK::Fn(v, r) => v.iter().any(has_range) || has_range(r),
+        TyK::Fn(v, r, _) => v.iter().any(has_range) || has_range(r),
         TyK::Dyn(t) | TyK::Arr(t, _) | TyK::Ref(t, _) | TyK::Minus(t, _) => has_range(t),
     }
 }

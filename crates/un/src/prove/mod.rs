@@ -107,7 +107,7 @@ impl Site {
             }
             None => help.push(fix.into()),
         }
-        Error { span: self.span, msg: msg.into(), help: Some(help.join("\n    ")) }
+        Error { span: self.span, msg: msg.into(), help: Some(help.join("\n    ")), via: vec![] }
     }
 }
 
@@ -143,7 +143,7 @@ pub fn errors(src: &str, p: &Program, r: &Report) -> Vec<Error> {
     if p.allow_panic {
         return vec![];
     }
-    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、unreachable() と書きます".into()) });
+    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、unreachable() と書きます".into()), via: vec![] });
     r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).chain(fails).collect()
 }
 

@@ -524,7 +524,7 @@ pub fn escaped(p: &Program) -> Vec<usize> {
 /// 変数に入った関数を呼ぶとき、動くかもしれない関数。型が同じものだけ
 pub fn by_value(p: &Program, values: &[usize], t: &Ty) -> Vec<usize> {
     let fits = |f: &FuncH| match strip(t) {
-        Ty::Fn(ps, r) => f.ret == **r && f.tys.len() >= ps.len() && f.tys.iter().zip(ps.iter()).all(|(a, b)| a == b) && f.tys[ps.len()..f.params.max(ps.len())].iter().all(|t| matches!(t, Ty::Int(_))),
+        Ty::Fn(ps, r, _) => f.ret.plain() == r.plain() && f.tys.len() >= ps.len() && f.tys.iter().zip(ps.iter()).all(|(a, b)| a.plain() == b.plain()) && f.tys[ps.len()..f.params.max(ps.len())].iter().all(|t| matches!(t, Ty::Int(_))),
         _ => true,
     };
     values.iter().copied().filter(|f| fits(&p.funcs[*f])).collect()

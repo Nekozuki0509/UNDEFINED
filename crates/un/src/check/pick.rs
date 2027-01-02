@@ -27,7 +27,7 @@ struct Snap {
     rts: Nums,
     env: (Rc<Vec<Tp>>, Vec<Ty>),
     ret: Ty,
-    can_return: bool,
+    can: (bool, bool),
     outer: usize,
     pending: usize,
     now: BTreeSet<usize>,
@@ -49,7 +49,7 @@ impl Checker {
             rts: self.rts.clone(),
             env: (self.tps.clone(), self.targs.clone()),
             ret: self.ret.clone(),
-            can_return: self.can_return,
+            can: (self.can_return, self.can_fail),
             outer: self.outer,
             pending: self.pending.len(),
             now: self.now.clone(),
@@ -72,7 +72,8 @@ impl Checker {
         self.pending.truncate(s.pending);
         self.tries.truncate(s.tries);
         self.now = s.now;
-        (self.ret, self.can_return, self.outer) = (s.ret, s.can_return, s.outer);
+        (self.ret, self.outer) = (s.ret, s.outer);
+        (self.can_return, self.can_fail) = s.can;
         r
     }
 
@@ -206,11 +207,12 @@ impl Checker {
             return err(span, format!("{} の引数は{want}ですが、{} 個渡しています", d.name, args.len()));
         }
         let mut out: Vec<Option<H>> = (0..n).map(|_| None).collect();
+        let mut passed = vec![];
         for (k, a) in pos.iter().take(fixed).enumerate() {
             if let E::Spread(_) = a.k {
                 return err(a.span, format!("... で展開できるのは、可変長引数の所だけです。{} は違います", names[k].0));
             }
-            out[k] = Some(sealed(self.to(a, &ps[k])?));
+            out[k] = Some(sealed(self.pass(a, &ps[k], k + skip, &mut passed)?));
         }
         for a in named {
             let E::Named(x, e) = &a.k else { unreachable!() };
@@ -218,7 +220,7 @@ impl Checker {
             if out[k].is_some() {
                 return err(a.span, format!("{x} を2回渡しています"));
             }
-            out[k] = Some(sealed(self.to(e, &ps[k])?));
+            out[k] = Some(sealed(self.pass(e, &ps[k], k + skip, &mut passed)?));
         }
         // 既定値は、self と前の引数を使える。使う既定値までの引数を変数に入れてから、まとめて渡す
         let last = (0..fixed).rev().find(|k| out[*k].is_none()).filter(|k| k + skip > 0);
@@ -240,7 +242,7 @@ impl Checker {
                 let Some(e) = &defs[k] else { return err(span, format!("{} の {} がありません", d.name, names[k].0)) };
                 let h = self.outside(span, (info.tps.clone(), targs.to_vec()), |s| {
                     s.scopes.push(seen.clone());
-                    s.to(e, &ps[k])
+                    s.pass(e, &ps[k], k + skip, &mut passed)
                 })?;
                 out[k] = Some(h);
             }
@@ -258,6 +260,7 @@ impl Checker {
             binds.push(hs.remove(0));
             hs.insert(0, H::Block(binds));
         }
+        self.passed = passed;
         Ok(hs)
     }
     /// `1, 2, ...list` を1つの `Vec` にする。

@@ -34,3 +34,6 @@ let mut m = Map["a": 1]; m["b"] += 2;  //! キー b がありません
 fn f(a: String, b: String = a) { } fn main() { f("x"); }  //! もう別の所へ移動しています
 error A { n: u8 } fn f() -> u8 { fail A { n: 3 } } fn main() { f()?; }  //! main が失敗しました: A { n: 3 }
 "x".parse<u8>()?;  //! main が失敗しました: "x" を u8 として読めません
+error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f()? } fn main() { g()?; }  //! 通ってきた所:
+error A { } fn f(n: u8) -> u8 { if n == 0 { fail A { }; } f(n - 1)? } fn main() { f(5)?; }  //! (5回)
+error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f() else |e| { fail e } } fn main() { print([1].map(|_| g()?)?); }  //! print([1].map(|_| g()?)?); }

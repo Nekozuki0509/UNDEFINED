@@ -10,7 +10,7 @@ use super::*;
 use crate::parse::parse;
 
 /// 関数の番号ごとの、エラーの型の番号
-pub type Fails = Vec<BTreeSet<usize>>;
+pub type Known = Vec<BTreeSet<usize>>;
 
 /// まだ誰も受けていないエラーの、場所と、関数の名前
 pub type Pending = (Span, String, BTreeSet<usize>);
@@ -49,7 +49,7 @@ impl Checker {
                 self.first_error.get_or_insert(e);
                 // 途中のものを片付ける
                 (self.direct, self.outer, self.trying) = (false, 0, 0);
-                (self.can_return, self.closed, self.ts.depth) = (true, false, 0);
+                (self.can_return, self.can_fail, self.ts.depth) = (true, true, 0);
                 self.pending.clear();
                 self.loops.clear();
                 self.caps.clear();
@@ -59,16 +59,104 @@ impl Checker {
             }
         }
     }
-    /// エラーで抜けてよい関数か
-    fn may_throw(&self, id: usize) -> Res<()> {
-        // 呼ぶ側からは、どの実装が動くかわからないもの
-        let sel = self.ts.adts.iter().flat_map(|a| &a.vt).find(|v| *v.1 == id).map(|v| *v.0);
-        let bound = |s| self.ts.traits.iter().any(|t| t.methods.iter().any(|m| m.1 == s)) || self.ts.adts.iter().filter_map(|a| a.vt.get(&s)).any(|f| *f != id);
-        if sel.is_some_and(bound) {
-            let d = &self.ts.fns[id].decl;
-            return err_help(d.span, format!("{} は trait か親に合わせた関数なので、まだ失敗できません ({})", d.name, self.names(&self.now)), "中で else { .. } を使って受けます");
+    /// 書いた約束より多くのエラーで失敗しないか。約束は、自分の `fails` と、合わせる元の trait や親の関数
+    fn may_throw(&mut self, id: usize) -> Res<()> {
+        let info = self.ts.fns[id].clone();
+        let (span, name) = (info.decl.span, &info.decl.name);
+        if let Some(w) = &info.fails
+            && !within(&self.now, w)
+        {
+            let more = self.names(&self.now.difference(w).copied().collect());
+            return err_help(span, format!("{name} は、fails に書いていないエラーで失敗するかもしれません ({more})"), "fails に足すか、中で else { .. } を使って受けます");
+        }
+        for g in self.bases(id) {
+            let w = self.allowed(g);
+            if !within(&self.now, &w) {
+                let more = self.names(&self.now.difference(&w).copied().collect());
+                let help = format!("元の {name} に fails {more} と書くか、中で else {{ .. }} を使って受けます");
+                return err_help(span, format!("{name} は trait か親に合わせた関数ですが、元の関数に無いエラーで失敗するかもしれません ({more})"), help);
+            }
         }
         Ok(())
+    }
+    /// `id` が合わせている、trait や親の関数
+    fn bases(&self, id: usize) -> Vec<usize> {
+        let f = &self.ts.fns[id];
+        let Some(i) = f.owner else { return vec![] };
+        let mut ups = vec![];
+        let mut at = &self.ts.adts[i];
+        while let Some((p, _)) = &at.parent {
+            at = &self.ts.adts[*p];
+            ups.push(at);
+        }
+        let me = &self.ts.adts[i];
+        let mut out: Vec<usize> = vec![];
+        for (s, _) in me.vt.iter().filter(|v| *v.1 == id) {
+            out.extend(ups.iter().filter_map(|a| a.vt.get(s)));
+            out.extend(self.ts.traits.iter().flat_map(|t| &t.methods).filter(|m| m.1 == *s).map(|m| m.2));
+        }
+        let fixed = me.traits.iter().flat_map(|k| &self.ts.traits[*k].statics);
+        out.extend(fixed.filter(|s| s.0 == f.decl.name && (f.decl.alt.is_none() || self.sigs[s.1].0 == self.sigs[id].0)).map(|s| s.1));
+        out.retain(|g| *g != id);
+        out.sort();
+        out.dedup();
+        out
+    }
+    /// 合わせる関数が失敗してよいエラー。書いてなければ、本体のエラーまで
+    fn allowed(&mut self, id: usize) -> BTreeSet<usize> {
+        match &self.ts.fns[id].fails {
+            Some(s) => s.clone(),
+            None => self.fails_of(id),
+        }
+    }
+    /// 実行時の型で決まる呼び出しのエラー。動く関数が1つに決まるなら、その関数の分だけ
+    pub fn fails_virt(&mut self, sel: usize, f: usize, t: &Ty) -> BTreeSet<usize> {
+        fn same(c: &Checker, i: usize, sel: usize, f: usize) -> bool {
+            let a = &c.ts.adts[i];
+            a.vt.get(&sel) == Some(&f) && a.kids.iter().all(|k| same(c, *k, sel, f))
+        }
+        match t {
+            Ty::Adt(i, _) | Ty::Dyn(i, _) if same(self, *i, sel, f) => self.fails_of(f),
+            _ => self.allowed(f),
+        }
+    }
+    /// `fails` の後に書いた型。親を書けば、その子も入る
+    pub fn fails_ty(&mut self, e: &Fails) -> Res<BTreeSet<usize>> {
+        let Fails::Of(t) = e else { return Ok(BTreeSet::from([ANY])) };
+        let ty = self.ty(t)?;
+        let mut out = BTreeSet::new();
+        for t2 in if let Ty::Union(v) = &ty { v.to_vec() } else { vec![ty] } {
+            match t2 {
+                Ty::Adt(i, _) if self.ts.adts[i].is_error => self.kinds_of(i, &mut out),
+                t2 => return err_help(t.span, format!("fails の後には、error を書きます。{} は違います", self.show(&t2)), "どのエラーでもよいなら fails _ と書きます"),
+            }
+        }
+        Ok(out)
+    }
+    /// 関数に渡すもの。`fails _` の引数なら、渡した関数のエラーを覚えておく
+    pub fn pass(&mut self, e: &Expr, t: &Ty, k: usize, passed: &mut Vec<(usize, BTreeSet<usize>)>) -> Res<H> {
+        match t {
+            Ty::Fn(p, r, fx) if fx.contains(&of_arg(k)) => {
+                let any = BTreeSet::from([ANY]);
+                let t = Ty::Fn(p.clone(), r.clone(), Rc::new(any.clone()));
+                self.last_fx = None;
+                let h = self.to(e, &t)?;
+                passed.push((k, self.last_fx.take().map_or(any, |e| (*e).clone())));
+                Ok(h)
+            }
+            t => self.to(e, t),
+        }
+    }
+    /// `xs.map(|x| ..)` などの、その場で動く `|x| ..` の中を読む。`?` と `fail` は、この `|x|` から抜ける。2つ目は、そのエラー
+    pub fn inner<X>(&mut self, f: impl FnOnce(&mut Self) -> Res<X>) -> Res<(X, BTreeSet<usize>)> {
+        let (loops, now, before) = (std::mem::take(&mut self.loops), std::mem::take(&mut self.now), self.uninit.clone());
+        let can = (self.can_return, self.can_fail);
+        (self.can_return, self.can_fail) = (false, true);
+        let r = self.scoped(f);
+        (self.can_return, self.can_fail) = can;
+        (self.loops, self.uninit) = (loops, before);
+        let fx = std::mem::replace(&mut self.now, now);
+        Ok((r?, fx))
     }
     /// 一度も役に立たなかった `?`。型の引数ごとに読み直すので、全部の回を見て決める
     pub fn useless_tries(&self) -> Vec<Span> {
@@ -87,19 +175,57 @@ impl Checker {
         }
         more
     }
-    /// この関数のエラー。まだ読んでいなければ、空と答えておく
+    /// この関数のエラー。まだ読んでいなければ、空と答えておく。本体が無ければ、`fails` に書いたもの
     pub fn fails_of(&mut self, id: usize) -> BTreeSet<usize> {
+        let f = &self.ts.fns[id];
+        if f.decl.body.is_none() {
+            return f.fails.clone().unwrap_or_default();
+        }
         self.asked.insert(id);
         self.fails.get(id).cloned().unwrap_or_default()
     }
     pub fn may_fail(&mut self, id: usize, span: Span) {
         let s = self.fails_of(id);
-        if !s.is_empty() {
-            self.pending.push((span, self.ts.fns[id].decl.name.clone(), s));
+        let name = self.ts.fns[id].decl.name.clone();
+        self.raise(s, &name, span);
+    }
+    /// 呼び出しのエラーを、受けてもらうまで置いておく
+    pub fn raise(&mut self, s: BTreeSet<usize>, name: &str, span: Span) {
+        let passed = std::mem::take(&mut self.passed);
+        let mut out = BTreeSet::new();
+        for i in s {
+            // 関数の外では、渡した関数のエラーに変わる。自分の引数の関数を呼んだのなら、そのまま
+            match passed.iter().find(|p| of_arg(p.0) == i) {
+                Some(p) => out.extend(&p.1),
+                None => drop(out.insert(i)),
+            }
+        }
+        let at = (self.reading.0, span);
+        if self.reading.1 {
+            self.wide.entry(at).or_default().extend(&out);
+        } else if let Some(w) = self.wide.get(&at) {
+            out.extend(w);
+        }
+        if !out.is_empty() {
+            self.throwing.insert(span);
+            self.pending.push((span, name.into(), out));
         }
     }
     fn names(&self, s: &BTreeSet<usize>) -> String {
-        s.iter().map(|i| self.ts.adts[*i].name.trim().to_string()).collect::<Vec<_>>().join(" | ")
+        let mut v: Vec<String> = s.iter().filter_map(|i| self.ts.adts.get(*i)).map(|a| a.name.trim().to_string()).collect();
+        if s.len() > v.len() {
+            v.push("_".into());
+        }
+        v.join(" | ")
+    }
+    /// どのエラーかわからないものがあれば、全部の種類にする
+    fn every(&self, s: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let n = self.ts.adts.len();
+        let known = s.iter().copied().filter(|i| *i < n);
+        if s.iter().all(|i| *i < n) {
+            return known.collect();
+        }
+        known.chain((0..n).filter(|i| self.ts.adts[*i].is_error && !(self.ts.adts[*i].sealed && !self.ts.adts[*i].kids.is_empty()))).collect()
     }
     /// `mark` より後に出たエラーは、誰も受けていない。
     pub fn settle(&mut self, mark: usize) -> Res<()> {
@@ -117,18 +243,22 @@ impl Checker {
         self.direct = false;
         Ok((r, self.pending.drain(mark..).collect()))
     }
-    /// `fail` で返す値の、実際の型になりうるものを足す
-    pub fn kinds_of(&mut self, i: usize) {
-        let a = &self.ts.adts[i];
-        let kids = a.kids.clone();
-        if !a.sealed || kids.is_empty() {
-            self.now.insert(i);
+    /// `i` かその子の、実際の型になりうるものを足す
+    pub fn kinds_of(&self, i: usize, out: &mut BTreeSet<usize>) {
+        // 親子が輪になっていても止まる。間違いは、後で知らせる
+        let mut todo = vec![i];
+        let mut seen = BTreeSet::new();
+        while let Some(i) = todo.pop().filter(|i| seen.insert(*i)) {
+            let kids = &self.ts.error_kids[i];
+            if !self.ts.adts[i].sealed || kids.is_empty() {
+                out.insert(i);
+            }
+            todo.extend(kids);
         }
-        kids.into_iter().for_each(|k| self.kinds_of(k));
     }
     /// 関数を抜ける書き方を、ここで使えるか
     pub fn leaves(&self, span: Span, what: &str) -> Res<()> {
-        if self.can_return && !self.closed { Ok(()) } else { err_help(span, format!("ここでは {what} を使えません"), "|x| .. の中と、定数や既定値の中では、まだ使えません。for で書くか、else で受けます") }
+        if self.can_fail { Ok(()) } else { err_help(span, format!("ここでは {what} を使えません"), "定数や既定値の中では使えません。else で受けます") }
     }
     /// `a?`
     pub fn try_(&mut self, a: &Expr, span: Span) -> Res<R> {
@@ -140,11 +270,11 @@ impl Checker {
             self.leaves(span, "?")?;
             self.tries.push((at, true));
             self.now.extend(all);
-            return Ok(val(H::Pass(b(h)), t));
+            return Ok(val(H::Pass(b(h), at), t));
         }
         if let Ty::Opt(x) = self.inf.get(&t) {
             if !self.can_return {
-                self.leaves(span, "?")?;
+                return err_help(span, "ここでは Option に ? を使えません", "else で受けるか、for で書きます");
             }
             let Ty::Opt(_) = self.inf.get(&self.ret) else {
                 return err_help(span, "Option に ? を使えるのは、Option を返す関数の中だけです", "else { fail 理由 { .. } } のように、失敗の理由を書きます");
@@ -187,6 +317,7 @@ impl Checker {
     }
     /// エラー全体の型と、union なら包み方
     fn errs(&mut self, all: &BTreeSet<usize>, span: Span) -> (Ty, Errs) {
+        let all = &self.every(all);
         let mut ms: Vec<(String, usize)> = all.iter().map(|i| (self.ts.adts[*i].name.clone(), *i)).collect();
         ms.sort();
         let adt = |i: usize| Ty::Adt(i, Rc::default());
@@ -217,7 +348,10 @@ impl Checker {
         let (rows, _) = self.rows(arms, &e, Via::Own, &mut Some(t.clone()), &mut ends, None)?;
         self.merge_all(ends, before);
         let pats: Vec<&Pat> = arms.iter().filter(|a| a.guard.is_none()).filter_map(|a| a.pat.as_ref()).collect();
-        let done = |s: &mut Self, i: usize| arms.iter().any(|a| a.pat.is_none()) || s.missing(&Ty::Adt(i, Rc::default()), &pats).is_none();
+        // どのエラーかわからないものは、全部を受ける腕だけが受けきれる
+        let whole = arms.iter().any(|a| a.guard.is_none() && a.pat.as_ref().is_none_or(|p| matches!(p.k, P::Bind(..) | P::Wild)));
+        let n = self.ts.adts.len();
+        let done = |s: &mut Self, i: usize| whole || i < n && s.missing(&Ty::Adt(i, Rc::default()), &pats).is_none();
         let rest: BTreeSet<usize> = all.iter().copied().filter(|i| !done(self, *i)).collect();
         for (at, name, s) in pend {
             let s: BTreeSet<usize> = s.intersection(&rest).copied().collect();
@@ -244,7 +378,7 @@ impl Checker {
             OnFail::Pass(s) => {
                 self.leaves(*s, "?")?;
                 self.now.insert(INPUT);
-                Ok((H::Pass(b(h)), unit()))
+                Ok((H::Pass(b(h), *s), unit()))
             }
             OnFail::Bind(p, body) => {
                 let R::Val { h, .. } = self.caught(h, unit(), BTreeSet::from([INPUT]), span) else { unreachable!() };

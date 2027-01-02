@@ -347,7 +347,7 @@ impl Parser<'_> {
         loop {
             let s = self.span();
             let Some(t) = tps.iter_mut().find(|t| matches!(self.peek(), T::Id(x) if *x == t.name)) else {
-                return err_help(s, "where に書けるのは、まだ型の引数の条件だけです", "xs.len >= 1 のような条件は、証明ができる段階3からです");
+                return err_help(s, "where に書けるのは、まだ型の引数の条件だけです", "xs.len >= 1 のような条件は、関数の最初の assert(..) で書きます");
             };
             self.bump();
             if self.eat(":") {
@@ -475,6 +475,7 @@ impl Parser<'_> {
             Ok((n, m, t))
         })?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        let fails = self.fails(false)?;
         self.where_(&mut tps)?;
         // `fn f(n: u64) -> u64 match { .. }` は、引数で分岐する本体
         let body = if self.is("match") {
@@ -492,7 +493,7 @@ impl Parser<'_> {
         } else {
             Some(self.block()?)
         };
-        Ok(Func { name, span, tps, params, at, defs, many, alt, ret, body, attrs })
+        Ok(Func { name, span, tps, params, at, defs, many, alt, ret, fails, body, attrs })
     }
     /// 呼び出しの引数。`tls: true` と `...list` も書ける
     fn args(&mut self) -> Res<Vec<Expr>> {
@@ -525,6 +526,25 @@ impl Parser<'_> {
         }
         Ok(TyExpr { k: TyK::Union(v), span: lo.to(self.prev()) })
     }
+    /// `fails E`、`fails _`。関数の型では、`|` が別の意味になることがあるので、2つ以上なら `fails (A | B)` と書く
+    fn fails(&mut self, one: bool) -> Res<Option<Fails>> {
+        if !self.eat("fails") {
+            return Ok(None);
+        }
+        if self.eat("_") {
+            return Ok(Some(Fails::Any));
+        }
+        let t = if self.eat("(") {
+            let t = self.ty()?;
+            self.want(")")?;
+            t
+        } else if one {
+            self.ty1()?
+        } else {
+            self.ty()?
+        };
+        Ok(Some(Fails::Of(Box::new(t))))
+    }
     /// `|` を含まない型。パターンと `as` では、`|` が別の意味になるため
     fn ty1(&mut self) -> Res<TyExpr> {
         let lo = self.span();
@@ -546,7 +566,7 @@ impl Parser<'_> {
             let ps = self.list(")", Self::ty)?;
             let s = self.prev();
             let r = if self.eat("->") { self.ty1()? } else { TyExpr { k: TyK::Tup(vec![]), span: s } };
-            TyK::Fn(ps, Box::new(r))
+            TyK::Fn(ps, Box::new(r), self.fails(true)?)
         } else {
             let n = self.name()?;
             if !self.eat("<") {
