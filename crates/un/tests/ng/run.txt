@@ -43,3 +43,7 @@ error A { } error B { } fn g() -> u8 { fail A { } } @try(|_| fail B { }) fn f() 
 error A { } error B { } fn g() -> u8 { fail A { } } fn f() -> u8 { g() else { fail B { } } } fn main() { f()?; }  //! 元のエラー: A {}
 fn f(x: u8) -> u8 { assert(x < 3); x } fn g(x: u8) -> u8 { f(x) } fn main() { print(g(5)); }  //! --> g (test.un:1:
 struct S { n: u8, fn f(&self) -> u8 { assert(self.n < 3); 1 } } fn main() { print(S { n: 5 }.f()); }  //! --> S.f (test.un:1:
+@file allow(panic); struct S { k: i32<-5..5> } fn main() { let mut s = S { k: 1 }; s.k = -6; }  //! -6 が -5..=4 に入っていません
+@file allow(panic); struct S<const n: usize> { v: [usize<0..n>; n] } fn main() { let mut s = S<3> { v: [|i| i; 3] }; s.v[0] += 3; }  //! 3 が 0..=2 に入っていません
+@file allow(panic); struct S { v: Vec<(u8<1..=3>, u8)> } fn main() { let mut s = S { v: Vec[] }; s.v.push((0, 9)); }  //! 0 が 1..=3 に入っていません
+@file allow(panic); struct P { k: u8<0..3> } struct C : P { } fn main() { let c = C { ..P { k: 4 } }; print(c.k); }  //! 4 が 0..=2 に入っていません

@@ -1,0 +1,106 @@
+// struct のフィールドの範囲。書く方法と、書かなくても調べる方法
+struct Dsu<const n: usize> {
+    parent: [usize<0..n>; n],
+    size: [usize<1..=n>; n],
+    last: usize<0..n>,
+    log: Vec<(usize<0..n>, u64)> = Vec[],
+
+    fn new() -> Self { Self { parent: [|i| i; n], size: [1; n], last: 0 } }
+    fn find(&mut self, x: usize<0..n>) -> usize<0..n> {
+        let mut r = x;
+        while self.parent[r] != r {
+            self.parent[r] = self.parent[self.parent[r]];
+            r = self.parent[r];
+        }
+        r
+    }
+    fn unite(&mut self, a: usize<0..n>, b: usize<0..n>) -> bool {
+        let (mut x, mut y) = (self.find(a), self.find(b));
+        if x == y { return false; }
+        if self.size[x] < self.size[y] { (x, y) = (y, x); }
+        self.parent[y] = x;
+        self.size[x] = min(self.size[x] +| self.size[y], n);
+        self.last = x;
+        self.log.push((x, 1));
+        true
+    }
+}
+fn dsu() {
+    read { n: usize<1..=1000>, m: usize<0..=1000>, es: [(usize<0..n>, usize<0..n>); m] }?;
+    let mut d = Dsu::new<n>();
+    for &es |(a, b)| { d.unite(a, b); }
+    print(d.parent[d.last], d.size);
+    for &d.log |(a, _)| { print(d.size[a]); }
+}
+
+// ここから下は、どこにも書いていない
+struct Ring {
+    buf: Vec<u64>,
+    head: usize,
+    fn new(cap: usize<1..=1000>) -> Self { Self { buf: Vec[0; cap], head: 0 } }
+    fn put(&mut self, x: u64) {
+        self.buf[self.head] = x;
+        self.head = (self.head + 1) % self.buf.len;
+    }
+}
+struct Heap {
+    data: Vec<(u64, usize)> = Vec[],
+    pos: Vec<usize> = Vec[],
+    fn add(&mut self, d: u64) {
+        let i = self.pos.len;
+        self.pos.push(self.data.len);
+        self.data.push((d, i));
+    }
+}
+struct Animal {
+    age: u32,
+    kind: usize,
+    fn up(&mut self) { self.age += 1; self.kind = (self.kind + 1) % 3; }
+}
+struct Dog : Animal {
+    tricks: Vec<usize> = Vec[],
+    fn learn(&mut self) { self.tricks.push(self.kind); }
+}
+
+// 負の数や、型の引数の計算、入れ子
+struct Wide<const n: usize> {
+    t: i32<-5..5> = 3,
+    w: usize<0..n * 2>,
+    grid: [[usize<0..n>; n]; 2],
+}
+
+struct Shape { fn area(&self) -> u64; }
+struct Square : Shape { a: u64<0..1000>, @override fn area(&self) -> u64 { self.a * self.a } }
+struct Rect : Shape { w: u64<0..1000>, h: u64<0..1000>, @override fn area(&self) -> u64 { self.w * self.h } }
+
+//< 4 2
+//< 0 1 1 2
+fn main() {
+    dsu()?;
+    //> 0 [3, 1, 1, 1]
+    //> 3
+    //> 3
+    let mut r = Ring::new(2);
+    for 1..=3 |x| { r.put(x); }
+    print(r.buf);  //> [3, 2]
+    let mut h = Heap {};
+    h.add(7);
+    h.add(8);
+    for &h.data |(d, i)| { print(d, h.pos[i]); }
+    //> 7 0
+    //> 8 1
+    let names = ["a", "b", "c"];
+    let mut d = Dog { age: 1, kind: 1 };
+    d.up();
+    d.learn();
+    print(names[d.kind], d.age);  //> c 2
+    for &d.tricks |t| { print(names[t]); }  //> c
+    let mut w = Wide<3> { w: 5, grid: [[|i| i; 3]; 2] };
+    w.t = -5;
+    w.grid[1][2] = 0;
+    (w.w, w.t) = (4, 4);
+    print(w);  //> Wide { t: 4, w: 4, grid: [[0, 1, 2], [0, 1, 0]] }
+    // 親が同じものを並べると、その親の配列になる
+    let v = [Square { a: 3 }, Rect { w: 2, h: 5 }];
+    print(v.map(|s| s.area()));  //> [9, 10]
+}

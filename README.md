@@ -16,6 +16,8 @@ cargo test --release
 
 - 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`read` / `print`
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
+- `struct` のフィールドにいつも成り立つこと (`parent` のどの要素も `n` 未満、`head < buf.len` など) を、書かなくても調べて証明に使う。自分で書くなら `parent: [usize<0..n>; n]`。書けるのは整数と、その配列 (`Vec` `Deque` も) と組。書いたフィールドは `&mut` で借りられない
+- 親が同じ `struct` を並べた `[Dog { .. }, Cat { .. }]` は、`dyn 親` の配列になる
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
@@ -91,7 +93,7 @@ const DEBUG: bool = false;
 | `check/useful.rs` | `match` の来ない腕を見つける |
 | `lint.rs` | 警告を集め、`@suppress` で消したものを除く |
 | `run.rs` | その木をたどって実行する |
-| `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを、関数をまたいで示す。`solve.rs` が自作の証明器 |
+| `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを、関数をまたいで示す。`inv.rs` が `struct` にいつも成り立つことを探す。`solve.rs` が自作の証明器 |
 | `diag.rs` | エラーの表示 |
 
 ## 段階

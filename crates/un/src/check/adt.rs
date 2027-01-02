@@ -782,6 +782,14 @@ impl Checker {
             }
             let fields = self.fields_of(i, None, &args_);
             let ps = self.field_pats(p, name, args, &fields, refutable, via)?;
+            for (k, q) in &ps {
+                let mut slots = vec![];
+                q.slots(&mut slots);
+                let lent = via == Via::Mut && slots.iter().any(|i| matches!(self.vars[*i].ty, Ty::Mut(_)));
+                if lent && self.ts.adts[i].fields.get(*k).is_some_and(|f| has_range(&f.expr)) {
+                    return self.ranged_lent(p.span);
+                }
+            }
             return Ok(PatH::Obj(self.family(i), ps));
         }
         let Ty::Adt(i, targs) = t else { return err(p.span, format!("{name} で受けていますが、値は {} です", self.show(t))) };

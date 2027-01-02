@@ -1414,12 +1414,15 @@ impl Parser<'_> {
                 let n = self.expr()?;
                 self.want("]")?;
                 // `[|i| i * 2; 5]` は、添字から要素を作る。`,` で並べたものは、関数の並び
+                if !matches!(name.as_str(), "" | "Vec" | "Deque") {
+                    return err(self.prev(), format!("{name} は、[値; 個数] の形では作れません"));
+                }
                 match e.k {
                     E::Closure(ps, body, false) if ps.len() == 1 && ps[0].1.is_none() && matches!(ps[0].0.k, P::Bind(_, false) | P::Wild) => {
                         let x = if let P::Bind(x, _) = &ps[0].0.k { x.clone() } else { "_".into() };
-                        E::FillFn(x, body, Box::new(n))
+                        E::FillFn(name, x, body, Box::new(n))
                     }
-                    _ => E::Fill(Box::new(e), Box::new(n)),
+                    _ => E::Fill(name, Box::new(e), Box::new(n)),
                 }
             } else {
                 let mut v = vec![e];

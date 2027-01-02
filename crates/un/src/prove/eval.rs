@@ -958,17 +958,30 @@ impl<'a> Cx<'a> {
             st.env.insert(*i, v);
             st.forget(*i);
         }
+        // 全部忘れてから、残ることを足す。途中で足すと、古いフィールドとの関係を言ってしまう
+        for (i, path, _) in m {
+            if let Some(mut v) = st.env.get(i).cloned() {
+                self.know_along(st, &mut v, &self.f.tys[*i].clone(), path);
+                st.env.insert(*i, v);
+            }
+        }
         self.tick(st);
+    }
+    fn know_along(&mut self, st: &mut St, v: &mut V, t: &Ty, path: &[usize]) {
+        if let (Some((k, rest)), V::Tup(f) | V::Obj(_, f)) = (path.split_first(), &mut *v)
+            && *k < f.len()
+        {
+            self.know_along(st, &mut Rc::make_mut(f)[*k], &self.field_ty(t, *k), rest);
+            self.know(st, v, t, Some(*k));
+        }
     }
     pub fn blur(&mut self, st: &mut St, v: &mut V, t: &Ty, path: &[usize], how: How) {
         if let Some((k, rest)) = path.split_first() {
             self.open(st, v);
-            let whole = t;
             let t = self.field_ty(t, *k);
             match v {
                 V::Tup(f) | V::Obj(_, f) if *k < f.len() => {
                     self.blur(st, &mut Rc::make_mut(f)[*k], &t, rest, how);
-                    self.know(st, v, whole, Some(*k));
                 }
                 _ => *v = UNKNOWN,
             }

@@ -77,7 +77,9 @@ pub fn audit(src: &str, sites: &[Site], e: &un::diag::Error) -> String {
     let Some((_, kind)) = table.iter().find(|t| e.msg.contains(t.0)) else { return format!("BUG 知らない失敗: {}", e.msg) };
     let Some(kind) = kind else { return "skip".into() };
     // 呼ぶ側に条件を求めた所なら、守れない呼び出しのほうが「示せない」になっている
-    let asked = |at| sites.iter().any(|c| !c.ok && c.from.as_ref().is_some_and(|f| src_fn(src, f.at) == src_fn(src, at)));
+    let asked = |at| sites.iter().any(|c| !c.ok && c.from.as_ref().is_some_and(|f| src_fn(src, f.at) == src_fn(src, at)))
+        // 1つの呼び出しが2つの条件を破っていると、出るのは片方だけ。通ってきた呼び出しの中にあればよい
+        || sites.iter().any(|c| !c.ok && c.from.is_some() && e.via.iter().any(|v| v.0 == c.span));
     match sites.iter().find(|s| s.kind == *kind && s.span == e.span) {
         Some(s) if !s.ok => format!("hit {kind:?}"),
         _ if asked(e.span) => format!("hit {kind:?} (呼ぶ側)"),

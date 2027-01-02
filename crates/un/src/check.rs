@@ -323,6 +323,14 @@ fn sealed(h: H) -> H {
     };
     if easy { h } else { H::Arg(b(h)) }
 }
+/// `[..]` `Vec[..]` `Deque[..]` の型
+fn row(name: &str, t: Ty) -> Ty {
+    match name {
+        "Vec" => Ty::Vec(rc(t)),
+        "Deque" => Ty::Deque(rc(t)),
+        _ => Ty::Arr(rc(t)),
+    }
+}
 fn b(h: H) -> Box<H> {
     Box::new(h)
 }
@@ -478,7 +486,17 @@ impl Checker {
     fn ranges(&mut self, t: &TyExpr) -> Res<Ranges> {
         Ok(match &t.k {
             _ if !has_range(t) => Ranges::Free,
-            TyK::Ranged(_, lo, hi, incl) => Ranges::Int(b(self.int(lo)?), b(self.int(hi)?), *incl),
+            TyK::Ranged(_, lo, hi, incl) => {
+                let mut end = |e: &Expr| {
+                    self.int(e).map(b).map_err(|mut e| {
+                        if e.msg.ends_with("見つかりません") {
+                            e.help = Some("フィールドの範囲には、定数と、const の型の引数を使えます。ほかのフィールドとの大小は、書かなくても調べます".into());
+                        }
+                        e
+                    })
+                };
+                Ranges::Int(end(lo)?, end(hi)?, *incl)
+            }
             TyK::Arr(e, _) => Ranges::Each(Box::new(self.ranges(e)?)),
             TyK::Name(_, v) => Ranges::Each(Box::new(self.ranges(&v[0])?)),
             TyK::Tup(v) => Ranges::Tup(v.iter().map(|t| self.ranges(t)).collect::<Res<_>>()?),
@@ -530,7 +548,10 @@ impl Checker {
     }
     /// `&mut` で渡すと、範囲から外れた値を入れられても気づけない
     fn no_range(&self, p: &Place, span: Span) -> Res<()> {
-        if self.written_at(p).is_some() { err_help(span, "範囲を書いたフィールドは、&mut で借りられません", "struct のメソッドの中で、直接書き換えます") } else { Ok(()) }
+        if self.written_at(p).is_some() { self.ranged_lent(span) } else { Ok(()) }
+    }
+    fn ranged_lent<T>(&self, span: Span) -> Res<T> {
+        err_help(span, "範囲を書いたフィールドは、&mut で借りられません", "s.k = .. や s.v[i] = .. のように、フィールドの名前から直接書き換えます")
     }
     fn id(&mut self, t: &Ty, span: Span) -> TyId {
         self.tys.push((t.clone(), span));
@@ -776,6 +797,37 @@ impl Checker {
             None => self.value(r, e.span),
         }
     }
+    /// 要素の型を書いていない並び。親が同じ struct が混ざっていれば、その親として扱う
+    fn mixed(&mut self, v: &[Expr]) -> Res<(Vec<H>, Ty)> {
+        let mut t = self.inf.var();
+        let mut hs = vec![];
+        for e in v {
+            let r = self.expr(e, Some(&t))?;
+            let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
+            let (got, now) = (self.inf.get(ty), self.inf.get(&t));
+            if let Some(up) = self.family_of(&now, &got) {
+                t = up;
+            }
+            hs.push(self.coerce(r, &t, e.span)?);
+        }
+        Ok((hs, t))
+    }
+    /// 違う struct `a` と `c` の、いちばん近い共通の親
+    fn family_of(&self, a: &Ty, c: &Ty) -> Option<Ty> {
+        let (Ty::Adt(i, x) | Ty::Dyn(i, x), Ty::Adt(j, _)) = (a, c) else { return None };
+        if i == j || self.sub(c, a) {
+            return None;
+        }
+        let mut at = Some(*i);
+        while let Some(k) = at {
+            if self.is_child(*j, k) {
+                let args = self.lift(*i, x, k)?;
+                return Some(if self.ts.adts[k].sealed { Ty::Adt(k, Rc::new(args)) } else { Ty::Dyn(k, Rc::new(args)) });
+            }
+            at = self.ts.adts[k].parent.as_ref().map(|p| p.0);
+        }
+        None
+    }
     fn to(&mut self, e: &Expr, want: &Ty) -> Res<H> {
         Ok(self.val(e, Some(want))?.0)
     }
@@ -977,31 +1029,25 @@ impl Checker {
                     Some(w) => self.elem(w),
                     None => None,
                 };
-                let t = match t {
-                    Some(t) => t,
-                    None => self.inf.var(),
+                let (hs, t) = match t {
+                    Some(t) => (v.iter().map(|e| self.to(e, &t)).collect::<Res<_>>()?, t),
+                    None => self.mixed(v)?,
                 };
-                let hs = v.iter().map(|e| self.to(e, &t)).collect::<Res<_>>()?;
-                let t = rc(t);
-                val(H::List(hs), match n.as_str() {
-                    "Vec" => Ty::Vec(t),
-                    "Deque" => Ty::Deque(t),
-                    _ => Ty::Arr(t),
-                })
+                val(H::List(hs), row(n, t))
             }
-            E::Fill(v, n) => {
+            E::Fill(name, v, n) => {
                 let w = want.as_ref().and_then(|w| self.elem(w));
                 let (h, t) = self.val(v, w.as_ref())?;
                 let n = self.int(n)?;
-                val(H::Fill(b(h), b(n), span), Ty::Arr(rc(t)))
+                val(H::Fill(b(h), b(n), span), row(name, t))
             }
-            E::FillFn(x, v, n) => {
+            E::FillFn(name, x, v, n) => {
                 let n = self.int(n)?;
                 let w = want.as_ref().and_then(|w| self.elem(w));
                 let (r, s) = self.inner(|c| {
                     let i = c.declare(x, USIZE, false, span);
                     let (h, t) = c.val(v, w.as_ref())?;
-                    Ok(val(H::FillFn(i, b(h), b(n), span), Ty::Arr(rc(t))))
+                    Ok(val(H::FillFn(i, b(h), b(n), span), row(name, t)))
                 })?;
                 self.raise(s, "[|x| .. ; n]", span);
                 r
