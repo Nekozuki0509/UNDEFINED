@@ -152,7 +152,7 @@ const DEBUG: bool = false;
 - [x] **4-7 外の一覧やテスト集と比べて、抜けを埋める**
   - [x] PLDB の機能一覧 174 項目を、ある・まだ・入れないに分ける: [docs/features.md](docs/features.md) ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
   - [x] 文字列や並びの関数、`0o17` `1e3` `/* */`、表示の桁数、コマンドの引数 ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
-  - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる
+  - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる ([#36](https://github.com/Nekozuki0509/Liquet/pull/36))
 - [ ] **4-8 関数や型を書き換える印を、自分で作る** ← 今ここ
   - [ ] コンパイル中に型を調べる: フィールドの名前と型、付いている trait
   - [ ] `struct` などを受け取って、メソッドを足す: `@json struct User { .. }`
