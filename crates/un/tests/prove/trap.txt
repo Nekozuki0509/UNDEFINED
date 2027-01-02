@@ -96,3 +96,4 @@ error A { n: usize } fn f(x: usize) -> usize { if x > 1 { fail A { n: x }; } x }
 error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1, 2]; let mut i = 0usize; let y = f({ i = 7; 3 }) else { 0 }; print(y, v[i]); }
 error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1usize, 2]; let y = f(v[5]) else { 0 }; print(y); }
 error A { } error B { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } if x == 1 { fail B { }; } x } fn g(v: &[u8]) -> u8 { let mut i = 0usize; let y = f({ i = 9; 1 }) else match { B _ => i }?; v[y] } fn main() { print(g(&[1, 2]) else { 0 }); }
+struct H { a: Vec<u64> = Vec[], b: Vec<usize> = Vec[], fn add(&mut self, d: u64) { self.b.push(self.a.len); self.a.push(d); } } fn main() { let mut h = H {}; h.add(7); print([1u64][[9usize].len + 3]); }

@@ -16,6 +16,8 @@ cargo test --release
 
 - 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`read` / `print`
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
+- `struct` のフィールドにいつも成り立つこと (`parent` のどの要素も `n` 未満、`head < buf.len` など) を、書かなくても調べて証明に使う。自分で書くなら `parent: [usize<0..n>; n]`。書けるのは整数と、その配列 (`Vec` `Deque` も) と組。書いたフィールドは `&mut` で借りられない
+- 親が同じ `struct` を並べた `[Dog { .. }, Cat { .. }]` は、`dyn 親` の配列になる
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
@@ -49,7 +51,7 @@ cargo test --release
 
 `main` から `?` や `fail` で抜けると、エラーを表示して終わります。自分で書いた所だけなので、上には数えていません。
 
-**警告 (13種類)**
+**警告 (18種類)**
 
 | 名前 | 出るとき |
 |---|---|
@@ -58,8 +60,9 @@ cargo test --release
 | `unused_assign` | 入れた値が、一度も読まれない |
 | `unused_mut` | 書き換えない変数に `mut` が付いている |
 | `always` | 条件が、いつも真か、いつも偽 |
+| `unreachable_code` | `return` や `break` の後など、来ない文 |
 | `endless` | 必ず自分を呼び続ける関数 |
-| `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` |
+| `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` / 効き目の無い `@file critical` `@file minor`、`@try` とその腕、`@with` |
 
 関数だけを見ると要りそうでも、今の呼び出し方なら要らない条件・`else`・`assert` にも、「今の呼び出し方では」と付けて知らせます。
 その関数が `pub` か `sub` なら、外から別の呼び方をされるかもしれないので、「弱い警告」にします。trait などに合わせた使わない引数も、同じ分け方です。
@@ -91,7 +94,7 @@ const DEBUG: bool = false;
 | `check/useful.rs` | `match` の来ない腕を見つける |
 | `lint.rs` | 警告を集め、`@suppress` で消したものを除く |
 | `run.rs` | その木をたどって実行する |
-| `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを、関数をまたいで示す。`solve.rs` が自作の証明器 |
+| `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを、関数をまたいで示す。`inv.rs` が `struct` にいつも成り立つことを探す。`solve.rs` が自作の証明器 |
 | `diag.rs` | エラーの表示 |
 
 ## 段階

@@ -110,9 +110,9 @@ pub enum E {
     /// `[a, b]` と `Vec[a, b]`。名前が空なら固定長の配列
     List(String, Vec<Expr>),
     /// `[v; n]`
-    Fill(Box<Expr>, Box<Expr>),
+    Fill(String, Box<Expr>, Box<Expr>),
     /// `[|i| i * i; n]`
-    FillFn(String, Box<Expr>, Box<Expr>),
+    FillFn(String, String, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Ref(Box<Expr>, bool),

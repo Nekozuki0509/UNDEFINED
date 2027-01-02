@@ -187,7 +187,7 @@ impl Checker {
     }
     /// union の包みの作り方。
     pub fn case_con(&mut self, m: &Ty) -> usize {
-        let con = Con { id: self.case(m), adt: usize::MAX, name: self.show(m), shape: Shape::Case, nums: 0 };
+        let con = Con { id: self.case(m), ty: None, adt: usize::MAX, name: self.show(m), shape: Shape::Case, nums: 0 };
         self.ins.objs.push(Some((Rc::new(con), vec![])));
         self.ins.objs.len() - 1
     }
@@ -270,14 +270,17 @@ impl Checker {
     /// フィールドに入れる値。`i<args>` は、作っている型
     fn field_value(&mut self, f: &FieldT, e: &Expr, i: usize, args: &[Ty]) -> Res<H> {
         let h = self.to(e, &f.ty)?;
-        if !has_len(&f.expr) {
+        if !has_len(&f.expr) && !has_range(&f.expr) {
             return Ok(h);
         }
-        // `[u8; 3]` のフィールドなら、長さも調べる
+        // `[u8; 3]` のフィールドなら長さも、`[usize<0..n>; n]` なら範囲も調べる
         let env = self.field_env(f, i, args);
-        self.outside(f.expr.span, env, |s| s.ranged(&f.expr, h))
+        self.outside(f.expr.span, env, |s| {
+            let h = s.lens(&f.expr, h)?;
+            s.all_in(&f.expr, h, e.span)
+        })
     }
-    fn field_env(&self, f: &FieldT, i: usize, args: &[Ty]) -> (Rc<Vec<Tp>>, Vec<Ty>) {
+    pub fn field_env(&self, f: &FieldT, i: usize, args: &[Ty]) -> (Rc<Vec<Tp>>, Vec<Ty>) {
         (self.ts.adts[f.owner].tps.clone(), self.lift(i, args, f.owner).unwrap_or_default())
     }
     pub fn dot(&mut self, name: &str, args: &[Expr], span: Span, want: Option<&Ty>) -> Res<R> {
@@ -559,6 +562,7 @@ impl Checker {
             (Via::Shared, R::Pl { p, .. }) => (None, H::Read(p)),
             (Via::Mut, R::Pl { p, mutable, name, .. }) => {
                 self.need_mut(mutable, &name, span)?;
+                self.no_range(&p, span)?;
                 (None, H::RefMut(p))
             }
             (Via::Mut, r) => {
@@ -778,6 +782,14 @@ impl Checker {
             }
             let fields = self.fields_of(i, None, &args_);
             let ps = self.field_pats(p, name, args, &fields, refutable, via)?;
+            for (k, q) in &ps {
+                let mut slots = vec![];
+                q.slots(&mut slots);
+                let lent = via == Via::Mut && slots.iter().any(|i| matches!(self.vars[*i].ty, Ty::Mut(_)));
+                if lent && self.ts.adts[i].fields.get(*k).is_some_and(|f| has_range(&f.expr)) {
+                    return self.ranged_lent(p.span);
+                }
+            }
             return Ok(PatH::Obj(self.family(i), ps));
         }
         let Ty::Adt(i, targs) = t else { return err(p.span, format!("{name} で受けていますが、値は {} です", self.show(t))) };

@@ -10,6 +10,7 @@
 
 mod cycle;
 mod effect;
+mod inv;
 mod eval;
 mod solve;
 mod spec;
@@ -205,7 +206,8 @@ fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
     let specs: Specs = p.funcs.iter().map(|_| RefCell::default()).collect();
     specs[p.main].borrow_mut().pre = Some(vec![]);
     let values = spec::escaped(p);
-    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &all, &values, skip);
+    let invs = inv::Invs::new(p);
+    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &invs, &all, &values, skip);
     let reached = |f: &usize| specs[*f].borrow().pre.is_some();
 
     // 引数と戻り値の条件を、崩れなくなるまで絞る
@@ -215,7 +217,7 @@ fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
     // 前に調べたときに使った条件の数。条件は減るだけなので、数が同じなら中身も同じ
     let input = |f: usize| -> Vec<Option<usize>> {
         let post = calls[f].iter().map(|g| specs[*g].borrow().post.as_ref().map(Vec::len));
-        post.chain([specs[f].borrow().pre.as_ref().map(Vec::len)]).collect()
+        post.chain([specs[f].borrow().pre.as_ref().map(Vec::len)]).chain(invs.sizes()).collect()
     };
     let mut done: Vec<Option<Vec<Option<usize>>>> = vec![None; p.funcs.len()];
     let mut seen: Vec<Seen> = p.funcs.iter().map(|_| Seen::new()).collect();
@@ -238,6 +240,7 @@ fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
         }
         if round == 40 {
             // 時間がかかりすぎるときは、条件なしとして調べ直す
+            invs.clear();
             for s in &specs {
                 let mut s = s.borrow_mut();
                 (s.pre, s.post) = (s.pre.as_ref().map(|_| vec![]), s.post.as_ref().map(|_| vec![]));
@@ -379,6 +382,8 @@ struct Cx<'a> {
     id: usize,
     eff: &'a effect::Effects,
     specs: &'a Specs,
+    /// struct のフィールドについて、いつも成り立つこと
+    invs: &'a inv::Invs,
     at: solve::Atoms,
     /// 結果を記録するか。ループの候補を絞っている間や、`else` で受ける式の中では記録しない
     report: bool,
@@ -394,6 +399,8 @@ struct Cx<'a> {
     marks: Option<HashMap<Mark, bool>>,
     /// クロージャの中なら1以上
     inside: usize,
+    /// struct について言えることを、まだ足してはいけないか
+    mute: bool,
     sites: Sites,
     /// 呼ぶ側に求めたいこと
     wants: Vec<Req>,
@@ -423,7 +430,7 @@ struct Frame {
 }
 
 impl<'a> Cx<'a> {
-    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, all_consts: &'a [i128], values: &'a [usize], skip: &'a HashSet<Span>) -> Self {
+    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, invs: &'a inv::Invs, all_consts: &'a [i128], values: &'a [usize], skip: &'a HashSet<Span>) -> Self {
         let f = &p.funcs[id];
         let mut consts = vec![0, 1];
         literals(&f.body, &mut consts);
@@ -435,6 +442,7 @@ impl<'a> Cx<'a> {
             id,
             eff,
             specs,
+            invs,
             at,
             report: false,
             live: true,
@@ -443,6 +451,7 @@ impl<'a> Cx<'a> {
             skip,
             marks: None,
             inside: 0,
+            mute: false,
             sites: Sites::new(),
             wants: vec![],
             entry: None,

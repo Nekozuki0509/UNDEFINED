@@ -381,6 +381,24 @@ impl Vm<'_> {
             r => r,
         }
     }
+    /// 中の整数が、書いた範囲に入っているか
+    fn all_in(&mut self, v: &Value, r: &Ranges, span: Span) -> Result<(), Ctl> {
+        match r {
+            Ranges::Free => Ok(()),
+            Ranges::Int(lo, hi, incl) => {
+                let (lo, hi) = (self.eval(lo)?.int(), self.eval(hi)?.int() - !*incl as i128);
+                if v.int() < lo || v.int() > hi {
+                    return fail(span, format!("{v} が {lo}..={hi} に入っていません"));
+                }
+                Ok(())
+            }
+            Ranges::Each(r) => v.a().iter().try_for_each(|x| self.all_in(x, r, span)),
+            Ranges::Tup(rs) => {
+                let Value::Tup(v) = v else { unreachable!("組のはず: {v:?}") };
+                v.iter().zip(rs).try_for_each(|(x, r)| self.all_in(x, r, span))
+            }
+        }
+    }
     /// 中身が1つの値を作る
     fn make(&self, k: usize, v: Value) -> Value {
         Value::Obj(self.p.objs[k].as_ref().expect("作り方").0.clone(), Rc::new(vec![v]))
@@ -981,6 +999,12 @@ impl Vm<'_> {
                 if v.int() < lo || v.int() > hi {
                     return fail(*span, format!("{v} が {lo}..={hi} に入っていません"));
                 }
+                v
+            }
+            H::AllIn(a, r, span) => {
+                let v = self.eval(a)?;
+                let x = self.follow(&v, *span)?.clone();
+                self.all_in(&x, r, *span)?;
                 v
             }
             H::Reinterpret(a, t, span) => {

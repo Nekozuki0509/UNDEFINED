@@ -13,7 +13,7 @@ use crate::types::Ty;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// `@suppress(..)` に書ける名前
-pub const NAMES: &[&str] = &["unused", "unused_result", "unused_assign", "unused_mut", "always", "endless", "needless"];
+pub const NAMES: &[&str] = &["unused", "unused_result", "unused_assign", "unused_mut", "always", "endless", "needless", "unreachable_code"];
 
 #[derive(Clone, Debug)]
 pub struct Warning {
@@ -72,9 +72,17 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     for f in endless(p, &r.reached) {
         add("endless", p.funcs[f].span, format!("{} は、必ず自分を呼び続けるので、終わりません", p.funcs[f].name), "自分を呼ばずに返る場合を書きます");
     }
+    let dead: BTreeSet<Span> = p.dead.iter().copied().collect();
+    for s in dead.iter().filter(|s| !dead.iter().any(|d| d != *s && inside(**s, *d))) {
+        add("unreachable_code", *s, "ここには来ません".into(), "試すために途中で抜けているのでなければ、消せます");
+    }
     let mut fixed = HashSet::new();
     for (span, v) in variables(p, &r.reached) {
         let n = v.name;
+        // 来ない所で使っているなら、そちらだけを知らせる
+        if words.iter().any(|w| w.0 == n && dead.iter().any(|d| inside(w.1, *d))) {
+            continue;
+        }
         fixed.extend(v.fixed.then_some(span));
         if v.silent {
             continue;
@@ -91,6 +99,9 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
             add("unused_assign", *at, format!("{n} に入れたこの値は、一度も使われません"), help);
         }
     }
+
+    // 来ない所の中のことは、知らせても役に立たない
+    out.retain(|w| w.name == "unreachable_code" || !dead.iter().any(|d| inside(w.error.span, *d)));
 
     // 外から呼べる関数なら、今の呼び方だけでは決められない。引数の並びも、外の都合で決まっているかもしれない
     for w in &mut out {

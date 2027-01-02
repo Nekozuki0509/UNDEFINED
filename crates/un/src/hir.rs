@@ -35,6 +35,8 @@ pub enum H {
     InRange(Box<H>, Box<H>, Box<H>, bool, Span),
     /// 型の幅に切り詰めて、ビットを読み替える (`as%`)
     Reinterpret(Box<H>, TyId, Span),
+    /// 中の整数が、全部範囲に入るかを調べる。範囲を書いたフィールドに入れる値に付ける
+    AllIn(Box<H>, Ranges, Span),
     /// 配列の長さが合うかを調べる。`[[T; 2]; 3]` なら `[3, 2]`
     HasLen(Box<H>, Vec<H>, Span),
     ToF(Box<H>),
@@ -121,6 +123,31 @@ pub enum H {
     ReadVar(usize, ReadTy, Span),
 }
 
+/// `[(usize<0..n>, u64); m]` のような型の、範囲を書いた所
+#[derive(Debug)]
+pub enum Ranges {
+    /// 範囲を書いていない
+    Free,
+    /// 初め、終わり、終わりを含むか
+    Int(Box<H>, Box<H>, bool),
+    /// 配列の、どの要素も
+    Each(Box<Ranges>),
+    Tup(Vec<Ranges>),
+}
+impl Ranges {
+    fn kids<'a>(&'a self, f: &mut dyn FnMut(&'a H)) {
+        match self {
+            Ranges::Free => {}
+            Ranges::Int(a, z, _) => {
+                f(a);
+                f(z);
+            }
+            Ranges::Each(r) => r.kids(f),
+            Ranges::Tup(v) => v.iter().for_each(|r| r.kids(f)),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Catch {
     /// `Ok` と `Err` の作り方
@@ -189,6 +216,8 @@ pub type Nums = Vec<usize>;
 #[derive(Debug)]
 pub struct Con {
     pub id: usize,
+    /// struct なら、その型。型の引数に使った変数は、出てきた順の番号にしてある
+    pub ty: Option<Ty>,
     /// 型の引数ごとの、型の番号。union なら使わない
     pub adt: usize,
     pub name: String,
@@ -298,6 +327,10 @@ pub struct FuncH {
 #[derive(Debug)]
 pub struct Layout {
     pub is_enum: bool,
+    /// 書いた所だけで作られる struct か。最初からあるエラーや enum は違う
+    pub plain: bool,
+    pub parent: Option<(usize, Vec<Ty>)>,
+    pub has_kids: bool,
     pub con: usize,
     pub fields: Vec<Ty>,
     pub names: Vec<String>,
@@ -351,6 +384,8 @@ pub struct Program {
     pub written: Vec<Written>,
     /// 値を捨てている文
     pub dropped: Vec<Span>,
+    /// 来ない文のまとまり
+    pub dead: Vec<Span>,
     /// 失敗しないのに付いている `?`
     pub tries: Vec<Span>,
     /// 効き目の無い `@file critical(..)` や `@try` などと、その理由
@@ -391,6 +426,10 @@ impl H {
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
             H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a, _) | H::Fail(a, ..) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) | H::Hot(a, _) | H::Cool(a) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
+            H::AllIn(a, r, _) => {
+                f(a);
+                r.kids(f);
+            }
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);
                 v.iter().for_each(f);

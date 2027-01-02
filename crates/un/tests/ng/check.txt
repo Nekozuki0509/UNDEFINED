@@ -19,7 +19,6 @@ for 0..3 |Some(x)| { }  //! 必ず当てはまるパターンだけ
 match 3 { 1 => 2, else => 3 };  //! match の対象がありません
 let s = "あい"; print(s[0]);  //! [ ] は使えません
 let x = if true { 1 } else { "a" };  //! 必要ですが、&str です
-return; print(1);  //! この文には来ません
 break;  //! ループの外では使えません
 read { n: usize } else { print(1); };  //! この先へ進めません
 read { n: usize }?; n += 1;  //! n は書き換えられません
@@ -38,7 +37,6 @@ read { n: u8 }?; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ま�
 read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
 enum E { A, B(u8) } fn main() { let e = E::A; print(e match { .B(_) => 1, .B(3) => 2, .A => 3 }); }  //! この腕には来ません
 assert(false);  //! この assert は、必ず失敗します
-let x = unreachable(); print(x);  //! この文には来ません
 error A { } fn f() -> u8 { fail A { } } fn main() { f(); }  //! f は失敗するかもしれません (A)
 error A { } fn f() -> u8 { fail A { } } fn main() { print([1, 2].map(|x| f()?)); }  //! map は失敗するかもしれません (A)
 error A { } fn f() -> u8 { fail A { } } fn main() { let g = f; print(g()); }  //! g は失敗するかもしれません (A)
@@ -107,3 +105,13 @@ error A { } fn g() -> u8 { fail A { } } @try(|e| print(y)) fn f() -> u8 { let y 
 trait T { @with("a") fn f(&self); } fn main() { }  //! 本体の無い関数に、@with と @try は付けられません
 error A { } fn f(g: fn(u8) -> u8) -> u8 { let v = Vec[g, |y| if y == 3 { fail A { } } else { y }]; v[1](3)? } fn main() { print(f(|x| x)); }  //! f は失敗するかもしれません (A)
 struct S { fn f(&self) -> u8 { "a" } } fn main() { }  //! --> S.f (test.un:1:
+struct S { cap: usize, k: usize<0..self.cap> } fn main() { let s = S { cap: 3, k: 1 }; print(s.k); }  //! フィールドの範囲には、定数と、const の型の引数を使えます
+struct S { m: Map<u8, usize<0..3>> } fn main() { }  //! ここには、まだ範囲を書けません
+enum E { A(usize<0..3>) } fn main() { }  //! ここには、まだ範囲を書けません
+struct S { k: u8<0..3> } fn up(x: &mut u8) { x = 9; } fn main() { let mut s = S { k: 1 }; up(&mut s.k); }  //! 範囲を書いたフィールドは、&mut で借りられません
+struct S { v: Vec<u8<0..3>> } fn main() { let mut s = S { v: Vec[1] }; for &mut s.v |x| { x = 9; } }  //! 範囲を書いたフィールドは、&mut で借りられません
+struct S { k: u8<0..3> } fn main() { let mut s = S { k: 1 }; let S { k, .. } = &mut s; k = 9; }  //! 範囲を書いたフィールドは、&mut で借りられません
+struct S { t: (u8<0..3>, u8) } fn main() { let mut v = Vec[S { t: (1, 2) }]; for &mut v |S { t: (a, _), .. }| { a = 9; } }  //! 範囲を書いたフィールドは、&mut で借りられません
+struct A { } struct B { } fn main() { let v = [A { }, B { }]; }  //! A が必要ですが、B です
+fn main() { let s = Set[1; 3]; }  //! Set は、[値; 個数] の形では作れません
+return; print(1 + "a");  //! 数が必要ですが

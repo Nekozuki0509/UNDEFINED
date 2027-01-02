@@ -624,8 +624,8 @@ impl Checker {
                 if let Ty::Str | Ty::Slice(_) = ty {
                     return err_help(f.ty.span, "大きさの決まらない型です", "& を付けます");
                 }
-                if has_range(&f.ty) {
-                    return err_help(f.ty.span, "フィールドの範囲は、まだ書けません", "使う所で assert(..) か else { .. } を書きます");
+                if has_range(&f.ty) && (self.ts.adts[owner].is_enum || !rangeable(&f.ty)) {
+                    return err_help(f.ty.span, "ここには、まだ範囲を書けません", "struct のフィールドの、整数と、その配列と組に書けます");
                 }
                 Ok(FieldT { name: f.name.clone(), ty, expr: f.ty.clone(), default: f.default.clone(), pri: f.attrs.pri, owner })
             })
@@ -824,6 +824,16 @@ fn conversion(f: &File, a: &TypeDecl, z: &TypeDecl, span: Span, implicit: bool) 
 
 pub fn is_method(g: &Func) -> bool {
     g.params.first().is_some_and(|p| p.0 == "self")
+}
+/// フィールドに書ける範囲か。整数と、その配列と組だけ
+fn rangeable(t: &TyExpr) -> bool {
+    match &t.k {
+        TyK::Ranged(..) => true,
+        TyK::Arr(e, _) => rangeable(e),
+        TyK::Name(n, v) if n == "Vec" || n == "Deque" => v.iter().all(rangeable),
+        TyK::Tup(v) => v.iter().all(rangeable),
+        _ => !has_range(t),
+    }
 }
 /// 関数の型に `fails` を書いているか
 fn has_fails(t: &TyExpr) -> bool {
