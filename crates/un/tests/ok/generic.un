@@ -16,7 +16,7 @@ fn swap<A, B>(p: (A, B)) -> (B, A) { let (a, b) = p; (b, a) }
 struct Stack<T> {
     items: Vec<T> = Vec[],
 
-    fn new() -> Self { Self { } }
+    fn new() -> Self { Self }
     fn push(&mut self, x: T) { self.items.push(x); }
     fn pop(&mut self) -> Option<T> { self.items.pop() }
     fn top(&self) -> Option<&T> { self.items.last() }
@@ -47,9 +47,9 @@ fn max_by<T, K has Ord>(v: &[T], key: fn(&T) -> K) -> Option<&T> {
     best
 }
 
-@sealed struct Maybe<T> {}
+@sealed struct Maybe<T>;
 struct Yes<T> : Maybe<T> { v: T }
-struct No<T> : Maybe<T> {}
+struct No<T> : Maybe<T>;
 fn unwrap_or<T>(o: Maybe<T>, d: T) -> T match { (Yes { v }, _) => v, (No _, d) => d }
 
 enum Tree<T> { Leaf, Node(T, Vec<Tree<T>>) }

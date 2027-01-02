@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn distance(strand1: &str, strand2: &str) -> usize {
-    if strand1.len != strand2.len { fail Bad { }; }
+    if strand1.len != strand2.len fail Bad;
     strand1.chars().zip(&strand2.chars()).filter(|(a, b)| a != b).len
 }
 

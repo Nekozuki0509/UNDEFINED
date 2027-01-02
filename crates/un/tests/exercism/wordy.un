@@ -1,25 +1,25 @@
-error Unknown { }
-error Syntax { }
+error Unknown;
+error Syntax;
 
 fn answer(question: &str) -> i64 {
-    let body = question.strip_prefix("What is").and_then(|s| s.strip_suffix("?")) else { fail Unknown { } };
+    let body = question.strip_prefix("What is").and_then(|s| s.strip_suffix("?")) else fail Unknown;
     let ws = body.replace("multiplied by", "multiplied").replace("divided by", "divided").split_whitespace();
-    let mut total = num(ws.first() else { fail Syntax { } })?;
+    let mut total = num(ws.first() else fail Syntax)?;
     for &ws[1..].chunks(2) |p| {
-        let word = p.first() else { fail Syntax { } };
-        if word.parse<i64>() |_| { fail Syntax { }; } else { }
+        let word = p.first() else fail Syntax;
+        if word.parse<i64>() is Ok(_) fail Syntax;
         let op: fn(i64, i64) -> i64 = word match {
             "plus" => |a, b| a +| b,
             "minus" => |a, b| a -| b,
             "multiplied" => |a, b| a *| b,
-            "divided" => |a, b| a / b else { fail Syntax { } },
-            _ => fail Unknown { },
+            "divided" => |a, b| a / b else fail Syntax,
+            _ => fail Unknown,
         };
-        total = op(total, num(p.get(1) else { fail Syntax { } })?)?;
+        total = op(total, num(p.get(1) else fail Syntax)?)?;
     }
     total
 }
-fn num(s: &str) -> i64 { s.parse<i64>() else { fail Syntax { } } }
+fn num(s: &str) -> i64 { s.parse<i64>() else fail Syntax }
 
 // ---- ここから下は tools/exercism.py が作る ----
 fn cases_0() {

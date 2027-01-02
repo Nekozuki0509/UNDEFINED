@@ -5,7 +5,7 @@ fn main() {
     let mut d = [-1; n + 1];
     let mut q = Deque::new<usize>();
     for 1..=n |s| {
-        if d[s] != -1 { continue; }
+        if d[s] != -1 continue;
         d[s] = 0;
         q.push(s);
         while q.pop_front() |pos| {

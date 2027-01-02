@@ -9,8 +9,8 @@ fn send {
 fn kind { (x: u8) -> &str { "小さい" } (x: u64) -> &str { "大きい" } (x: f64) -> &str { "小数" } }
 
 @sealed struct Role { name: String }
-struct Wolf : Role {}
-struct Fox : Role {}
+struct Wolf : Role;
+struct Fox : Role;
 fn power { (r: &Role) -> u64 { 1 } (w: &Wolf) -> u64 { 9 } }
 
 fn connect(host: &str, port: u16 = 80, tls: bool = port_is_safe()) -> String { "{host}:{port} {tls}" }
@@ -28,7 +28,7 @@ fn lines(sep: &str, xs: ...String) -> String { xs.join(sep) }
 
 struct Dog {
     log: Vec<String> = Vec[],
-    fn new { () -> Self { Self { } } (first: &str) -> Self { Self { log: Vec[first.to_string()] } } }
+    fn new { () -> Self { Self } (first: &str) -> Self { Self { log: Vec[first.to_string()] } } }
     fn feed {
         // 既定値には、self の中身も使える
         (&mut self, n: u64, times: u64 = self.log.len) { self.log.push("{n}個を{times}回"); }

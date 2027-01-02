@@ -37,73 +37,73 @@ let mut n: usize<1..=3> = 1; let p = &mut n;  //! 範囲を書いた変数やフ
 @read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
 enum E { A, B(u8) } fn main() { let e = E::A; print(e match { .B(_) => 1, .B(3) => 2, .A => 3 }); }  //! この腕には来ません
 assert(false);  //! この assert は、必ず失敗します
-error A { } fn f() -> u8 { fail A { } } fn main() { f(); }  //! f は失敗するかもしれません (A)
-error A { } fn f() -> u8 { fail A { } } fn main() { print([1, 2].map(|x| f()?)); }  //! map は失敗するかもしれません (A)
-error A { } fn f() -> u8 { fail A { } } fn main() { let g = f; print(g()); }  //! g は失敗するかもしれません (A)
-error A { } error B { } fn f(x: u8) -> u8 { if x == 1 { fail A { }; } fail B { } } fn main() { f(1) match { Ok(x) => print(x), Err(A _) => print(1) } }  //! Err(B) の場合がありません
-struct S { } fn main() { fail S { }; }  //! S は error ではありません
-struct S { } error A : S { } fn main() { }  //! S は error ではないので
-pub trait T { fn f(&self) -> u8; } error A { } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
+error A; fn f() -> u8 { fail A } fn main() { f(); }  //! f は失敗するかもしれません (A)
+error A; fn f() -> u8 { fail A } fn main() { print([1, 2].map(|x| f()?)); }  //! map は失敗するかもしれません (A)
+error A; fn f() -> u8 { fail A } fn main() { let g = f; print(g()); }  //! g は失敗するかもしれません (A)
+error A; error B; fn f(x: u8) -> u8 { if x == 1 { fail A; } fail B } fn main() { f(1) match { Ok(x) => print(x), Err(A _) => print(1) } }  //! Err(B) の場合がありません
+struct S; fn main() { fail S; }  //! S は error ではありません
+struct S; error A : S; fn main() { }  //! S は error ではないので
+pub trait T { fn f(&self) -> u8; } error A; struct S has T { @override fn f(&self) -> u8 { fail A } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
 fn main() { let x = Some(3)?; }  //! Option に ? を使えるのは
 @read { n: u8 };  //! この処理 は失敗するかもしれません (InputError)
 let x = 3 else |e| { 4 };  //! 失敗することが無いので
-error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(f(1)) else { 0 }); }  //! f は失敗するかもしれません (A)
-error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(1) + f(2) else { 0 }); }  //! f は失敗するかもしれません (A)
-error A { } error B { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } fail B { } } fn main() { print(f(1) else match { A _ => 1 }); }  //! f は失敗するかもしれません (B)
-error A { } error B { } fn f(x: u8) -> u8 { fail B { } } fn main() { print(f(1) else match { A _ => 1 }?); }  //! ここで起きるエラー (B) は、この腕に合いません
-error A { } fn f(x: u8) -> u8 { fail A { } } fn main() { print(f(1) else match { A _ => 1, else => 2 }); }  //! この腕には来ません
-error A { } error B { } trait T { fn f(&self) -> u8 fails A; } struct S has T { @override fn f(&self) -> u8 { fail B { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (B)
-error A { } struct P { pub fn f(&self) -> u8 { 1 } } struct S : P { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
-error A { } error B { } fn f(x: u8) -> u8 fails A { if x > 3 { fail B { }; } x } fn main() { print(f(1)?); }  //! fails に書いていないエラーで失敗するかもしれません (B)
-error A { } fn g(f: fn() -> u8) -> u8 { f() } fn h() -> u8 { fail A { } } fn main() { print(g(h)); }  //! 失敗の元は、1行目の h です
-error A { } error B { } fn g(f: fn() -> u8 fails A) -> u8 { f()? } fn main() { print(g(|| fail B { })?); }  //! fn() -> u8 fails A が必要ですが
-error A { } fn g(f: fn() -> u8 fails _) -> u8 { f() } fn main() { print(g(|| 3)); }  //! f は失敗するかもしれません (_)
-error A { } fn g(f: fn() -> u8 fails _) -> u8 { f()? } fn main() { print(g(|| fail A { })); }  //! g は失敗するかもしれません (A)
-error A { } fn g(f: fn() -> u8 fails _) -> u8 { f() else match { A _ => 1 } } fn main() { print(g(|| 3)); }  //! f は失敗するかもしれません (_)
+error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn main() { print(f(f(1)) else { 0 }); }  //! f は失敗するかもしれません (A)
+error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn main() { print(f(1) + f(2) else { 0 }); }  //! f は失敗するかもしれません (A)
+error A; error B; fn f(x: u8) -> u8 { if x > 3 { fail A; } fail B } fn main() { print(f(1) else match { A _ => 1 }); }  //! f は失敗するかもしれません (B)
+error A; error B; fn f(x: u8) -> u8 { fail B } fn main() { print(f(1) else match { A _ => 1 }?); }  //! ここで起きるエラー (B) は、この腕に合いません
+error A; fn f(x: u8) -> u8 { fail A } fn main() { print(f(1) else match { A _ => 1, else => 2 }); }  //! この腕には来ません
+error A; error B; trait T { fn f(&self) -> u8 fails A; } struct S has T { @override fn f(&self) -> u8 { fail B } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (B)
+error A; struct P { pub fn f(&self) -> u8 { 1 } } struct S : P { @override fn f(&self) -> u8 { fail A } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
+error A; error B; fn f(x: u8) -> u8 fails A { if x > 3 { fail B; } x } fn main() { print(f(1)?); }  //! fails に書いていないエラーで失敗するかもしれません (B)
+error A; fn g(f: fn() -> u8) -> u8 { f() } fn h() -> u8 { fail A } fn main() { print(g(h)); }  //! 失敗の元は、1行目の h です
+error A; error B; fn g(f: fn() -> u8 fails A) -> u8 { f()? } fn main() { print(g(|| fail B)?); }  //! fn() -> u8 fails A が必要ですが
+error A; fn g(f: fn() -> u8 fails _) -> u8 { f() } fn main() { print(g(|| 3)); }  //! f は失敗するかもしれません (_)
+error A; fn g(f: fn() -> u8 fails _) -> u8 { f()? } fn main() { print(g(|| fail A)); }  //! g は失敗するかもしれません (A)
+error A; fn g(f: fn() -> u8 fails _) -> u8 { f() else match { A _ => 1 } } fn main() { print(g(|| 3)); }  //! f は失敗するかもしれません (_)
 fn g(f: fn() -> u8 fails u8) { } fn main() { }  //! fails の後には、error を書きます
-error A { } struct B { f: fn() -> u8 } fn main() { let b = B { f: || fail A { } }; print((b.f)()); }  //! 失敗の元は、1行目の || fail A { } です
-error A { } fn push(v: &mut Vec<fn() -> u8 fails A>) { v.push(|| fail A { }); } fn main() { let mut v: Vec<fn() -> u8 fails !> = Vec[|| 1]; push(&mut v); print(v[0]()); }  //! が必要ですが
+error A; struct B { f: fn() -> u8 } fn main() { let b = B { f: || fail A }; print((b.f)()); }  //! 失敗の元は、1行目の || fail A です
+error A; fn push(v: &mut Vec<fn() -> u8 fails A>) { v.push(|| fail A); } fn main() { let mut v: Vec<fn() -> u8 fails !> = Vec[|| 1]; push(&mut v); print(v[0]()); }  //! が必要ですが
 fn f(x: u8) -> Option<u8> { Some(x) } fn g() -> Option<Vec<u8>> { Some([1u8].map(|x| f(x)?)) } fn main() { print(g()); }  //! ここでは Option に ? を使えません
-error A { } struct S { n: u8 = { fail A { } } } fn main() { print(S { }.n); }  //! ここでは fail を使えません
-error A { } fn push(v: &mut Vec<fn() -> u8>) { v.push(|| fail A { }); } fn main() { let mut v = Vec[|| 1u8]; push(&mut v); print(v[0]()); }  //! 失敗の元は、1行目の || fail A { } です
-error A { } pub fn g(f: fn() -> u8) -> u8 { f() } fn h() -> u8 { fail A { } } fn main() { print(g(h)); }  //! fn() -> u8 が必要ですが、fn() -> u8 fails A です
-error A { } fn g(f: fn() -> u8 fails !) -> u8 { f() } fn h() -> u8 { fail A { } } fn main() { print(g(h)); }  //! fn() -> u8 が必要ですが、fn() -> u8 fails A です
-error A { } struct B { pub f: fn() -> u8 } fn main() { let b = B { f: || fail A { } }; print((b.f)()); }  //! fn() -> u8 が必要ですが
-error A { } trait T { fn f(&self) -> u8; } struct S has T { @override fn f(&self) -> u8 { fail A { } } } struct U has T { @override fn f(&self) -> u8 { 1 } } fn g(t: &dyn T) -> u8 { t.f() } fn main() { print(g(&U { })); }  //! 失敗の元は、1行目の S の f です
-error A { } trait T { fn f(&self) -> u8 fails !; } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
-error A { } trait T { fn f(&self, g: fn() -> u8) -> u8; } struct S has T { @override fn f(&self, g: fn() -> u8) -> u8 { g() } } fn h(t: &dyn T) -> u8 { t.f(|| fail A { }) } fn main() { print(h(&S { })); }  //! g は失敗するかもしれません (A)
-error A { } trait T { fn f(&self, g: fn() -> u8) -> u8; } struct S has T { @override fn f(&self, g: fn() -> u8 fails !) -> u8 { g() } } fn h(t: &dyn T) -> u8 { t.f(|| fail A { }) } fn main() { print(h(&S { })); }  //! f の fails が、元と合いません
-error A { } fn make(n: u8) -> fn() -> u8 { || if n > 3 { fail A { } } else { n } } fn main() { print(make(1)()); }  //! 失敗するかもしれません (A)
-error A { } fn main() { let mut g = || 1u8; g = || fail A { }; print(g()); }  //! g は失敗するかもしれません (A)
-@critical error A { } fn f() -> u8 { fail A { } } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
-@critical error A { } fn f() -> u8 { fail A { } } fn main() { print(f() else |e| { print(e); 0 }); }  //! A は @critical なので、else match { A e => .. }
-@critical error A { } fn f() -> u8 { fail A { } } fn main() { print(f() else match { else => 0 }); }  //! f は失敗するかもしれません (@critical A)
-@critical error A { } fn f() -> u8 { fail A { } } fn main() { f() match { Ok(x) => print(x), Err(_) => { } }; }  //! f は失敗するかもしれません (@critical A)
-error P { } @critical error A : P { } fn f() -> u8 { fail A { } } fn main() { print(f() else match { P _ => 0 }); }  //! f は失敗するかもしれません (@critical A)
-@critical error P { } error A : P { } fn f() -> u8 { fail A { } } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
-error A { } fn f() -> u8 { fail @critical A { } } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
-error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn g() -> u8 { f(5) else match { A e => fail @critical e } } fn main() { print(g() else { 0 }); }  //! g は失敗するかもしれません (@critical A)
-@critical error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f() else match { A e => { let x = e; fail x } } } fn main() { print(g() else { 0 }); }  //! g は失敗するかもしれません (@critical A)
-@file critical(A); error A { } fn f() -> u8 { fail A { } } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+error A; struct S { n: u8 = { fail A } } fn main() { print(S.n); }  //! ここでは fail を使えません
+error A; fn push(v: &mut Vec<fn() -> u8>) { v.push(|| fail A); } fn main() { let mut v = Vec[|| 1u8]; push(&mut v); print(v[0]()); }  //! 失敗の元は、1行目の || fail A です
+error A; pub fn g(f: fn() -> u8) -> u8 { f() } fn h() -> u8 { fail A } fn main() { print(g(h)); }  //! fn() -> u8 が必要ですが、fn() -> u8 fails A です
+error A; fn g(f: fn() -> u8 fails !) -> u8 { f() } fn h() -> u8 { fail A } fn main() { print(g(h)); }  //! fn() -> u8 が必要ですが、fn() -> u8 fails A です
+error A; struct B { pub f: fn() -> u8 } fn main() { let b = B { f: || fail A }; print((b.f)()); }  //! fn() -> u8 が必要ですが
+error A; trait T { fn f(&self) -> u8; } struct S has T { @override fn f(&self) -> u8 { fail A } } struct U has T { @override fn f(&self) -> u8 { 1 } } fn g(t: &dyn T) -> u8 { t.f() } fn main() { print(g(&U)); }  //! 失敗の元は、1行目の S の f です
+error A; trait T { fn f(&self) -> u8 fails !; } struct S has T { @override fn f(&self) -> u8 { fail A } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
+error A; trait T { fn f(&self, g: fn() -> u8) -> u8; } struct S has T { @override fn f(&self, g: fn() -> u8) -> u8 { g() } } fn h(t: &dyn T) -> u8 { t.f(|| fail A) } fn main() { print(h(&S)); }  //! g は失敗するかもしれません (A)
+error A; trait T { fn f(&self, g: fn() -> u8) -> u8; } struct S has T { @override fn f(&self, g: fn() -> u8 fails !) -> u8 { g() } } fn h(t: &dyn T) -> u8 { t.f(|| fail A) } fn main() { print(h(&S)); }  //! f の fails が、元と合いません
+error A; fn make(n: u8) -> fn() -> u8 { || if n > 3 { fail A } else { n } } fn main() { print(make(1)()); }  //! 失敗するかもしれません (A)
+error A; fn main() { let mut g = || 1u8; g = || fail A; print(g()); }  //! g は失敗するかもしれません (A)
+@critical error A; fn f() -> u8 { fail A } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+@critical error A; fn f() -> u8 { fail A } fn main() { print(f() else |e| { print(e); 0 }); }  //! A は @critical なので、else match { A e => .. }
+@critical error A; fn f() -> u8 { fail A } fn main() { print(f() else match { else => 0 }); }  //! f は失敗するかもしれません (@critical A)
+@critical error A; fn f() -> u8 { fail A } fn main() { f() match { Ok(x) => print(x), Err(_) => { } }; }  //! f は失敗するかもしれません (@critical A)
+error P; @critical error A : P; fn f() -> u8 { fail A } fn main() { print(f() else match { P _ => 0 }); }  //! f は失敗するかもしれません (@critical A)
+@critical error P; error A : P; fn f() -> u8 { fail A } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+error A; fn f() -> u8 { fail @critical A } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn g() -> u8 { f(5) else match { A e => fail @critical e } } fn main() { print(g() else { 0 }); }  //! g は失敗するかもしれません (@critical A)
+@critical error A; fn f() -> u8 { fail A } fn g() -> u8 { f() else match { A e => { let x = e; fail x } } } fn main() { print(g() else { 0 }); }  //! g は失敗するかもしれません (@critical A)
+@file critical(A); error A; fn f() -> u8 { fail A } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
 @file critical(ParseError); fn main() { print("3".parse<u8>() else { 0 }); }  //! parse は失敗するかもしれません (@critical ParseError)
 @file critical(InputError); fn main() { @read { n: u8 } else { return; }; print(n); }  //! この処理 は失敗するかもしれません (@critical InputError)
 @file critical(Foo); fn main() { }  //! Foo という error はありません
-@critical struct S { } fn main() { }  //! @critical を付けられるのは error だけです
-@critical error A { } pub trait T { fn f(&self) -> u8 fails _; } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (@critical A)
-error A { } pub fn f() -> u8 fails A { fail @critical A { } } fn main() { print(f()?); }  //! fails に書いていないエラーで失敗するかもしれません (@critical A)
-@critical error A { } pub fn g(f: fn() -> u8 fails _) -> u8 { f() else { 0 } } fn main() { print(g(|| fail A { })); }  //! fn() -> u8 fails _ が必要ですが、fn() -> u8 fails @critical A です
-@critical error A { } fn main() { let v = Vec[|| 1u8, || fail A { }]; print(v[0]() else { 0 }); }  //! 失敗するかもしれません (@critical A)
-@critical error A { } error B { } fn g() -> u8 { fail A { } } @try(|e| fail B { }) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! A は @critical なので、名前を書かずに別のエラーには変えられません
-@critical error A { } fn g() -> u8 { fail A { } } @try(|e| print(e)) fn f() -> u8 { g()? } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
-error A { } error B { } fn g() -> u8 { fail A { } } @try(|_| fail B { }) fn f() -> u8 { g()? } fn main() { print(f() else match { A _ => 0 }); }  //! f は失敗するかもしれません (B)
-error A { } fn g() -> u8 { fail A { } } @try(|e| { return 3; }) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! ここでは return を使えません
-error A { } fn g() -> u8 { fail A { } } @try(|e| print(y)) fn f() -> u8 { let y = 1u8; g()? +| y } fn main() { print(f()?); }  //! y
-@try(|e| print(e)) struct S { } fn main() { }  //! @with と @try を付けられるのは関数だけです
+@critical struct S; fn main() { }  //! @critical を付けられるのは error だけです
+@critical error A; pub trait T { fn f(&self) -> u8 fails _; } struct S has T { @override fn f(&self) -> u8 { fail A } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (@critical A)
+error A; pub fn f() -> u8 fails A { fail @critical A } fn main() { print(f()?); }  //! fails に書いていないエラーで失敗するかもしれません (@critical A)
+@critical error A; pub fn g(f: fn() -> u8 fails _) -> u8 { f() else { 0 } } fn main() { print(g(|| fail A)); }  //! fn() -> u8 fails _ が必要ですが、fn() -> u8 fails @critical A です
+@critical error A; fn main() { let v = Vec[|| 1u8, || fail A]; print(v[0]() else { 0 }); }  //! 失敗するかもしれません (@critical A)
+@critical error A; error B; fn g() -> u8 { fail A } @try(|e| fail B) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! A は @critical なので、名前を書かずに別のエラーには変えられません
+@critical error A; fn g() -> u8 { fail A } @try(|e| print(e)) fn f() -> u8 { g()? } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+error A; error B; fn g() -> u8 { fail A } @try(|_| fail B) fn f() -> u8 { g()? } fn main() { print(f() else match { A _ => 0 }); }  //! f は失敗するかもしれません (B)
+error A; fn g() -> u8 { fail A } @try(|e| { return 3; }) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! ここでは return を使えません
+error A; fn g() -> u8 { fail A } @try(|e| print(y)) fn f() -> u8 { let y = 1u8; g()? +| y } fn main() { print(f()?); }  //! y
+@try(|e| print(e)) struct S; fn main() { }  //! @with と @try を付けられるのは関数だけです
 @try(3) fn main() { }  //! @try には、エラーを1つ受け取る関数を書きます
 @with("{f(1)}") fn f(x: u8) -> u8 { x } fn main() { }  //! @with の { } に書けるのは、引数とそのフィールドだけです
 @with(3) fn f(x: u8) -> u8 { x } fn main() { }  //! @with には、".." の文字列を書きます
 trait T { @with("a") fn f(&self); } fn main() { }  //! 本体の無い関数に、@with と @try は付けられません
-error A { } fn f(g: fn(u8) -> u8) -> u8 { let v = Vec[g, |y| if y == 3 { fail A { } } else { y }]; v[1](3)? } fn main() { print(f(|x| x)); }  //! f は失敗するかもしれません (A)
+error A; fn f(g: fn(u8) -> u8) -> u8 { let v = Vec[g, |y| if y == 3 { fail A } else { y }]; v[1](3)? } fn main() { print(f(|x| x)); }  //! f は失敗するかもしれません (A)
 struct S { fn f(&self) -> u8 { "a" } } fn main() { }  //! --> S.f (test.un:1:
 struct S { cap: usize, k: usize<0..self.cap> } fn main() { let s = S { cap: 3, k: 1 }; print(s.k); }  //! フィールドの範囲には、定数と、const の型の引数を使えます
 struct S { m: Map<u8, usize<0..3>> } fn main() { }  //! ここには、まだ範囲を書けません
@@ -112,7 +112,7 @@ struct S { k: u8<0..3> } fn up(x: &mut u8) { x = 9; } fn main() { let mut s = S 
 struct S { v: Vec<u8<0..3>> } fn main() { let mut s = S { v: Vec[1] }; for &mut s.v |x| { x = 9; } }  //! 範囲を書いた変数やフィールドは、&mut で借りられません
 struct S { k: u8<0..3> } fn main() { let mut s = S { k: 1 }; let S { k, .. } = &mut s; k = 9; }  //! 範囲を書いた変数やフィールドは、&mut で借りられません
 struct S { t: (u8<0..3>, u8) } fn main() { let mut v = Vec[S { t: (1, 2) }]; for &mut v |S { t: (a, _), .. }| { a = 9; } }  //! 範囲を書いた変数やフィールドは、&mut で借りられません
-struct A { } struct B { } fn main() { let v = [A { }, B { }]; }  //! A が必要ですが、B です
+struct A; struct B; fn main() { let v = [A, B]; }  //! A が必要ですが、B です
 fn main() { let s = Set[1; 3]; }  //! Set は、[値; 個数] の形では作れません
 return; print(1 + "a");  //! 数が必要ですが
 @read { n u8 }?;  //! @read の書き方が合いません: : が来るはずです
@@ -165,7 +165,21 @@ fn main() { print("\u{110000}"); }  //! この番号の文字はありません
 fn main() { print(300 as char); }  //! char::from_u32(n) を使うと
 /* /* */ fn main() { }  //! /* が閉じていません
 trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U has Ord>(&self, o: U) -> U { o } } fn main() { }  //! f の型の引数が、元と違います
-trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U>(&self, o: U) -> U { o } } fn main() { let l = L { }; let z: &dyn Z = &l; z.f(1); }  //! dyn からは呼べません
+trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U>(&self, o: U) -> U { o } } fn main() { let l = L; let z: &dyn Z = &l; z.f(1); }  //! dyn からは呼べません
 fn main() { let v = Vec[1, 2]; print(v.sorted_by(|a, b| 3)); }  //! Ordering が必要ですが
 fn f(y: usize) -> usize { y } fn main() { for -1..=1 |d| { print(f(d)); } }  //! -1 は usize に収まりません
 fn f(y: usize) -> usize { y } fn main() { let d = -1; print(f(d)); }  //! この数の型は、使う所から usize に決まりました
+error Bad { } fn main() { }  //! error Bad; のように書きます
+error Bad; fn f() { fail Bad { }; } fn main() { f() else { print(1); }; }  //! Bad とだけ書きます
+error Bad; fn f() -> u8 { fail Bad } fn main() { if f() |x| { print(x); } else { } }  //! 中身の無い else { } は要りません
+fn g() -> Option<u8> { None } fn f(x: u8) -> u8 { if x == 0 return g() else { 2 }; 3 } fn main() { print(f(0)); }  //! return と else のどちらが先かわかりません
+fn f(x: u8) -> u8 { if x == 0 return 1 print(x); 3 } fn main() { print(f(0)); }  //! この後に ; が要ります
+error Bad; fn f() -> u8 { fail Bad } fn main() { print(f() is Ok(x)); }  //! is では変数に取り出せません
+fn main() { let n = 3; n match { any => { let k = 1; match { 1 if k > 0 => print(k), 2 => {} } } _ => {} } }  //! any の共通の処理はまだ動いていません
+fn main() { let n = 3; n match { any => { let k = 1; match { 1 => print(k), _ => {} } } } }  //! any の中の match では、残り全部を受けられません
+fn main() { let n = 3; n match { any => { let k = 1; print(k); } _ => {} } }  //! any の中に match { .. } がありません
+fn main() { let n = 3; n match { any => { for 0..3 |k| { match { 1 => print(k), } } } _ => {} } }  //! any の match { .. } を置けません
+fn main() { let n = 3; n match { any => { match { 1 => print(1), } match { 2 => print(2), } } _ => {} } }  //! any の中の match { .. } は1つだけです
+fn main() { let n = 3; n match { any => { let x = match { 1 => 1, 3 => "a", }; } _ => {} } }  //! 整数 が必要ですが、&str です
+enum S { A, B } fn main() { let s = S::A; s match { any => { match { S::A => print(1) } } } }  //! B の場合がありません
+fn main() { let n = 3; n match { 0..5 => {} any => { match { 1 => print(1) } } _ => {} } }  //! この腕には来ません

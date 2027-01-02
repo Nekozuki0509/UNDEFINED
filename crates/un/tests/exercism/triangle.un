@@ -3,7 +3,7 @@ fn valid(s: &[f64]) -> Option<Vec<f64>> {
     if v.len == 3 && v[0] > 0.0 && v[0] + v[1] >= v[2] { Some(v) } else { None }
 }
 fn kinds(s: &[f64]) -> usize {
-    let v = valid(s) else { return 0 };
+    let v = valid(s) else return 0;
     1 + v.windows(2).filter(|w| w.first() != w.last()).len
 }
 fn equilateral(sides: &[f64]) -> bool { kinds(sides) == 1 }

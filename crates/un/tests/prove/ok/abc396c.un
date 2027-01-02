@@ -4,14 +4,14 @@ fn main() {
     w.sort(); w.reverse();
     let mut ans = 0i64;
     for 0..w.len |i| {
-        if b.len - 1 < i { break; }
+        if b.len - 1 < i break;
         if b[i] > 0 && w[i] > 0 || b[i] + w[i] > 0 {
             ans += b[i];
             ans += w[i];
         }
     }
     for w.len..b.len |i| {
-        if b[i] > 0 { ans += b[i]; } else { break; }
+        if b[i] > 0 { ans += b[i]; } else break
     }
     print(ans);
 }

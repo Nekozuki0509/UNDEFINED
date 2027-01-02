@@ -1,6 +1,7 @@
 //! 構文木。書かれたものをそのまま表し、型や変数の解決はまだしない。
 
 use crate::diag::Span;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct TyExpr {
@@ -132,6 +133,8 @@ pub enum E {
     /// `if { c => e, else => e }`
     Cond(Vec<(Expr, Expr)>, Option<Box<Expr>>),
     Match(Box<Expr>, Vec<Arm>),
+    /// `any => { .. }` の中の、対象の無い `match { .. }`。腕は、外の `match` に並べてある
+    Rest,
     While(Box<Expr>, Option<Pat>, Block, Option<Box<Expr>>, Option<String>),
     For(Box<Expr>, Pat, Block, Option<String>),
     Loop(Block, Option<String>),
@@ -166,6 +169,8 @@ pub struct Arm {
     pub bind: Option<Pat>,
     pub body: Expr,
     pub span: Span,
+    /// 入っている `any => { .. }` の共通処理。外側から順に
+    pub any: Vec<Rc<Expr>>,
 }
 
 #[derive(Clone, Debug)]

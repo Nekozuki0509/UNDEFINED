@@ -10,6 +10,6 @@ fn main() {
 }
 
 fn all_in(w: &[char], s: &[char]) -> bool {
-    for w |c| { if !s.contains(c) { return false; } }
+    for w |c| { if !s.contains(c) return false; }
     true
 }

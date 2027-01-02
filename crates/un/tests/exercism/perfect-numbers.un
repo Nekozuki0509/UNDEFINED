@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn classify(number: i64) -> String {
-    if number <= 0 { fail Bad { }; }
+    if number <= 0 fail Bad;
     let mut sum: i64 = if number == 1 { 0 } else { 1 };
     let mut i = 2;
     while i *| i <= number {

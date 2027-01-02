@@ -9,7 +9,7 @@ fn main() {
         if vec.len - 1 == k { print(now + 1); return; }
         now = a[now];
         if visited[now] {
-            let i = vec.index_of(now) else { return };
+            let i = vec.index_of(now) else return;
             print(vec[(k - i) % (vec.len - i) + i] + 1);
             return;
         }

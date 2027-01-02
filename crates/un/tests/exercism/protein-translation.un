@@ -1,4 +1,4 @@
-error Bad { }
+error Bad;
 
 fn proteins(strand: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec[];
@@ -12,7 +12,7 @@ fn proteins(strand: &str) -> Vec<String> {
             "UGU" | "UGC" => "Cysteine",
             "UGG" => "Tryptophan",
             "UAA" | "UAG" | "UGA" => break,
-            else => fail Bad { },
+            else => fail Bad,
         };
         out.push(name);
     }

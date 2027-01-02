@@ -1,11 +1,11 @@
-error Bad { }
+error Bad;
 
 fn rebase(input_base: i64, digits: &[i64], output_base: i64) -> Vec<i64> {
-    if input_base < 2 || output_base < 2 { fail Bad { }; }
+    if input_base < 2 || output_base < 2 fail Bad;
     let mut n: i64 = 0;
     for digits |d| {
-        if d < 0 || d >= input_base { fail Bad { }; }
-        n = n * input_base + d else { fail Bad { } };
+        if d < 0 || d >= input_base fail Bad;
+        n = n * input_base + d else fail Bad;
     }
     let mut out: Vec<i64> = Vec[];
     while n > 0 {

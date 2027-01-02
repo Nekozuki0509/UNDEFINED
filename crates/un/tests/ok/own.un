@@ -32,8 +32,8 @@ struct Bag has FromList<u64>, FromPairs<&str, u64> {
 }
 const DIRS: [i64; 2] = [1, -1];
 
-error Big { }
-fn small(n: u64) -> u64 { if n > 2 { fail Big { }; } n }
+error Big;
+fn small(n: u64) -> u64 { if n > 2 { fail Big; } n }
 
 fn main() {
     let c = |suit, rank| Card { suit, rank };

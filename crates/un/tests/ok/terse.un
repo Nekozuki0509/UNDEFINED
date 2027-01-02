@@ -1,0 +1,78 @@
+// { } の省略、失敗を無視する |Ok(x)| と is Ok(_)、共通の処理を持つ any の腕
+error Bad;
+error Low : Bad;
+struct Unit;
+
+fn check(x: u8) -> u8 {
+    if x == 0 fail Bad;
+    if x == 1 fail Low;
+    x
+}
+fn first(v: &[u8]) -> u8 { v.first() else return 9 }
+fn kind(n: u64) -> String {
+    n match {
+        any => {
+            let big = n > 2;
+            let name = match {
+                1 | 2 => "few",
+                any => {
+                    let twice = n * 2;
+                    match { 3 => "three {twice}", 4..7 if n % 2 == 0 => "even {twice}" }
+                }
+            };
+            "{name} {big}"
+        }
+        0 => "zero",
+        else => "other",
+    }
+}
+enum Shape { Circle(u64), Square(u64), Empty }
+
+fn main() {
+    if check(5) |Ok(x)| { print("ok", x); }  //> ok 5
+    if check(0) |Ok(x)| { print("ok", x); }
+    if check(5) |Ok(6)| { print("six"); } else { print("not six"); }  //> not six
+    print(check(1) is Ok(_), check(1) is Err(Low _), check(0) is Err(Low _));  //> false true false
+    let mut n = 3u8;
+    while check(n) |Ok(x)| { print(x); n -|= 1; }
+    //> 3
+    //> 2
+
+    for 0..9 |i| {
+        if i % 2 == 0 continue;
+        if i > 5 break;
+        print(i);
+    }
+    //> 1
+    //> 3
+    //> 5
+    print(first(&[]), first(&[4]), Unit, Bad);  //> 9 4 Unit Bad
+
+    for 0..8 |i| { print(kind(i)); }
+    //> zero
+    //> few false
+    //> few false
+    //> three 6 true
+    //> even 8 true
+    //> other
+    //> even 12 true
+    //> other
+
+    for [Shape::Circle(2), Shape::Square(3), Shape::Empty] |s| {
+        s match {
+            any => {
+                print("area");
+                // if の後の match は、前の if とは別のもの
+                if s == Shape::Circle(2) { print("circle"); }
+                match { Shape::Circle(r) => print(r *| r *| 3), Shape::Square(a) => print(a *| a) }
+            }
+            Shape::Empty => print("none"),
+        }
+    }
+    //> area
+    //> circle
+    //> 12
+    //> area
+    //> 9
+    //> none
+}

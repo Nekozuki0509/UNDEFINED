@@ -1,7 +1,7 @@
-error Bad { }
+error Bad;
 
 fn steps(number: i64) -> u64 {
-    if number <= 0 { fail Bad { }; }
+    if number <= 0 fail Bad;
     let mut n = number;
     let mut count = 0;
     while n != 1 {

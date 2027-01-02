@@ -2,7 +2,7 @@ fn primes(limit: usize) -> Vec<usize> {
     let mut composite = [false; limit +| 1];
     let mut out = Vec[];
     for 2..=limit |i| {
-        if composite[i] { continue; }
+        if composite[i] continue;
         out.push(i);
         let mut j = i +| i;
         while j <= limit { composite[j] = true; j += i; }

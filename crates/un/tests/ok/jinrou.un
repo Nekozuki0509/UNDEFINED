@@ -17,7 +17,7 @@ enum Winner { Village, Wolf }
     fn act(&self, to: &mut Human) -> Option<String> { None }
 }
 
-struct Villager : Human {}
+struct Villager : Human;
 struct Madman : Human {
     @override fn camp(&self) -> Camp { .Wolf }
 }

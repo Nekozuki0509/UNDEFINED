@@ -2,7 +2,7 @@ fn main() {
     @read { s: [char] }?;
     let mut an = 0u64;
     for s.rev() |c| {
-        let d = c.to_digit() else { return };
+        let d = c.to_digit() else return;
         an += (d - an) % 10;
     }
     print(an + s.len);

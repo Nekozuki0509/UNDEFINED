@@ -1,4 +1,4 @@
-error Incomplete { }
+error Incomplete;
 
 fn encode(integers: &[u32]) -> Vec<u8> {
     integers.flat_map(|n| {
@@ -20,7 +20,7 @@ fn decode(integers: &[u8]) -> Vec<u32> {
         open = x & 128 != 0;
         if !open { out.push(n); n = 0; }
     }
-    if open { fail Incomplete { }; }
+    if open fail Incomplete;
     out
 }
 

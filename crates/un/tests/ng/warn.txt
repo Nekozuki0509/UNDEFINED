@@ -1,7 +1,7 @@
 // エラーではないが、知らせるもの。`//! ` の後が空なら、警告は出ない
 fn f() { } fn main() { }  //! f は一度も呼ばれません
 fn _f() { } fn main() { }  //!
-struct A { fn f(&self) { } } fn main() { let a = A { }; print(1); }  //! f は一度も呼ばれません
+struct A { fn f(&self) { } } fn main() { let a = A; print(1); }  //! f は一度も呼ばれません
 fn f(x: u64) -> u64 { x } fn ap(g: fn(u64) -> u64) -> u64 { g(1) } fn main() { print(ap(f)); }  //!
 // 使っていないもの
 let x = 1; print(2);  //! [unused]: x は使われていません
@@ -59,7 +59,7 @@ let v = [1, 2]; print(v[0] else { 3 });  //! [needless]: 中で失敗するこ�
 @suppress(unused) let x = 1; print(2);  //!
 @suppress(unused) fn f() { } fn main() { }  //!
 @file suppress(unused, unused_mut); fn f() { } fn main() { let mut x = 1; print(x); }  //!
-struct A { @suppress(unused) fn f(&self) { } } fn main() { let a = A { }; print(a is A); }  //!
+struct A { @suppress(unused) fn f(&self) { } } fn main() { let a = A; print(a is A); }  //!
 @suppress(unused) let x = 1; print(x);  //! [needless]: unused の警告は出ていないので、この @suppress は要りません
 @suppress(unused_mut) let x = 1;  //! [unused]: x は使われていません
 @file suppress(needless); fn main() { @suppress(unused) let x = 1; print(x); }  //!
@@ -80,25 +80,25 @@ pub fn f(v: &[u8], i: usize) -> u8 { v[i] else { 0 } } fn main() { print(f(&[1, 
 pub fn f(x: i64) -> i64 { assert(x > 0); x } fn main() { print(f(3)); }  //! 弱い警告 [needless]: 今の呼び出し方では、必ず成り立つ
 @suppress(always) pub fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //!
 // 形を合わせるための引数
-trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //! 警告 [unused]: n は使われていません
-trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override pub fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //! 弱い警告 [unused]: n は使われていません
+trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A; print(a.f(2)); }  //! 警告 [unused]: n は使われていません
+trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override pub fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A; print(a.f(2)); }  //! 弱い警告 [unused]: n は使われていません
 fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //! 警告 [unused]: a は使われていません
 pub fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //! 弱い警告 [unused]: b は使われていません
 @file allow(panic); fn f(v: &Vec<u8>, i: usize) -> u8 { if i < 5 { v[i] } else { 1 } } fn main() { let v = Vec[1u8, 2]; print(f(&v, 9), f(&v, 3)); }  //!
 let x = 3?; print(x);  //! [needless]: 失敗することが無いので、この ? は要りません
-error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(9) else { 1 }, f(9)? else { 1 }); }  //! [needless]: 中で失敗することが無いので
+error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn main() { print(f(9) else { 1 }, f(9)? else { 1 }); }  //! [needless]: 中で失敗することが無いので
 fn f(x: u8) -> u8 { f(x)? } fn main() { print(f(1)); }  //! [endless]: f は
 print([1u64, 2].map(|x| x +| 1) else { Vec[] });  //! [needless]: 中で失敗することが無いので
-error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print([1u8, 5].map(f) else { Vec[] }, [1u8].map(|x| f(x)?) else { Vec[] }); }  //!
-error A { } fn g(f: fn(u8) -> u8 fails _) -> u8 { f(1) else { 0 } } fn main() { print(g(|x| if x > 3 { fail A { } } else { x })); }  //!
+error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn main() { print([1u8, 5].map(f) else { Vec[] }, [1u8].map(|x| f(x)?) else { Vec[] }); }  //!
+error A; fn g(f: fn(u8) -> u8 fails _) -> u8 { f(1) else { 0 } } fn main() { print(g(|x| if x > 3 { fail A } else { x })); }  //!
 print([1u8].map(|x| x?));  //! [needless]: 失敗することが無いので、この ? は要りません
-@file critical(A); error A { } fn main() { print(1); let _ = A { }; }  //! [needless]: このエラーは一度も起きないので、これは要りません
-@critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail @minor A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 1 }); }  //!
-@file minor(A); @critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 0 }); }  //!
-error A { } @try(|e| print(e)) fn f() -> u8 { 1 } fn main() { print(f()); }  //! [needless]: 通る ? が無いので、これは要りません
-error A { } error B { } fn g(x: u8) -> u8 { if x > 3 { fail A { }; } x } @try(|e| e match { B _ => print(1), else => { } }) fn f(x: u8) -> u8 { g(x)? } fn main() { print(f(1) else { 1 }, f(5) else { 2 }); }  //! [needless]: このエラーはどの ? にも来ないので
+@file critical(A); error A; fn main() { print(1); let _ = A; }  //! [needless]: このエラーは一度も起きないので、これは要りません
+@critical error A; fn f(x: u8) -> u8 { if x > 3 { fail @minor A; } x } fn main() { print(f(5) else { 0 }, f(1) else { 1 }); }  //!
+@file minor(A); @critical error A; fn f(x: u8) -> u8 { if x > 3 { fail A; } x } fn main() { print(f(5) else { 0 }, f(1) else { 0 }); }  //!
+error A; @try(|e| print(e)) fn f() -> u8 { 1 } fn main() { print(f()); }  //! [needless]: 通る ? が無いので、これは要りません
+error A; error B; fn g(x: u8) -> u8 { if x > 3 { fail A; } x } @try(|e| e match { B _ => print(1), else => { } }) fn f(x: u8) -> u8 { g(x)? } fn main() { print(f(1) else { 1 }, f(5) else { 2 }); }  //! [needless]: このエラーはどの ? にも来ないので
 @with("x") fn f() -> u8 { 1 } fn main() { print(f()); }  //! [needless]: この関数は失敗しないので
-error A { } fn g(x: u8) -> u8 { if x > 3 { fail A { }; } x } @with("{n} の処理") fn f(n: u8, x: u8) -> u8 { g(x)? } fn main() { print(f(1, 2) else { 1 }, f(5, 5) else { 2 }); }  //!
+error A; fn g(x: u8) -> u8 { if x > 3 { fail A; } x } @with("{n} の処理") fn f(n: u8, x: u8) -> u8 { g(x)? } fn main() { print(f(1, 2) else { 1 }, f(5, 5) else { 2 }); }  //!
 return; print(1);  //! [unreachable_code]: ここには来ません
 let x = unreachable(); print(x);  //! [unreachable_code]: ここには来ません
 for 0..3 |i| { if i == 1 { continue; print("z"); } print(i); }  //! [unreachable_code]: ここには来ません

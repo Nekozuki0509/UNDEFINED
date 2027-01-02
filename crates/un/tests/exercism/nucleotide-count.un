@@ -1,9 +1,9 @@
-error Bad { }
+error Bad;
 
 fn nucleotide_counts(strand: &str) -> Map<char, u64> {
     let mut m: Map<char, u64> = Map['A': 0, 'C': 0, 'G': 0, 'T': 0];
     for strand.chars() |c| {
-        if !m.contains(c) { fail Bad { }; }
+        if !m.contains(c) fail Bad;
         m.entry(c).or_insert(0) += 1;
     }
     m

@@ -16,7 +16,7 @@ enum Phase {
 enum Winner { Village, Wolf }
 
 @sealed struct Role { name: String, @final fn who(&self) -> String { "役職:{self.name}" } }
-struct Villager : Role {}
+struct Villager : Role;
 struct Werewolf : Role {
     kills: u64 = 0,
     fn bite(&mut self) { self.kills += 1; }
@@ -81,7 +81,7 @@ fn more_checks() {
     reset(&mut v);
     print(w, v);
     // `+=` の左で関数を呼んでも、1回だけ
-    let mut c = Counter { };
+    let mut c = Counter;
     let mut a = [0; 3];
     a[c.next()] += 5;
     print(a, c.n);

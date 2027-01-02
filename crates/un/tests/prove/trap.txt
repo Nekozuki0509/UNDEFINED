@@ -53,7 +53,7 @@ fn grow(v: &mut Vec<u64>) { v.push(1); } fn cut(v: &mut Vec<u64>) { v.pop(); } f
 fn set(v: &mut Vec<usize>, x: usize) { v[0] = x; } fn main() { let w = Vec[1u64, 2]; let mut v = Vec[0usize, 0]; set(&mut v, 1); print(w[v[0]]); set(&mut v, 2); print(w[v[0]]); }
 fn next(i: usize) -> usize { if i > 2 { return 0; } i + 1 } fn main() { let v = Vec[1u64, 2]; print(v[next(0)]); print(v[next(1)]); }
 struct S { v: Vec<u64>, i: usize, fn step(&mut self) { self.i += 1; } fn get(&self) -> u64 { self.v[self.i] } } fn main() { let mut s = S { v: Vec[1u64, 2], i: 0 }; print(s.get()); s.step(); print(s.get()); s.step(); print(s.get()); }
-struct A { fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[0] } } struct B : A { @override fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[i] } } fn go(a: &dyn A, v: &Vec<u64>) -> u64 { a.at(v, 2) } fn main() { let v = Vec[1u64, 2]; print(go(&A { }, &v)); print(go(&B { }, &v)); }
+struct A { fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[0] } } struct B : A { @override fn at(&self, v: &Vec<u64>, i: usize) -> u64 { v[i] } } fn go(a: &dyn A, v: &Vec<u64>) -> u64 { a.at(v, 2) } fn main() { let v = Vec[1u64, 2]; print(go(&A, &v)); print(go(&B, &v)); }
 fn f(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(g: fn(&Vec<u64>, usize) -> u64, v: &Vec<u64>) -> u64 { g(v, 3) } fn main() { let v = Vec[1u64, 2]; print(f(&v, 0)); print(ap(f, &v)); }
 fn f(a: [u64; 3], i: usize<0..3>) -> u64 { a[i] } fn main() { let mut k = 0usize; while k < 5 { print(f([1, 2, 3], k)); k += 1; } }
 fn f(n: usize, a: &[u64; n]) -> u64 { a[n - 1] } fn main() { print(f(2, &[1, 2])); print(f(3, &[1, 2])); }
@@ -91,9 +91,9 @@ fn main() { let x = (2.0).sqrt() * 10000000000000000000000.0; print(x as i64); }
 fn main() { let mut a = 3u8; a -|= 5; print(a); let mut b = 200u8; b *|= 2; print(b); let v = [0; 3]; print(v[a as usize]); print(v[(b -| 250) as usize]); }
 @sealed struct R { n: u64 } struct W : R { k: u64 = 0, fn b(&mut self) { self.k += 1; } } fn main() { let mut v: Vec<R> = Vec[W { n: 1 }]; for &mut v |r| { if r |W w| { w.b(); w.k -= 10; } } }
 @sealed struct R { n: u64 } struct W : R { k: usize = 5 } fn main() { let v: Vec<R> = Vec[W { n: 1 }]; let a = [0; 3]; for &v |r| { if r |W w| { print(a[w.k]); } } }
-error A { } fn f(m: &mut usize) -> u8 { m = 9; fail A { } } fn main() { let mut i = 0usize; let v = [1, 2]; let y = f(&mut i) else { 0 }; print(y, v[i]); }
+error A; fn f(m: &mut usize) -> u8 { m = 9; fail A } fn main() { let mut i = 0usize; let v = [1, 2]; let y = f(&mut i) else { 0 }; print(y, v[i]); }
 error A { n: usize } fn f(x: usize) -> usize { if x > 1 { fail A { n: x }; } x } fn main() { let v = [1, 2]; let i = f(5) else |e| { e.n }; print(v[i]); }
-error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1, 2]; let mut i = 0usize; let y = f({ i = 7; 3 }) else { 0 }; print(y, v[i]); }
-error A { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } x } fn main() { let v = [1usize, 2]; let y = f(v[5]) else { 0 }; print(y); }
-error A { } error B { } fn f(x: usize) -> usize { if x > 1 { fail A { }; } if x == 1 { fail B { }; } x } fn g(v: &[u8]) -> u8 { let mut i = 0usize; let y = f({ i = 9; 1 }) else match { B _ => i }?; v[y] } fn main() { print(g(&[1, 2]) else { 0 }); }
-struct H { a: Vec<u64> = Vec[], b: Vec<usize> = Vec[], fn add(&mut self, d: u64) { self.b.push(self.a.len); self.a.push(d); } } fn main() { let mut h = H {}; h.add(7); print([1u64][[9usize].len + 3]); }
+error A; fn f(x: usize) -> usize { if x > 1 { fail A; } x } fn main() { let v = [1, 2]; let mut i = 0usize; let y = f({ i = 7; 3 }) else { 0 }; print(y, v[i]); }
+error A; fn f(x: usize) -> usize { if x > 1 { fail A; } x } fn main() { let v = [1usize, 2]; let y = f(v[5]) else { 0 }; print(y); }
+error A; error B; fn f(x: usize) -> usize { if x > 1 { fail A; } if x == 1 { fail B; } x } fn g(v: &[u8]) -> u8 { let mut i = 0usize; let y = f({ i = 9; 1 }) else match { B _ => i }?; v[y] } fn main() { print(g(&[1, 2]) else { 0 }); }
+struct H { a: Vec<u64> = Vec[], b: Vec<usize> = Vec[], fn add(&mut self, d: u64) { self.b.push(self.a.len); self.a.push(d); } } fn main() { let mut h = H; h.add(7); print([1u64][[9usize].len + 3]); }

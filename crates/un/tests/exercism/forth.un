@@ -1,17 +1,17 @@
-error Bad { }
+error Bad;
 
 struct Machine {
     stack: Vec<i64>,
     words: Map<String, Vec<String>>,
 
     fn new() -> Self { Self { stack: Vec[], words: Map::new() } }
-    fn pop(&mut self) -> i64 { self.stack.pop() else { fail Bad { } } }
+    fn pop(&mut self) -> i64 { self.stack.pop() else fail Bad }
     fn line(&mut self, text: &str) {
         let ws = text.to_lowercase().split_whitespace();
         if ws.first() == Some(":") {
-            let name = ws.get(1) else { fail Bad { } };
-            if name.parse<i64>() |_| { fail Bad { }; } else { }
-            if ws.len < 3 { fail Bad { }; }
+            let name = ws.get(1) else fail Bad;
+            if name.parse<i64>() is Ok(_) fail Bad;
+            if ws.len < 3 fail Bad;
             // 決めた時の意味に開いておく
             let body = ws[2..ws.len - 1].flat_map(|w| if self.words.get(w) |b| { b.clone() } else { Vec[w.to_string()] });
             self.words.insert(name.to_string(), body);
@@ -23,24 +23,23 @@ struct Machine {
         }
     }
     fn step(&mut self, w: &str) {
-        if w.parse<i64>() |n| { self.stack.push(n); return; } else { }
-        w match {
-            "+" | "-" | "*" | "/" | "swap" | "over" => {
-                let b = self.pop()?;
-                let a = self.pop()?;
-                w match {
-                    "+" => self.stack.push(a +| b),
-                    "-" => self.stack.push(a -| b),
-                    "*" => self.stack.push(a *| b),
-                    "/" => { if b == 0 { fail Bad { }; } self.stack.push(a / b else { fail Bad { } }); }
-                    "swap" => { self.stack.push(b); self.stack.push(a); }
-                    _ => { self.stack.push(a); self.stack.push(b); self.stack.push(a); }
+        if w.parse<i64>() |Ok(n)| { self.stack.push(n); return; }
+        self.stack ++= w match {
+            any => {
+                let (b, a) = (self.pop()?, self.pop()?);
+                match {
+                    "+" => Vec[a +| b],
+                    "-" => Vec[a -| b],
+                    "*" => Vec[a *| b],
+                    "/" => Vec[a / b else fail Bad],
+                    "swap" => Vec[b, a],
+                    "over" => Vec[a, b, a],
                 }
             }
-            "dup" => { let a = self.pop()?; self.stack.push(a); self.stack.push(a); }
-            "drop" => { self.pop()?; }
-            _ => fail Bad { },
-        }
+            "dup" => { let a = self.pop()?; Vec[a, a] }
+            "drop" => { self.pop()?; Vec[] }
+            _ => fail Bad,
+        };
     }
 }
 fn evaluate(instructions: &[String]) -> Vec<i64> {

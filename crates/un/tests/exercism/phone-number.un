@@ -1,13 +1,13 @@
-error Bad { }
+error Bad;
 
 fn clean(phrase: &str) -> String {
-    if phrase.chars().any(|c| !c.is_ascii_digit() && !"+()-. ".contains("{c}")) { fail Bad { }; }
+    if phrase.chars().any(|c| !c.is_ascii_digit() && !"+()-. ".contains("{c}")) { fail Bad; }
     let d = phrase.chars().filter(|c| c.is_ascii_digit());
     let d = if {
         d.len == 11 && d.first() == Some('1') => d.skip(1),
         else => d,
     };
-    if d.len != 10 || d[0] < '2' || d[3] < '2' { fail Bad { }; }
+    if d.len != 10 || d[0] < '2' || d[3] < '2' fail Bad;
     d.join("")
 }
 
