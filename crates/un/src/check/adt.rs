@@ -552,7 +552,7 @@ impl Checker {
         Ok(val(if let Some(p) = pre { H::Block(vec![p, h]) } else { h }, ret))
     }
     /// `self` に渡すもの。1つ目は、先に済ませておくこと
-    fn receiver(&mut self, r: R, f: usize, name: &str, span: Span) -> Res<(Option<H>, H)> {
+    pub fn receiver(&mut self, r: R, f: usize, name: &str, span: Span) -> Res<(Option<H>, H)> {
         let mode = match &self.ts.fns[f].decl.params[0].2.k {
             TyK::Ref(_, true) => Via::Mut,
             TyK::Ref(_, false) => Via::Shared,
@@ -595,8 +595,13 @@ impl Checker {
         if let Some(k) = self.tps.iter().position(|t| t.name == q && t.num.is_none()) {
             return Ok(Some(self.targs[k].clone()));
         }
+        if q == "Self"
+            && let Some(t) = self.self_ty.clone().filter(|t| !Self::has_methods(t))
+        {
+            return Ok(Some(t));
+        }
         if q != "Self" && !matches!(self.ts.names.get(q), Some(Named::Adt(_))) {
-            return Ok(None);
+            return Ok(self.prim_path(q));
         }
         if let (true, Some(t @ Ty::DynT(_))) = (q == "Self", &self.self_ty) {
             return err(span, format!("{} の中では、Self:: はまだ使えません", self.show(t)));
@@ -620,7 +625,13 @@ impl Checker {
             self.may_fail(id, span);
             return Ok(Some(val(unit_h(), r)));
         }
-        let Ty::Adt(i, a) = t else { return err(span, format!("{}::{f} が見つかりません", self.show(&t))) };
+        let Ty::Adt(i, a) = t else {
+            if let Some(r) = self.prim_static(&t, f, ts, args, span)? {
+                return Ok(Some(r));
+            }
+            // `Vec::new()` などは、この後で探す
+            return if self.prim_path(q).is_some() { Ok(None) } else { err(span, format!("{}::{f} が見つかりません", self.show(&t))) };
+        };
         if self.ts.adts[i].is_enum && self.ts.adts[i].variants.iter().any(|v| v.name == f) {
             // Length::Meter<u8>(1) のように、型の引数を値の名前に付けたもの
             let ts = ts.iter().map(|t| self.ty(t)).collect::<Res<Vec<_>>>()?;
@@ -663,7 +674,7 @@ impl Checker {
             let t = self.ty(&c.ty)?;
             return Ok(Some(val(unit_h(), t)));
         }
-        let Ty::Adt(i, a) = t else { return Ok(None) };
+        let Ty::Adt(i, a) = t else { return self.prim_const(&t, n, span) };
         if let Some((c, o)) = self.ts.adts[i].consts.get(n).cloned() {
             let env = (self.ts.adts[o].tps.clone(), self.lift(i, &a, o).unwrap_or_default());
             return Ok(Some(self.use_const(&c, env, span)?));

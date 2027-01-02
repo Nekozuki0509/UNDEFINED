@@ -1,0 +1,74 @@
+// 組み込みの型に trait を足す。中身を取り出す型。print や min を値として渡す
+trait Hello {
+    const N: u64;
+    fn make() -> Self;
+    fn hello(&self) -> String;
+    fn twice(&self) -> String { self.hello() ++ " " ++ self.hello() }
+}
+impl Hello for u8 {
+    const N: u64 = 1;
+    fn make() -> u8 { 7 }
+    fn hello(&self) -> String { "u8:{self}" }
+}
+impl Hello for i64 {
+    const N: u64 = 2;
+    fn make() -> i64 { 8 }
+    fn hello(&self) -> String { "i64:{self}" }
+}
+impl<T has Hello> Hello for Vec<T> {
+    const N: u64 = 3;
+    fn make() -> Vec<T> { Vec[T::make()] }
+    fn hello(&self) -> String { "[" ++ self.map(|x| x.hello()).join(" ") ++ "]" }
+}
+fn all<T has Hello>(x: T) -> String { "{x.twice()} {T::make().hello()} {T::N}" }
+
+trait Up { fn up(&mut self); }
+impl Up for u64 { fn up(&mut self) { self +|= 1; } }
+
+// 最初からある max があるので、付けた名前を書いて呼ぶ
+trait Big { fn max(&self) -> u64; }
+impl Big for Vec<u64> { fn max(&self) -> u64 { 99 } }
+fn big<T has Big>(x: T) -> u64 { x.max() }
+
+struct Age { n: u8 }
+impl From<Age> for u8 { fn from(a: Age) -> u8 { a.n } }
+
+// 中身が無いことがある型と、理由つきで失敗する型
+struct Maybe has Unwrap<Option<u64>> {
+    n: u64,
+    @override fn unwrap(self) -> Option<u64> { if self.n > 0 { Some(self.n) } else { None } }
+}
+error Over { n: u64 }
+struct Small has Unwrap<u64> {
+    n: u64,
+    @override fn unwrap(self) -> u64 { if self.n > 5 { fail Over { n: self.n }; } self.n }
+}
+fn next(n: u64) -> Option<u64> { let x = Maybe { n }?; Some(x +| 1) }
+fn small(n: u64) -> u64 { Small { n }? }
+fn load(n: u64) -> Maybe { if n == 3 { fail Over { n }; } Maybe { n } }
+
+fn apply(f: fn(u64, u64) -> u64) -> u64 { f(3, 4) }
+fn give(f: fn(u64)) { f(5); }
+
+fn main() {
+    print(3u8.hello(), 3.hello(), Vec[1u8, 2].hello());  //> u8:3 i64:3 [u8:1 u8:2]
+    print(all(3u8));  //> u8:3 u8:3 u8:7 1
+    print(all(Vec[Vec[1]]));  //> [[i64:1]] [[i64:1]] [[i64:8]] 3
+    print(u8::make(), u8::N, u8::MAX, 5.Hello::hello());  //> 7 1 255 i64:5
+    let mut a = 1u64;
+    a.up();
+    let v: Vec<u64> = Vec[1, 2];
+    print(a, v.max(), v.Big::max(), big(v));  //> 2 Some(2) 99 99
+    let n: u8 = Age { n: 20 }.into();
+    print(n);  //> 20
+
+    if (Maybe { n: 2 }) |x| { print(x); } else { print("none"); }  //> 2
+    if (Maybe { n: 0 }) |x| { print(x); } else { print("none"); }  //> none
+    print(Maybe { n: 0 } else { 9 }, next(0), next(4));  //> 9 None Some(5)
+    print(small(3) else { 0 }, small(9) else |e| { e.n });  //> 3 9
+    if (Small { n: 7 }) |x| { print(x); } else |e| { print(e); }  //> Over { n: 7 }
+    print(load(3) else { 1 }, load(0) else { 2 }, load(4) else { 3 });  //> 1 2 4
+
+    print(apply(min), apply(max), Vec[3, 1, 2].fold(9, min));  //> 3 4 1
+    give(print);  //> 5
+}

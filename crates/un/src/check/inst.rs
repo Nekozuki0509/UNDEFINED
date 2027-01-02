@@ -291,8 +291,9 @@ impl Checker {
             }
             for k in &b.has {
                 if !self.has_trait(t, *k) && !self.has_given(t, *k) {
+                    let own = Self::has_methods(t) || *k < self.ts.prelude;
                     let (t, k) = (self.show(t), &self.inf.traits[*k]);
-                    return err_help(span, format!("{} には {k} が要りますが、{t} にはありません", p.name), format!("{t} に has {k} を付けます"));
+                    return err_help(span, format!("{} には {k} が要りますが、{t} にはありません", p.name), if own { format!("{t} に has {k} を付けます") } else { format!("impl {k} for {t} {{ .. }} を書きます") });
                 }
             }
         }
@@ -302,11 +303,14 @@ impl Checker {
     pub fn has_trait(&self, t: &Ty, k: usize) -> bool {
         self.has_trait_in(t, k, &mut vec![])
     }
-    fn has_trait_in(&self, t: &Ty, k: usize, seen: &mut Vec<usize>) -> bool {
+    pub fn has_trait_in(&self, t: &Ty, k: usize, seen: &mut Vec<usize>) -> bool {
         let n = self.inf.traits[k].as_str();
         // 自分で同じ名前の trait を書いたときは、数などには付いていない
         let builtin = k < self.ts.prelude;
         let t = self.inf.full(t);
+        if !builtin && !Self::has_methods(&t) {
+            return self.prim_has(&t, k, seen);
+        }
         match &t {
             Ty::Param(p) => {
                 let Some(b) = self.bounds.get(*p) else { return false };
