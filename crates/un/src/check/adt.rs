@@ -11,8 +11,12 @@ enum Case {
     None,
     Name(String),
     Ty(Ty),
+    /// この範囲の整数か文字
+    Int(i128, i128),
     All,
 }
+/// 端を省いた範囲の、終わりの無い側
+pub const END: i128 = 1 << 126;
 
 /// 呼ぶ相手。
 #[derive(Clone, Copy)]
@@ -829,6 +833,7 @@ impl Checker {
             PArgs::Unit if fields.is_empty() => Ok(vec![]),
             PArgs::Unit => err_help(p.span, format!("{name} には中身があります"), if named { format!("{name} {{ .. }} と書くと、中身を見ずに受けられます") } else { format!("{name}(_) のように受けます") }),
             PArgs::Tup(v) => {
+                let v = &Pat::spread(v, fields.len());
                 if named || v.len() != fields.len() {
                     return err(p.span, format!("{name} の中身は {} 個です", fields.len()));
                 }
@@ -852,6 +857,95 @@ impl Checker {
         }
     }
 
+    /// 定数の名前を書いたパターンなら、その式
+    pub fn const_pat(&self, p: &Pat) -> Option<Expr> {
+        let k = match &p.k {
+            P::Ty(te, q) if matches!(q.k, P::Wild) => match &te.k {
+                TyK::Name(n, a) if a.is_empty() && self.ts.consts.contains_key(n) && !self.ts.names.contains_key(n) => E::Var(n.clone()),
+                _ => return None,
+            },
+            P::Con(Some(q), n, PArgs::Unit) if !q.is_empty() => {
+                if let Some(Named::Adt(i)) = self.ts.names.get(q)
+                    && self.ts.adts[*i].variants.iter().any(|v| v.name == *n)
+                {
+                    return None;
+                }
+                E::Path(q.clone(), n.clone())
+            }
+            _ => return None,
+        };
+        Some(Expr { k, span: p.span })
+    }
+    /// 何を受けるかだけを残したもの。変数は `_` に、`..` は決まった数の `_` にする
+    pub fn shape(&mut self, p: &Pat, t: &Ty) -> Pat {
+        let t = self.unref(t);
+        let span = p.span;
+        if let Some(mut e) = self.const_pat(p) {
+            if let Ok(Value::Bool(x)) = self.attempt(|s| s.pat_const(&e, &t)) {
+                e.k = E::Bool(x);
+            }
+            return Pat { k: P::Lit(Box::new(e)), span };
+        }
+        let k = match &p.k {
+            P::At(_, _, q) => return self.shape(q, &t),
+            P::Wild | P::Bind(..) => P::Wild,
+            P::Or(v) => P::Or(v.iter().map(|p| self.shape(p, &t)).collect()),
+            P::Tup(v) => match &t {
+                Ty::Tup(ts) => P::Tup(Pat::spread(v, ts.len()).iter().zip(ts).map(|(p, t)| self.shape(p, t)).collect()),
+                _ => return p.clone(),
+            },
+            P::Some(q) => match &t {
+                Ty::Opt(t) => P::Some(Box::new(self.shape(q, t))),
+                _ => return p.clone(),
+            },
+            P::Row(v) => match self.elem(&t) {
+                Some(t) => P::Row(v.iter().map(|p| self.shape(p, &t)).collect()),
+                _ => return p.clone(),
+            },
+            P::Con(q, n, a) => {
+                let fields = match (&t, q.as_deref()) {
+                    (_, Some("")) => self.attempt(|s| s.adt_named(n, vec![], span)).ok().map(|(j, a)| self.fields_of(j, None, &a)),
+                    (Ty::Adt(i, targs), _) => self.ts.adts[*i].variants.iter().position(|v| v.name == *n).map(|k| self.fields_of(*i, Some(k), targs)),
+                    _ => None,
+                };
+                let Some(f) = fields else { return p.clone() };
+                let a = match a {
+                    PArgs::Unit => PArgs::Unit,
+                    PArgs::Tup(v) => PArgs::Tup(Pat::spread(v, f.len()).iter().zip(&f).map(|(p, f)| self.shape(p, &f.ty)).collect()),
+                    PArgs::Named(v, r) => PArgs::Named(v.iter().map(|(n, s, p)| (n.clone(), *s, f.iter().find(|f| f.name == *n).map_or_else(|| p.clone(), |f| self.shape(p, &f.ty)))).collect(), *r),
+                };
+                P::Con(q.clone(), n.clone(), a)
+            }
+            k => k.clone(),
+        };
+        Pat { k, span }
+    }
+    /// 整数か文字のパターンが受ける範囲
+    fn interval(&mut self, p: &Pat, t: &Ty) -> Option<(i128, i128)> {
+        let mut num = |e: &Expr| match self.attempt(|s| s.pat_const(e, t)).ok()? {
+            Value::Int(n) => Some(n),
+            Value::Char(c) => Some(c as i128),
+            _ => None,
+        };
+        match &p.k {
+            P::Wild | P::Bind(..) => Some((-END, END)),
+            P::Lit(e) => num(e).map(|n| (n, n)),
+            P::Range(a, z, incl) => {
+                let a = a.as_ref().map_or(Some(-END), |e| num(e))?;
+                Some((a, z.as_ref().map_or(Some(END), |e| num(e).map(|z| if *incl { z } else { z - 1 }))?))
+            }
+            _ => None,
+        }
+    }
+    /// 整数か文字の型の、全部の範囲
+    fn whole(&self, t: &Ty) -> Option<(i128, i128)> {
+        match self.inf.get(t) {
+            Ty::Int(i) => Some(i.range()),
+            Ty::IVar(_) => Some((-END, END)),
+            Ty::Char => Some((0, char::MAX as i128)),
+            _ => None,
+        }
+    }
     /// 必ず当てはまるパターンか。
     fn always(&mut self, p: &Pat, t: &Ty) -> bool {
         match (&p.k, t) {
@@ -896,7 +990,21 @@ impl Checker {
     fn missing_row(&mut self, ts: &[Ty], rows: &[Vec<&Pat>]) -> Option<Vec<String>> {
         let Some((t, rest)) = ts.split_first() else { return if rows.is_empty() { Some(vec![]) } else { None } };
         let t = self.unref(t);
-        for (name, case) in self.cases(&t) {
+        let mut cases = self.cases(&t);
+        if let Some((lo, hi)) = self.whole(&t) {
+            // 行の範囲の端で切れば、切れ端の中の値は、どの行でも同じ扱いになる
+            let mut cut = vec![lo, hi + 1];
+            let all: Vec<&Pat> = rows.iter().flat_map(|r| if let P::Or(v) = &r[0].k { v.iter().collect() } else { vec![r[0]] }).collect();
+            for p in all {
+                if let Some((a, z)) = self.interval(p, &t) {
+                    cut.extend([a, z + 1].into_iter().filter(|c| lo < *c && *c <= hi));
+                }
+            }
+            cut.sort();
+            cut.dedup();
+            cases = cut.windows(2).map(|w| ("_".into(), Case::Int(w[0], w[1] - 1))).collect();
+        }
+        for (name, case) in cases {
             let mut left = vec![];
             for r in rows {
                 if self.covers(r[0], &t, &case) {
@@ -909,6 +1017,87 @@ impl Checker {
             }
         }
         None
+    }
+    /// どの行にも当てはまらない値があるか。1列目の値の種類を1つずつ選び、中身を次の列に開いていく
+    fn gap(&mut self, ts: &[Ty], rows: Vec<Vec<Pat>>) -> bool {
+        let Some((t, rest)) = ts.split_first() else { return rows.is_empty() };
+        if rows.is_empty() {
+            return true;
+        }
+        let t = self.unref(t);
+        fn flat(r: Vec<Pat>, out: &mut Vec<Vec<Pat>>) {
+            match &r[0].k {
+                P::Or(v) => v.iter().for_each(|p| flat([&[p.clone()], &r[1..]].concat(), out)),
+                _ => out.push(r),
+            }
+        }
+        let mut all = vec![];
+        rows.into_iter().for_each(|r| flat(r, &mut all));
+        let any = |p: &Pat| matches!(p.k, P::Wild | P::Bind(..));
+        if all.iter().all(|r| any(&r[0])) {
+            return self.gap(rest, all.into_iter().map(|r| r[1..].to_vec()).collect());
+        }
+        // 種類ごとに、中身の型と、行を開いたもの
+        let wild = |n: usize| vec![Pat { k: P::Wild, span: Span::default() }; n];
+        let open = |inner: &[Ty], f: &dyn Fn(&Pat) -> Option<Vec<Pat>>| {
+            let rows: Vec<Vec<Pat>> = all.iter().filter_map(|r| Some([&(if any(&r[0]) { wild(inner.len()) } else { f(&r[0])? })[..], &r[1..]].concat())).collect();
+            ([inner, rest].concat(), rows)
+        };
+        let next: Vec<(Vec<Ty>, Vec<Vec<Pat>>)> = match &t {
+            Ty::Bool => [true, false].map(|x| open(&[], &|p| matches!(&p.k, P::Lit(e) if matches!(&e.k, E::Bool(y) if *y == x)).then(Vec::new))).into(),
+            Ty::Opt(t) => vec![
+                open(&[], &|p| matches!(p.k, P::None).then(Vec::new)),
+                open(&[(**t).clone()], &|p| if let P::Some(q) = &p.k { Some(vec![(**q).clone()]) } else { None }),
+            ],
+            Ty::Tup(v) => vec![open(v, &|p| if let P::Tup(q) = &p.k { (q.len() == v.len()).then(|| q.clone()) } else { None })],
+            Ty::Arr(t) | Ty::Vec(t) | Ty::Deque(t) | Ty::Slice(t) => {
+                let long = all.iter().map(|r| if let P::Row(v) = &r[0].k { v.len() } else { 0 }).max().unwrap_or(0) + 1;
+                (0..=long).map(|n| open(&vec![(**t).clone(); n], &|p| {
+                    let P::Row(v) = &p.k else { return None };
+                    let v = if Pat::split(v).is_some() && v.len() <= n + 1 { Pat::spread(v, n) } else { v.clone() };
+                    (v.len() == n && Pat::split(&v).is_none()).then_some(v)
+                })).collect()
+            }
+            Ty::Adt(i, a) if self.ts.adts[*i].is_enum => (0..self.ts.adts[*i].variants.len()).map(|k| {
+                let (name, f) = (self.ts.adts[*i].variants[k].name.clone(), self.fields_of(*i, Some(k), a));
+                open(&f.iter().map(|f| f.ty.clone()).collect::<Vec<_>>(), &|p| match &p.k {
+                    P::Con(_, n, a) if *n == name => Some(match a {
+                        PArgs::Unit => wild(f.len()),
+                        PArgs::Tup(v) => v.clone(),
+                        PArgs::Named(v, _) => f.iter().map(|f| v.iter().find(|x| x.0 == f.name).map_or_else(|| wild(1).remove(0), |x| x.2.clone())).collect(),
+                    }),
+                    _ => None,
+                })
+            }).collect(),
+            t => {
+                let cases = if let Some((lo, hi)) = self.whole(t) {
+                    // 行の範囲の端で切れば、切れ端の中の値は、どの行でも同じ扱いになる
+                    let mut cut = vec![lo, hi + 1];
+                    for r in &all {
+                        if let Some((a, z)) = self.interval(&r[0], t) {
+                            cut.extend([a, z + 1].into_iter().filter(|c| lo < *c && *c <= hi));
+                        }
+                    }
+                    cut.sort();
+                    cut.dedup();
+                    cut.windows(2).map(|w| Case::Int(w[0], w[1] - 1)).collect()
+                } else {
+                    self.cases(t).into_iter().map(|c| c.1).collect::<Vec<_>>()
+                };
+                let mut out = vec![];
+                for c in cases {
+                    let mut left = vec![];
+                    for r in &all {
+                        if self.covers(&r[0], t, &c) {
+                            left.push(r[1..].to_vec());
+                        }
+                    }
+                    out.push((rest.to_vec(), left));
+                }
+                out
+            }
+        };
+        next.into_iter().any(|(t, r)| self.gap(&t, r))
     }
     /// この型の、起こりうる値の種類と、その名前
     fn cases(&mut self, t: &Ty) -> Vec<(String, Case)> {
@@ -943,6 +1132,7 @@ impl Checker {
         match (&p.k, c) {
             (P::Or(v), c) => v.iter().any(|p| self.covers(p, t, c)),
             (P::Lit(e), Case::Bool(x)) => matches!(&e.k, E::Bool(y) if x == y),
+            (_, Case::Int(a, z)) => self.interval(p, t).is_some_and(|(x, y)| x <= *a && *z <= y),
             (P::None, Case::None) => true,
             (P::Some(q), Case::Some) => {
                 let Ty::Opt(t) = t else { return false };
@@ -960,6 +1150,11 @@ impl Checker {
     }
     /// 受けきれていない場合があれば、その例を返す。
     pub fn missing(&mut self, t: &Ty, ps: &[&Pat]) -> Option<String> {
+        // 名前を付けるほうは、入れ子の細かい組み合わせまでは見ない
+        let m = self.missing_name(t, ps)?;
+        self.gap(std::slice::from_ref(t), ps.iter().map(|p| vec![(*p).clone()]).collect()).then_some(m)
+    }
+    fn missing_name(&mut self, t: &Ty, ps: &[&Pat]) -> Option<String> {
         let t = self.unref(t);
         let mut flat = vec![];
         for p in ps {
@@ -971,7 +1166,44 @@ impl Checker {
         if flat.iter().any(|p| self.always(p, &t)) {
             return None;
         }
+        if let Some((mut lo, hi)) = self.whole(&t) {
+            let mut v: Vec<_> = flat.iter().filter_map(|p| self.interval(p, &t)).collect();
+            v.sort();
+            for (a, z) in &v {
+                if *a <= lo && lo <= *z {
+                    lo = z + 1;
+                }
+            }
+            if lo > hi {
+                return None;
+            }
+            // 受けていない所が1か所の範囲なら、それを書く
+            let next = v.iter().map(|x| x.0).filter(|a| *a > lo).min();
+            return Some(match (self.inf.get(&t), next) {
+                (Ty::Int(_), Some(n)) if n == lo + 1 => lo.to_string(),
+                (Ty::Int(_), Some(n)) => format!("{lo}..{n}"),
+                _ => "残り".into(),
+            });
+        }
         match &t {
+            Ty::Arr(el) | Ty::Vec(el) | Ty::Deque(el) | Ty::Slice(el) if flat.iter().any(|p| matches!(p.k, P::Row(_))) => {
+                let rows: Vec<&[Pat]> = flat.iter().filter_map(|p| if let P::Row(v) = &p.k { Some(&v[..]) } else { None }).collect();
+                let wild = Pat { k: P::Wild, span: Span::default() };
+                let long = rows.iter().map(|v| v.len()).max().unwrap_or(0) + 1;
+                for n in 0..=long {
+                    let fit: Vec<Vec<&Pat>> = rows.iter().filter_map(|v| match Pat::split(v) {
+                        None => (v.len() == n).then(|| v.iter().collect()),
+                        Some((a, _, z)) => (a.len() + z.len() <= n).then(|| a.iter().chain(std::iter::repeat_n(&wild, n - a.len() - z.len())).chain(z).collect()),
+                    }).collect();
+                    if let Some(mut m) = self.missing_row(&vec![(**el).clone(); n], &fit) {
+                        if n == long {
+                            m.push("..".into());
+                        }
+                        return Some(format!("[{}]", m.join(", ")));
+                    }
+                }
+                None
+            }
             Ty::Bool => ["true", "false"].into_iter().find(|n| !flat.iter().any(|p| matches!(&p.k, P::Lit(e) if matches!(&e.k, E::Bool(x) if x.to_string() == **n)))).map(String::from),
             Ty::Opt(t) => {
                 if !flat.iter().any(|p| matches!(p.k, P::None)) {

@@ -1331,6 +1331,7 @@ impl Vm<'_> {
                 Value::unit()
             }
             H::Input(t, span) => self.read(t, *span)?,
+            H::Stuck(span) => return fail(*span, "配列の長さが、パターンと合いません".into()),
             H::Inner(a, _) => self.inner(a)?,
             _ => unreachable!("eval で扱う"),
         })
@@ -1373,6 +1374,7 @@ impl Vm<'_> {
                 true
             }
             (PatH::Or(ps), v) => ps.iter().any(|p| self.bind(p, v)),
+            (PatH::And(ps), v) => ps.iter().all(|p| self.bind(p, v)),
             // `&mut` の先を見て当て、中身も `&mut` として渡す
             (p, Value::Ref(r)) => match self.follow(v, Span::default()) {
                 Ok(d) => {
@@ -1397,6 +1399,15 @@ impl Vm<'_> {
             (PatH::Tup(ps), Value::Tup(vs)) => ps.iter().zip(vs.iter()).enumerate().all(|(i, (p, v))| sub(self, p, i, v)),
             (PatH::Some(p), Value::Some(v)) => sub(self, p, 0, v),
             (PatH::None, Value::None) => true,
+            (PatH::Row(a, m, z), Value::Arr(v)) => {
+                let (n, k) = (v.len(), a.len() + z.len());
+                if n < k || (m.is_none() && n != k) {
+                    return false;
+                }
+                a.iter().enumerate().all(|(i, p)| sub(self, p, i, &v[i]))
+                    && z.iter().enumerate().all(|(i, p)| sub(self, p, n - z.len() + i, &v[n - z.len() + i]))
+                    && m.as_ref().is_none_or(|m| matches!(**m, PatH::Wild) || self.bind(m, &Value::arr(v.range(a.len()..n - z.len()).cloned())))
+            }
             (PatH::Is(ids, p), Value::Obj(c, _)) => {
                 ids.contains(&c.id)
                     && match r {

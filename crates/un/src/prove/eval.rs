@@ -108,6 +108,11 @@ impl<'a> Cx<'a> {
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
             }
+            H::Stuck(span) => {
+                self.check(st, Kind::Len, *span, F::False);
+                st.dead = true;
+                UNKNOWN
+            }
             H::Rest => unreachable!("検査の終わりまでに、腕に置き換えてある"),
             H::Pass(a, _) | H::Hot(a, _) | H::Cool(a) | H::Inner(a, _) => self.eval(st, a),
             H::Fail(a, ..) => {
@@ -1048,7 +1053,58 @@ impl<'a> Cx<'a> {
                 V::Int(x) | V::Tag(_, x) => F::and(vec![self.le(&Lin::n(*a), &x), self.le(&x, &Lin::n(*z))]),
                 _ => self.flag(),
             },
-            PatH::Or(ps) => F::or(ps.iter().map(|p| self.pat(st, p, v.clone())).collect()),
+            PatH::Or(ps) => {
+                let mut slots = vec![];
+                ps[0].slots(&mut slots);
+                let (mut hit, mut got) = (vec![], vec![]);
+                for p in ps {
+                    hit.push(self.pat(st, p, v.clone()));
+                    got.push(slots.iter().map(|i| st.env.get(i).cloned()).collect::<Vec<_>>());
+                }
+                // どのパターンで入ったかで、値が違う
+                for (k, i) in slots.iter().enumerate() {
+                    if got.iter().all(|g| g[k] == got[0][k]) {
+                        continue;
+                    }
+                    let new = self.fresh(&self.f.tys[*i].clone());
+                    if let V::Int(x) = &new {
+                        for (n, g) in got.iter().enumerate() {
+                            let Some(V::Int(y)) = &g[k] else { continue };
+                            let mut f: Vec<F> = hit[..n].to_vec();
+                            f.extend([hit[n].not(), self.eq(x, y)]);
+                            st.assume(F::or(f));
+                        }
+                    }
+                    st.env.insert(*i, new);
+                    st.forget(*i);
+                }
+                F::or(hit)
+            }
+            PatH::And(ps) => F::and(ps.iter().map(|p| self.pat(st, p, v.clone())).collect()),
+            PatH::Row(a, m, z) => {
+                let (n, sh) = match v {
+                    V::Arr(n, sh) => (n, sh),
+                    _ => (self.fresh_len(), Rc::new(Sh::Any(Ty::Never))),
+                };
+                let k = Lin::n((a.len() + z.len()) as i128);
+                let mut f = vec![if m.is_some() { self.le(&k, &n) } else { self.eq(&k, &n) }];
+                for p in a.iter().chain(z) {
+                    let x = match &*sh {
+                        Sh::Any(Ty::Never) => UNKNOWN,
+                        sh => self.one(st, sh),
+                    };
+                    f.push(self.pat(st, p, x));
+                }
+                if let Some(m) = m {
+                    // 合ったときの長さ
+                    let l = self.fresh_len();
+                    let rest = self.add(&n, &k, -1);
+                    let same = self.eq(&l, &rest);
+                    st.assume(F::or(vec![f[0].not(), same]));
+                    f.push(self.pat(st, m, V::Arr(l, sh)));
+                }
+                F::and(f)
+            }
             PatH::Tup(ps) => {
                 let f = ps.iter().enumerate().map(|(i, p)| self.pat(st, p, part(&v, i))).collect();
                 F::and(f)

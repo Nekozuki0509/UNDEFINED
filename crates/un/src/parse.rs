@@ -17,7 +17,7 @@ pub struct Fragments<'a> {
 impl<'a> Fragments<'a> {
     pub fn new(src: &'a str) -> Res<Fragments<'a>> {
         let all = lex(src)?;
-        Ok(Fragments { p: Parser { src, t: all.clone(), i: 0, no_pipe: false, sups: vec![], any: vec![] }, all })
+        Ok(Fragments { p: Parser { src, t: all.clone(), i: 0, no_pipe: false, sups: vec![], any: vec![], start: u32::MAX }, all })
     }
     /// `i` から始まる部品の、次の位置。合わなければ、わかるときは理由
     pub fn end(&mut self, i: usize, k: expand::Kind) -> Result<usize, Option<String>> {
@@ -63,7 +63,7 @@ impl<'a> Fragments<'a> {
     }
 }
 pub fn parse(src: &str) -> Res<File> {
-    Parser { src, t: lex(src)?, i: 0, no_pipe: false, sups: vec![], any: vec![] }.file()
+    Parser { src, t: lex(src)?, i: 0, no_pipe: false, sups: vec![], any: vec![], start: u32::MAX }.file()
 }
 
 struct Parser<'a> {
@@ -75,6 +75,8 @@ struct Parser<'a> {
     sups: Vec<Suppress>,
     /// 今いる `any => { .. }` と、その中の `match { .. }` の腕。`None` は、`match { .. }` を置けない所
     any: Vec<Option<Option<Vec<Arm>>>>,
+    /// 今読んでいる文の始まり。`if c { .. } &v match { .. }` の & を、計算と読まないように
+    start: u32,
 }
 
 pub const KEYWORDS: &[&str] = &[
@@ -751,6 +753,7 @@ impl Parser<'_> {
         let lo = self.span();
         self.want("{")?;
         let (mut stmts, mut last) = (vec![], None);
+        let start = self.start;
         while !self.eat("}") {
             if *self.peek() == T::Eof {
                 return err(lo, "{ が閉じていません");
@@ -764,6 +767,7 @@ impl Parser<'_> {
                 self.suppress()?;
             }
             let s = self.span();
+            self.start = s.lo;
             let k = self.stmt()?;
             let span = s.to(self.prev());
             self.close(mark);
@@ -782,7 +786,7 @@ impl Parser<'_> {
                 k => stmts.push(Stmt { k, span }),
             }
         }
-        self.no_pipe = np;
+        (self.no_pipe, self.start) = (np, start);
         Ok(Block { stmts, last, span: lo.to(self.prev()) })
     }
 
@@ -843,11 +847,23 @@ impl Parser<'_> {
         let k = match self.peek().clone() {
             T::P("(") => {
                 self.bump();
-                let mut v = self.list(")", Self::pat)?;
+                let mut v = self.list(")", Self::or_pat)?;
                 // `(x)` は、ただの括弧
                 match v.len() {
-                    1 => return Ok(v.pop().unwrap()),
+                    1 if !matches!(v[0].k, P::Rest) && self.t[self.i - 2].t != T::P(",") => return Ok(v.pop().unwrap()),
                     _ => P::Tup(v),
+                }
+            }
+            T::P("[") => {
+                self.bump();
+                P::Row(self.list("]", Self::or_pat)?)
+            }
+            T::P(op @ (".." | "..=")) => {
+                self.bump();
+                if op == ".." && [",", ")", "]"].iter().any(|p| self.is(p)) {
+                    P::Rest
+                } else {
+                    P::Range(None, Some(Box::new(self.unary()?)), op == "..=")
                 }
             }
             T::Id(x) if x == "_" => {
@@ -861,32 +877,57 @@ impl Parser<'_> {
             T::Id(x) if x == "Some" => {
                 self.bump();
                 self.want("(")?;
-                let p = self.pat()?;
+                let p = self.or_pat()?;
                 self.want(")")?;
                 P::Some(Box::new(p))
             }
             T::Id(x) if x == "mut" => {
                 self.bump();
-                P::Bind(self.var_name()?, true)
+                let x = self.var_name()?;
+                self.at_pat(x, true)?
             }
-            T::Id(x) if is_type_name(&x) => self.con_pat()?,
+            T::Id(x) if is_type_name(&x) => match self.con_pat()? {
+                // `MIN..=MAX`
+                P::Ty(TyExpr { k: TyK::Name(n, a), .. }, q) if a.is_empty() && matches!(q.k, P::Wild) && (self.is("..") || self.is("..=")) => {
+                    let e = Expr { k: E::Var(n), span: lo.to(self.prev()) };
+                    self.range_pat(e)?
+                }
+                P::Con(Some(q), n, PArgs::Unit) if !q.is_empty() && (self.is("..") || self.is("..=")) => {
+                    let e = Expr { k: E::Path(q, n), span: lo.to(self.prev()) };
+                    self.range_pat(e)?
+                }
+                k => k,
+            },
             T::P(".") => {
                 self.bump();
                 P::Con(None, self.name()?, self.pat_args()?)
             }
-            T::Id(x) if x != "true" && x != "false" => P::Bind(self.var_name()?, false),
+            T::Id(x) if x != "true" && x != "false" => {
+                let x = self.var_name()?;
+                self.at_pat(x, false)?
+            }
             _ => {
                 let a = self.unary()?;
-                let incl = self.is("..=");
-                if incl || self.is("..") {
-                    self.bump();
-                    P::Range(Box::new(a), Box::new(self.unary()?), incl)
+                if self.is("..=") || self.is("..") {
+                    self.range_pat(a)?
                 } else {
                     P::Lit(Box::new(a))
                 }
             }
         };
         Ok(Pat { k, span: lo.to(self.prev()) })
+    }
+    /// `x @ 1..5`
+    fn at_pat(&mut self, x: String, m: bool) -> Res<P> {
+        Ok(if self.eat("@") { P::At(x, m, Box::new(self.pat()?)) } else { P::Bind(x, m) })
+    }
+    /// `a..z`、`a..`
+    fn range_pat(&mut self, a: Expr) -> Res<P> {
+        let incl = self.is("..=");
+        self.bump();
+        let end = ["=>", ",", ")", "]", "|", "}", "{"].iter().any(|p| self.is(p)) || self.is("if") || self.is("&&");
+        let z = if end && !incl { None } else { Some(Box::new(self.unary()?)) };
+        Ok(P::Range(Some(Box::new(a)), z, incl))
     }
     /// 型の名前で始まるパターン
     fn con_pat(&mut self) -> Res<P> {
@@ -919,7 +960,7 @@ impl Parser<'_> {
     }
     fn pat_args(&mut self) -> Res<PArgs> {
         if self.eat("(") {
-            return Ok(PArgs::Tup(self.list(")", Self::pat)?));
+            return Ok(PArgs::Tup(self.list(")", Self::or_pat)?));
         }
         if self.no_pipe || !self.eat("{") {
             return Ok(PArgs::Unit);
@@ -1161,7 +1202,8 @@ impl Parser<'_> {
     fn bin(&mut self, ops: &[&str], sub: fn(&mut Self) -> Res<Expr>) -> Res<Expr> {
         let mut a = sub(self)?;
         while let T::P(p) = *self.peek() {
-            if !ops.contains(&p) || (p == "|" && self.no_pipe) {
+            let ended = a.span.lo == self.start && ["&", "-", "*", "|", "||"].contains(&p) && self.ends_with_block(&a) && !self.src[self.start as usize..].starts_with('(');
+            if ended || !ops.contains(&p) || (p == "|" && self.no_pipe) {
                 break;
             }
             self.bump();
@@ -1245,7 +1287,9 @@ impl Parser<'_> {
         let mut e = self.atom()?;
         loop {
             let lo = e.span;
-            let k = if self.eat("[") {
+            // `if c { .. } [1, 2].map(f);` や、`=> { .. } [a, b] =>` の [ は、次のものの始まり
+            let ended = self.ends_with_block(&e) && !self.src[e.span.lo as usize..].starts_with('(');
+            let k = if !ended && self.eat("[") {
                 let np = std::mem::replace(&mut self.no_pipe, false);
                 let i = self.expr()?;
                 self.no_pipe = np;
@@ -1338,7 +1382,7 @@ impl Parser<'_> {
                     v.push(match p {
                         Piece::Lit(s) => StrPart::Lit(s),
                         Piece::Code(r) => {
-                            let mut p = Parser { src: self.src, t: lex_range(self.src, r)?, i: 0, no_pipe: false, sups: vec![], any: vec![] };
+                            let mut p = Parser { src: self.src, t: lex_range(self.src, r)?, i: 0, no_pipe: false, sups: vec![], any: vec![], start: u32::MAX };
                             let e = p.expr()?;
                             let mut spec = None;
                             if p.eat(":") {

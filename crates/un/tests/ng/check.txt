@@ -174,7 +174,6 @@ error Bad; fn f() { fail Bad { }; } fn main() { f() else { print(1); }; }  //! B
 error Bad; fn f() -> u8 { fail Bad } fn main() { if f() |x| { print(x); } else { } }  //! 中身の無い else { } は要りません
 fn g() -> Option<u8> { None } fn f(x: u8) -> u8 { if x == 0 return g() else { 2 }; 3 } fn main() { print(f(0)); }  //! return と else のどちらが先かわかりません
 fn f(x: u8) -> u8 { if x == 0 return 1 print(x); 3 } fn main() { print(f(0)); }  //! この後に ; が要ります
-error Bad; fn f() -> u8 { fail Bad } fn main() { print(f() is Ok(x)); }  //! is では変数に取り出せません
 fn main() { let n = 3; n match { any => { let k = 1; match { 1 if k > 0 => print(k), 2 => {} } } _ => {} } }  //! any の共通の処理はまだ動いていません
 fn main() { let n = 3; n match { any => { let k = 1; match { 1 => print(k), _ => {} } } } }  //! any の中の match では、残り全部を受けられません
 fn main() { let n = 3; n match { any => { let k = 1; print(k); } _ => {} } }  //! any の中に match { .. } がありません
@@ -183,3 +182,10 @@ fn main() { let n = 3; n match { any => { match { 1 => print(1), } match { 2 => 
 fn main() { let n = 3; n match { any => { let x = match { 1 => 1, 3 => "a", }; } _ => {} } }  //! 整数 が必要ですが、&str です
 enum S { A, B } fn main() { let s = S::A; s match { any => { match { S::A => print(1) } } } }  //! B の場合がありません
 fn main() { let n = 3; n match { 0..5 => {} any => { match { 1 => print(1) } } _ => {} } }  //! この腕には来ません
+enum S { A(u64), B(u64) } fn main() { S::A(1) match { S::A(x) | S::B(y) => print(x) } }  //! y は、| で並べたほかのパターンにありません
+enum S { A(u64), B(bool) } fn main() { S::A(1) match { S::A(x) | S::B(x) => print(x) } }  //! パターンごとに違います (u64 と bool)
+fn f(x: u8) { x match { 0..=99 => print("a"), 101.. => print("b") } } fn main() { f(1); }  //! 100 の場合がありません
+fn f(v: &[u8]) { v match { [] => print(0), [_, _, ..] => print(2) } } fn main() { f(&[]); }  //! [_] の場合がありません
+fn main() { let a = Some(3); if a is Some(x) || true { print(x); } }  //! x が見つかりません
+fn main() { let o = Some("z".to_string()); o match { x @ Some(y) => print(x), None => {} } }  //! x とその中身を、両方は取り出せません
+struct A { a: u8 } struct B : A { b: u8 } fn f(x: &dyn A, y: &dyn A) { if x is B { let x = y; print(x.b); } } fn main() { f(&B { a: 1, b: 2 }, &A { a: 1 }); }  //! A に b というフィールドはありません

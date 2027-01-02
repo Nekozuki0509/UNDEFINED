@@ -244,8 +244,9 @@ fn leaks(p: &Program) -> HashSet<(usize, usize)> {
                 }
                 v.iter().for_each(|x| obj(p, tys, &x.1, out));
             }
-            PatH::Tup(v) | PatH::Or(v) => v.iter().for_each(|q| obj(p, tys, q, out)),
+            PatH::Tup(v) | PatH::Or(v) | PatH::And(v) => v.iter().for_each(|q| obj(p, tys, q, out)),
             PatH::Some(q) | PatH::Is(_, q) => obj(p, tys, q, out),
+            PatH::Row(a, m, z) => a.iter().chain(m.iter().map(|m| &**m)).chain(z).for_each(|q| obj(p, tys, q, out)),
             _ => {}
         }
     }

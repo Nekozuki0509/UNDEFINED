@@ -503,7 +503,11 @@ impl Checker {
             let n = self.ts.adts.len();
             for i in hit {
                 let whole = a.pat.as_ref().is_none_or(|p| matches!(p.k, P::Bind(..) | P::Wild));
-                if a.guard.is_none() && (whole || kind(i) < n && self.missing(&Ty::Adt(kind(i), Rc::default()), &[a.pat.as_ref().unwrap()]).is_none()) {
+                if a.guard.is_none() && (whole || kind(i) < n && {
+                    let t = Ty::Adt(kind(i), Rc::default());
+                    let p = self.shape(a.pat.as_ref().unwrap(), &t);
+                    self.missing(&t, &[&p]).is_none()
+                }) {
                     left.remove(&i);
                 }
             }
