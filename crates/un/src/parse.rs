@@ -137,6 +137,7 @@ impl Parser<'_> {
                         };
                         self.want(")")?;
                     }
+                    "try" => f.hook = Some(self.hook()?),
                     m @ ("critical" | "minor") => {
                         let crit = m == "critical";
                         self.want("(")?;
@@ -147,7 +148,7 @@ impl Parser<'_> {
                         let all = Span { lo: 0, hi: self.src.len() as u32 };
                         self.sups[mark..].iter_mut().for_each(|s| s.range = all);
                     }
-                    _ => return err(self.prev(), "@file の後は allow(..)、critical(..)、minor(..)、suppress(..)、prove_steps(..) のどれかです"),
+                    _ => return err(self.prev(), "@file の後は allow(..)、critical(..)、minor(..)、try(..)、suppress(..)、prove_steps(..) のどれかです"),
                 }
                 self.want(";")?;
                 continue;
@@ -243,13 +244,19 @@ impl Parser<'_> {
                 "override" => a.override_ = true,
                 "implicit" => a.implicit = true,
                 "critical" => a.critical = true,
+                "with" => {
+                    self.want("(")?;
+                    a.with = Some(self.expr()?);
+                    self.want(")")?;
+                }
+                "try" => a.hook = Some(self.hook()?),
                 "suppress" => self.suppress()?,
                 "from" | "into" => {
                     self.want("(")?;
                     let v = self.list(")", |p| Ok((p.name()?, p.prev())))?;
                     if n == "from" { a.from.extend(v) } else { a.into.extend(v) }
                 }
-                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@critical、@suppress です"),
+                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@critical、@with、@try、@suppress です"),
             }
         }
         // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さと、fails を推論するかに使う
@@ -262,10 +269,27 @@ impl Parser<'_> {
         }
         Ok((a, self.eat("mut")))
     }
+    /// `@try` の後ろの `(|e| ..)`
+    fn hook(&mut self) -> Res<Hook> {
+        let span = self.prev();
+        self.want("(")?;
+        let e = self.expr()?;
+        self.want(")")?;
+        let E::Closure(mut ps, body, false) = e.k else { return err_help(e.span, "@try には、エラーを1つ受け取る関数を書きます", "@try(|e| print(e))") };
+        let (Some((p, None)), true) = (ps.pop(), ps.is_empty()) else { return err_help(e.span, "@try の関数の引数は、エラー1つだけです", "@try(|e| print(e))") };
+        let arms = match (body.k, &p.k) {
+            (E::Match(s, arms), P::Bind(x, _)) if matches!(&s.k, E::Var(y) if x == y) => arms,
+            (k, _) => vec![Arm { pat: None, guard: None, bind: Some(p), span: body.span, body: Expr { k, span: body.span } }],
+        };
+        Ok(Hook { span, arms })
+    }
     /// 変換の印が、付けられない所に付いていないか
     fn convert_attrs(&self, a: &Attrs, names: bool, implicit: bool) -> Res<()> {
         if !names && !(a.from.is_empty() && a.into.is_empty()) {
             return err(self.span(), "@from と @into を付けられるのは、struct とそのフィールドだけです");
+        }
+        if (a.with.is_some() || a.hook.is_some()) && !self.is("fn") {
+            return err(self.span(), "@with と @try を付けられるのは関数だけです");
         }
         if a.implicit && !implicit {
             return err(self.span(), "@implicit は、@from か @into の付いた struct か、impl From に付けます");
@@ -504,6 +528,24 @@ impl Parser<'_> {
         } else {
             Some(self.block()?)
         };
+        if let (true, None) = (attrs.with.is_some() || attrs.hook.is_some(), &body) {
+            return err(span, "本体の無い関数に、@with と @try は付けられません");
+        }
+        if let Some(Expr { k: E::Str(v), .. }) = &attrs.with {
+            // 失敗したときに文字にするので、そこで失敗したり、何かを書き換えたりするものは書けない
+            fn plain(e: &Expr) -> bool {
+                match &e.k {
+                    E::Var(_) => true,
+                    E::Member(a, _) | E::Field(a, _) => plain(a),
+                    _ => false,
+                }
+            }
+            if let Some(e) = v.iter().find_map(|p| if let StrPart::Expr(e) = p { Some(e).filter(|e| !plain(e)) } else { None }) {
+                return err(e.span, "@with の { } に書けるのは、引数とそのフィールドだけです");
+            }
+        } else if let Some(e) = &attrs.with {
+            return err(e.span, "@with には、\"..\" の文字列を書きます");
+        }
         Ok(Func { name, span, tps, params, at, defs, many, alt, ret, fails, body, attrs })
     }
     /// 呼び出しの引数。`tls: true` と `...list` も書ける

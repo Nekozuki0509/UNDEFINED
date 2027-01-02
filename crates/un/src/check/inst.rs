@@ -122,6 +122,15 @@ impl Checker {
             let name = p.as_ref().map_or(String::new(), |p| p.name.clone());
             self.vars.push(Var { name, ty: p.and_then(|p| p.num).unwrap_or(USIZE), mutable: false, at: None, errs: None });
         }
+        let with = f.attrs.with.as_ref().map(|e| self.val(e, None)).transpose()?.map(|x| x.0);
+        let file = self.file_hook.clone();
+        self.hook = f.attrs.hook.clone().map(Rc::new).map(|h| (h, self.scopes[0].clone())).or_else(|| file.map(|h| (h, HashMap::new())));
+        if let Some((h, _)) = self.hook.clone() {
+            self.hooks.entry(h.span).or_insert((false, "通る ? が無い"));
+            for a in h.arms.iter().filter(|a| a.pat.is_some()) {
+                self.hooks.entry(a.span).or_insert((false, "このエラーはどの ? にも来ない"));
+            }
+        }
         let mut pre = vec![];
         for (k, (_, m, t)) in f.params.iter().enumerate() {
             if *m {
@@ -137,6 +146,9 @@ impl Checker {
         let h = self.body_to(body, &r)?;
         pre.push(if let Some(t) = &f.ret { self.ranged(t, h)? } else { h });
         self.finish(mark, decl)?;
+        if let Some(e) = &f.attrs.with {
+            self.hooks.entry(e.span).or_insert((false, "この関数は失敗しない")).0 |= !self.now.is_empty();
+        }
         Ok(FuncH {
             name: f.name.clone(),
             span: f.span,
@@ -147,6 +159,7 @@ impl Checker {
             at: self.vars.iter().map(|v| v.at.map(|s| (s, v.mutable))).collect(),
             ret: self.inf.full(&r),
             pre: pre.len() - 1,
+            with,
             body: H::Block(pre),
         })
     }

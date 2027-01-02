@@ -19,19 +19,21 @@ pub struct Error {
     pub msg: String,
     pub help: Option<String>,
     /// エラーが通ってきた `?` の位置。起きた所に近いものが先
-    pub via: Vec<Span>,
+    pub via: Vec<(Span, String)>,
     /// 失敗の元になった所と、その前に付ける説明
     pub why: Option<(String, Span)>,
+    /// 別のエラーに変わる前のエラー。新しいものが先
+    pub from: Vec<(String, Span)>,
 }
 
 pub type Res<T> = Result<T, Box<Error>>;
 
 pub fn err<T>(span: Span, msg: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None }))
+    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None, from: vec![] }))
 }
 
 pub fn err_help<T>(span: Span, msg: impl Into<String>, help: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None }))
+    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None, from: vec![] }))
 }
 
 /// 通ってきた所を並べる数の上限
@@ -65,26 +67,38 @@ impl Error {
             let more = if short.len() < to - at { " .." } else { "" };
             out += &format!("\n{pad} = 失敗の元は、{}行目の {text}{short}{more} です", src[..at].matches('\n').count() + 1);
         }
+        // 位置と、その行
+        let place = |s: Span| {
+            let lo = src.floor_char_boundary(s.lo as usize);
+            let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
+            let (no, line) = (src[..start].matches('\n').count() + 1, src[start..].lines().next().unwrap_or("").trim());
+            format!("\n  {file}:{no}:{}  {line}", src[start..lo].chars().count() + 1)
+        };
         if !self.via.is_empty() {
             out += "\n通ってきた所:";
         }
         // 再帰などで同じ所を続けて通ったら、1行にまとめる
-        let mut groups: Vec<(Span, usize)> = vec![];
+        let mut groups: Vec<(&(Span, String), usize)> = vec![];
         for s in &self.via {
             match groups.last_mut() {
-                Some(g) if g.0 == *s => g.1 += 1,
-                _ => groups.push((*s, 1)),
+                Some(g) if g.0 == s => g.1 += 1,
+                _ => groups.push((s, 1)),
             }
         }
-        for (s, n) in groups.iter().take(VIA) {
-            let lo = src.floor_char_boundary(s.lo as usize);
-            let start = src[..lo].rfind('\n').map_or(0, |i| i + 1);
-            let (no, line) = (src[..start].matches('\n').count() + 1, src[start..].lines().next().unwrap_or("").trim());
-            let times = if *n > 1 { format!(" ({n}回)") } else { String::new() };
-            out += &format!("\n  {file}:{no}:{}  {line}{times}", src[start..lo].chars().count() + 1);
+        for ((s, note), n) in groups.iter().take(VIA) {
+            out += &place(*s);
+            if *n > 1 {
+                out += &format!(" ({n}回)");
+            }
+            if !note.is_empty() {
+                out += &format!("\n    {note}");
+            }
         }
         if groups.len() > VIA {
             out += &format!("\n  ほかに {} か所", groups.len() - VIA);
+        }
+        for (text, s) in &self.from {
+            out += &format!("\n元のエラー: {text}{}", place(*s));
         }
         out
     }

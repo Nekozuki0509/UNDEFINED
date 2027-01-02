@@ -95,3 +95,13 @@ error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn g() -> u8 { f(5)
 error A { } pub fn f() -> u8 fails A { fail @critical A { } } fn main() { print(f()?); }  //! fails に書いていないエラーで失敗するかもしれません (@critical A)
 @critical error A { } pub fn g(f: fn() -> u8 fails _) -> u8 { f() else { 0 } } fn main() { print(g(|| fail A { })); }  //! fn() -> u8 fails _ が必要ですが、fn() -> u8 fails @critical A です
 @critical error A { } fn main() { let v = Vec[|| 1u8, || fail A { }]; print(v[0]() else { 0 }); }  //! 失敗するかもしれません (@critical A)
+@critical error A { } error B { } fn g() -> u8 { fail A { } } @try(|e| fail B { }) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! A は @critical なので、名前を書かずに別のエラーには変えられません
+@critical error A { } fn g() -> u8 { fail A { } } @try(|e| print(e)) fn f() -> u8 { g()? } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
+error A { } error B { } fn g() -> u8 { fail A { } } @try(|_| fail B { }) fn f() -> u8 { g()? } fn main() { print(f() else match { A _ => 0 }); }  //! f は失敗するかもしれません (B)
+error A { } fn g() -> u8 { fail A { } } @try(|e| { return 3; }) fn f() -> u8 { g()? } fn main() { print(f()?); }  //! ここでは return を使えません
+error A { } fn g() -> u8 { fail A { } } @try(|e| print(y)) fn f() -> u8 { let y = 1u8; g()? +| y } fn main() { print(f()?); }  //! y
+@try(|e| print(e)) struct S { } fn main() { }  //! @with と @try を付けられるのは関数だけです
+@try(3) fn main() { }  //! @try には、エラーを1つ受け取る関数を書きます
+@with("{f(1)}") fn f(x: u8) -> u8 { x } fn main() { }  //! @with の { } に書けるのは、引数とそのフィールドだけです
+@with(3) fn f(x: u8) -> u8 { x } fn main() { }  //! @with には、".." の文字列を書きます
+trait T { @with("a") fn f(&self); } fn main() { }  //! 本体の無い関数に、@with と @try は付けられません

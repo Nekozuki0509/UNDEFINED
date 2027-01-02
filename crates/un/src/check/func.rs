@@ -22,6 +22,7 @@ impl Checker {
         let can_return = std::mem::replace(&mut self.can_return, true);
         let can_fail = std::mem::replace(&mut self.can_fail, true);
         let now = std::mem::take(&mut self.now);
+        let hook = self.hook.take();
         let ret = std::mem::replace(&mut self.ret, wr.clone());
         let uninit = self.uninit.clone();
         let r = self.scoped(|c| {
@@ -38,6 +39,7 @@ impl Checker {
             Ok((params, c.to(body, &wr)?))
         });
         let now = std::mem::replace(&mut self.now, now);
+        self.hook = hook;
         let fx = self.made_here(now, span);
         let (params, h) = r?;
         let used = std::mem::replace(&mut self.caps, caps);

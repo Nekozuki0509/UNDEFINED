@@ -30,7 +30,7 @@ impl Warning {
 
 pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     let mut out: Vec<Warning> = vec![];
-    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, weak: false, error: Error { span, msg, help: Some(help.into()), via: vec![], why: None } });
+    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, weak: false, error: Error { span, msg, help: Some(help.into()), via: vec![], why: None, from: vec![] } });
     let whole = Span { lo: 0, hi: src.len() as u32 };
     let text = |s: Span| &src[s.lo as usize..s.hi as usize];
 
@@ -60,7 +60,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
         add("needless", s, "全部示せているので、allow(panic) は要りません".into(), "消せば、後で失敗する所ができたときに、エラーで気づけます");
     }
     for s in &p.marks {
-        add("needless", *s, "このエラーは一度も起きないので、この指定は要りません".into(), "消せます");
+        add("needless", s.0, format!("{}ので、これは要りません", s.1), "消せます");
     }
     for s in &p.tries {
         add("needless", *s, "失敗することが無いので、この ? は要りません".into(), "消せます");
@@ -125,7 +125,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
             let by = (0..p.sups.len()).find(|j| *j != k && p.sups[*j].name == "needless" && inside(s.span, p.sups[*j].range));
             match by {
                 Some(j) => hit[j] = true,
-                None => out.push(Warning { name: "needless", weak: false, error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()), via: vec![], why: None } }),
+                None => out.push(Warning { name: "needless", weak: false, error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()), via: vec![], why: None, from: vec![] } }),
             }
         }
     }
@@ -268,6 +268,7 @@ fn variables<'a>(p: &'a Program, reached: &[bool]) -> BTreeMap<Span, Variable<'a
         let fixed = *fixed || values.contains(&k);
         let mut c = Flow { p, f, read: Set::new(), changed: Set::new(), stores: BTreeMap::new(), always: vec![], frames: vec![], own: None };
         c.go(&f.body, Set::new());
+        f.with.iter().for_each(|h| drop(c.go(h, Set::new())));
         for (i, (at, name)) in f.at.iter().zip(&f.names).enumerate() {
             let Some((span, mutable)) = at else { continue };
             let param = i < f.params;

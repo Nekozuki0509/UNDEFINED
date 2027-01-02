@@ -37,3 +37,7 @@ error A { n: u8 } fn f() -> u8 { fail A { n: 3 } } fn main() { f()?; }  //! main
 error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f()? } fn main() { g()?; }  //! 通ってきた所:
 error A { } fn f(n: u8) -> u8 { if n == 0 { fail A { }; } f(n - 1)? } fn main() { f(5)?; }  //! (5回)
 error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f() else |e| { fail e } } fn main() { print([1].map(|_| g()?)?); }  //! print([1].map(|_| g()?)?); }
+error A { } fn g() -> u8 { fail A { } } @with("番号 {n}") fn f(n: u8) -> u8 { g()? } fn main() { f(7)?; }  //! 番号 7
+error A { } @with("直接 {n}") fn f(n: u8) -> u8 { fail A { } } fn main() { f(7)?; }  //! = 直接 7
+error A { } error B { } fn g() -> u8 { fail A { } } @try(|_| fail B { }) fn f() -> u8 { g()? } fn main() { f()?; }  //! 元のエラー: A {}
+error A { } error B { } fn g() -> u8 { fail A { } } fn f() -> u8 { g() else { fail B { } } } fn main() { f()?; }  //! 元のエラー: A {}

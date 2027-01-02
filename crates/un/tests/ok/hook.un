@@ -1,0 +1,50 @@
+// @try は、? で伝える前に通る処理。@with は、失敗したときの説明
+//< zz
+@file try(|e| print("file:", e));
+@critical error DataLoss { path: String }
+error NetError { code: u64 }
+error DbError { id: u64 }
+error SaveFailed { }
+struct User { id: u64, name: String }
+
+fn load(id: u64) -> u64 {
+    if id == 1 { fail NetError { code: 500 }; }
+    if id == 2 { fail DbError { id }; }
+    if id == 3 { fail DataLoss { path: "a" }; }
+    id
+}
+@with("ユーザー {id} の保存")
+fn save(id: u64) -> u64 { let a = load(id)?; a +| load(0)? }
+@with("直接 {u.name} {u.id}")
+fn direct(u: User) -> u64 { if u.id > 3 { fail DbError { id: u.id }; } let v = u; v.id }
+@try(|e| e match {
+    NetError x => fail @critical x,
+    DbError _ => fail SaveFailed { },
+    else => print("その他", tag),
+})
+fn charge(id: u64, tag: &str) -> u64 { let tag2 = tag; load(id)? }
+@try(|e| { print("again"); })
+fn quiet(id: u64) -> Vec<u64> { [id].map(|x| load(x)?)? }
+@try(|e| print("read", e))
+fn input() -> u8 { read { n: u8 }?; n }
+fn main() {
+
+    print(save(1) else match { DataLoss _ => 0, else => 9 });
+    print(charge(1, "t") else match { NetError e => e.code, DataLoss _ => 1, else => 2 });
+    print(charge(2, "t") else match { NetError e => e.code, DataLoss _ => 1, SaveFailed _ => 2 });
+    print(charge(3, "t") else match { NetError e => e.code, DataLoss _ => 1, SaveFailed _ => 2 });
+    print(quiet(2) else match { DataLoss _ => Vec[], else => Vec[5u64] });
+    print(input() else { 3 });
+    print(direct(User { id: 9, name: "花" }) else { 4 }, direct(User { id: 1, name: "花" }) else { 4 });
+}
+//> file: NetError { code: 500 }
+//> 9
+//> 500
+//> 2
+//> その他 t
+//> 1
+//> again
+//> [5]
+//> read InputError { message: zz は整数として読めません }
+//> 3
+//> 4 1

@@ -31,6 +31,7 @@ struct Snap {
     outer: usize,
     pending: usize,
     late: usize,
+    hook: Option<(Rc<Hook>, HashMap<String, usize>)>,
     now: BTreeSet<usize>,
     tries: usize,
 }
@@ -54,6 +55,7 @@ impl Checker {
             outer: self.outer,
             pending: self.pending.len(),
             late: self.late.len(),
+            hook: self.hook.clone(),
             now: self.now.clone(),
             tries: self.tries.len(),
         };
@@ -73,6 +75,7 @@ impl Checker {
         (self.tps, self.targs) = s.env;
         self.pending.truncate(s.pending);
         self.late.truncate(s.late);
+        self.hook = s.hook;
         self.tries.truncate(s.tries);
         self.now = s.now;
         (self.ret, self.outer) = (s.ret, s.outer);

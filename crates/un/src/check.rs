@@ -10,7 +10,7 @@ use crate::diag::{Res, Span, err, err_help};
 use crate::hir::*;
 use crate::run::Value;
 use crate::types::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 mod adt;
@@ -114,6 +114,9 @@ impl Checker {
             late: vec![],
             soft: None,
             origin: None,
+            hook: None,
+            file_hook: f.hook.clone().map(Rc::new),
+            hooks: BTreeMap::new(),
             marks: vec![],
             seen: BTreeSet::new(),
             raised: BTreeSet::new(),
@@ -257,6 +260,11 @@ struct Checker {
     soft: Option<Rc<BTreeSet<usize>>>,
     /// 次に読む腕の対象が、受けたエラーの入った変数なら、そのエラー
     origin: Option<Rc<BTreeSet<usize>>>,
+    /// 今の関数の `?` に入れる処理と、その中から見える名前
+    hook: Option<(Rc<Hook>, HashMap<String, usize>)>,
+    file_hook: Option<Rc<Hook>>,
+    /// `@try` とその腕、`@with` の位置。効き目があったか
+    hooks: BTreeMap<Span, (bool, &'static str)>,
     /// `@file critical(..)` などに書いた error と、その位置
     marks: Vec<(usize, Span)>,
     /// どこかで起きるエラー

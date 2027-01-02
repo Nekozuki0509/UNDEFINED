@@ -22,7 +22,8 @@ cargo test --release
 - エラー (`error NotFound { id: u64 }`、`fail`、`f()?`、`else { .. }`、`else |e| { .. }`、`else match { .. }`、`match { Ok(..) => .., Err(..) => .. }`)。関数がどのエラーで失敗するかは推論する
 - 失敗する関数を値として渡す。`xs.map(|x| load(x)?)?`、`xs.map(load)?`。関数の型や trait に `fails` を書かなければ、入りうる関数や今ある実装のエラーを全部集める。上限を決めるなら `fails E`、`fails _`、`fails !`。`pub` と `sub` は、書かなければ失敗しない
 - `@critical error DataLoss { .. }` は、名前を書かないと受けられない。投げる所で `fail @critical e`、`fail @minor e`、ファイル全体で `@file critical(NetError);`、`@file minor(..);` と変えられる。`fails _` には入らない
-- エラーが `main` から抜けたら、通ってきた `?` の行も表示する
+- `@try(|e| ..)` で、関数の全部の `?` に同じ処理を入れる (`@file try(..);` ならファイル全体)。`@with("ユーザー {id} の保存")` で、失敗したときの説明を足す
+- エラーが `main` から抜けたら、通ってきた `?` の行と、別のエラーに変わる前のエラーも表示する
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、
