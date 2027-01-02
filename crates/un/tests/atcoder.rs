@@ -2,7 +2,7 @@
 //! 入力例は cargo-compete が保存した形 (`*.yml`) のまま使う。
 
 #[path = "common/audit.rs"]
-#[allow(dead_code)]
+#[allow(unreachable_code)]
 mod audit;
 mod common;
 

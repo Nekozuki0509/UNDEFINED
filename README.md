@@ -60,7 +60,7 @@ cargo test --release
 | `unused_assign` | 入れた値が、一度も読まれない |
 | `unused_mut` | 書き換えない変数に `mut` が付いている |
 | `always` | 条件が、いつも真か、いつも偽 |
-| `dead_code` | `return` や `break` の後など、来ない文 |
+| `unreachable_code` | `return` や `break` の後など、来ない文 |
 | `endless` | 必ず自分を呼び続ける関数 |
 | `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` / 効き目の無い `@file critical` `@file minor`、`@try` とその腕、`@with` |
 

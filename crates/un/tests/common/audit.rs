@@ -2,7 +2,7 @@
 use un::prove::{Kind, Site};
 
 /// 警告したことが、実際に動かしたときも正しいかを見る。間違っていれば、その説明を返す
-#[allow(dead_code)]
+#[allow(unreachable_code)]
 pub fn lint(src: &str, input: &str) -> Option<String> {
     let p = un::load(src).ok()?;
     let r = un::prove::prove(&p);

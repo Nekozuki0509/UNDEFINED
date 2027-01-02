@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(unreachable_code)]
 use std::path::{Path, PathBuf};
 
 /// ソースを実行し、出力と、止まった理由を返す。

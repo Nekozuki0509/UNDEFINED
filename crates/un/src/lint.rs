@@ -13,7 +13,7 @@ use crate::types::Ty;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// `@suppress(..)` に書ける名前
-pub const NAMES: &[&str] = &["unused", "unused_result", "unused_assign", "unused_mut", "always", "endless", "needless", "dead_code"];
+pub const NAMES: &[&str] = &["unused", "unused_result", "unused_assign", "unused_mut", "always", "endless", "needless", "unreachable_code"];
 
 #[derive(Clone, Debug)]
 pub struct Warning {
@@ -74,7 +74,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     }
     let dead: BTreeSet<Span> = p.dead.iter().copied().collect();
     for s in dead.iter().filter(|s| !dead.iter().any(|d| d != *s && inside(**s, *d))) {
-        add("dead_code", *s, "ここには来ません".into(), "試すために途中で抜けているのでなければ、消せます");
+        add("unreachable_code", *s, "ここには来ません".into(), "試すために途中で抜けているのでなければ、消せます");
     }
     let mut fixed = HashSet::new();
     for (span, v) in variables(p, &r.reached) {
@@ -101,7 +101,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     }
 
     // 来ない所の中のことは、知らせても役に立たない
-    out.retain(|w| w.name == "dead_code" || !dead.iter().any(|d| inside(w.error.span, *d)));
+    out.retain(|w| w.name == "unreachable_code" || !dead.iter().any(|d| inside(w.error.span, *d)));
 
     // 外から呼べる関数なら、今の呼び方だけでは決められない。引数の並びも、外の都合で決まっているかもしれない
     for w in &mut out {
