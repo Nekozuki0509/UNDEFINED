@@ -22,7 +22,7 @@ let x = if true { 1 } else { "a" };  //! 必要ですが、&str です
 return; print(1);  //! この文には来ません
 break;  //! ループの外では使えません
 read { n: usize } else { print(1); };  //! この先へ進めません
-read { n: usize }; n += 1;  //! n は書き換えられません
+read { n: usize }?; n += 1;  //! n は書き換えられません
 let g = Vec[Vec[1]]; for g[0] |x| { }  //! g の要素は移動できません
 let v = Vec[1]; for &mut v |x| { }  //! v は書き換えられません
 let g = Vec[Some(Vec[1])]; g[0] match { Some(v) => print(v), None => {} }  //! g の要素は移動できません
@@ -33,9 +33,19 @@ let mut n: usize<1..=3> = 1;  //! 範囲を付けた変数は、まだ mut に�
 @suppress(foo) fn main() { }  //! foo という警告はありません
 @suppress() fn main() { }  //! 消す警告の名前がありません
 @sealed let x = 1;  //! 文に付けられるのは @suppress だけです
-read { n: u8 }; n match { 1 => 1, 1..=5 => 2, 3 => 3, _ => 4 };  //! この腕には来ません
-read { n: u8 }; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ません
-read { n: u8 }; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
+read { n: u8 }?; n match { 1 => 1, 1..=5 => 2, 3 => 3, _ => 4 };  //! この腕には来ません
+read { n: u8 }?; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ません
+read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
 enum E { A, B(u8) } fn main() { let e = E::A; print(e match { .B(_) => 1, .B(3) => 2, .A => 3 }); }  //! この腕には来ません
 assert(false);  //! この assert は、必ず失敗します
 let x = unreachable(); print(x);  //! この文には来ません
+error A { } fn f() -> u8 { fail A { } } fn main() { f(); }  //! f は失敗するかもしれません (A)
+error A { } fn f() -> u8 { fail A { } } fn main() { print([1, 2].map(|x| f()?)); }  //! ここでは ? を使えません
+error A { } fn f() -> u8 { fail A { } } fn main() { let g = f; }  //! まだ値にできません
+error A { } error B { } fn f(x: u8) -> u8 { if x == 1 { fail A { }; } fail B { } } fn main() { f(1) match { Ok(x) => print(x), Err(A _) => print(1) } }  //! Err(B) の場合がありません
+struct S { } fn main() { fail S { }; }  //! S は error ではありません
+struct S { } error A : S { } fn main() { }  //! S は error ではないので
+trait T { fn f(&self) -> u8; } error A { } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! まだ失敗できません (A)
+fn main() { let x = Some(3)?; }  //! Option に ? を使えるのは
+read { n: u8 };  //! 入力が合わないかもしれません
+let x = 3 else |e| { 4 };  //! 失敗することが無いので

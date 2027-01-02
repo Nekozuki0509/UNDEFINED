@@ -29,6 +29,10 @@ struct Snap {
     ret: Ty,
     can_return: bool,
     outer: usize,
+    pending: usize,
+    now: BTreeSet<usize>,
+    catch: Option<BTreeSet<usize>>,
+    tries: usize,
 }
 
 impl Checker {
@@ -48,6 +52,10 @@ impl Checker {
             ret: self.ret.clone(),
             can_return: self.can_return,
             outer: self.outer,
+            pending: self.pending.len(),
+            now: self.now.clone(),
+            catch: self.catch.clone(),
+            tries: self.tries.len(),
         };
         self.trying += 1;
         let r = f(self);
@@ -63,6 +71,9 @@ impl Checker {
         self.loops = s.loops.into_iter().map(|(label, ty, broke)| Loop { label, ty, broke }).collect();
         (self.vars, self.scopes, self.uninit, self.caps, self.rts) = (s.vars, s.scopes, s.uninit, s.caps, s.rts);
         (self.tps, self.targs) = s.env;
+        self.pending.truncate(s.pending);
+        self.tries.truncate(s.tries);
+        (self.now, self.catch) = (s.now, s.catch);
         (self.ret, self.can_return, self.outer) = (s.ret, s.can_return, s.outer);
         r
     }

@@ -12,13 +12,14 @@ echo "3 1 2 3" | ./target/release/un run crates/un/tests/atcoder/tessoku-book-a2
 cargo test --release
 ```
 
-## 今できること (段階2まで)
+## 今できること
 
 - 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`read` / `print`
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
 - 型の引数 (`fn larger<T has Ord>`、`struct Matrix<const r: usize, const c: usize>`)
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
+- エラー (`error NotFound { id: u64 }`、`fail`、`f()?`、`else |e| { .. }`、`match { Ok(..) => .., Err(..) => .. }`)。関数がどのエラーで失敗するかは推論する
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
 書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、
@@ -30,20 +31,21 @@ cargo test --release
 
 **示せなければコンパイルエラーになるもの (10種類)**: 添字の範囲外、ゼロ除算、桁あふれ、`usize<0..n>` の範囲、配列の長さ、`Option` の中身、Map のキー、親から子などの型、終わりの無い範囲、小数から整数への変換
 
-**まだ実行時に止まることがあるもの (6種類)**
+**まだ実行時に止まることがあるもの (5種類)**
 
 | | 無くす予定 |
 |---|---|
-| `else` の無い `read` に、合わない入力が来た | 段階4 |
 | `assert` が成り立たない、`unreachable()` に来た | 残す |
 | 移動した変数を使った | 段階5 |
 | `&mut` の参照の先が、別のものに変わった | 段階5 |
 | 再帰が深すぎる | 残る |
 | 配列が大きすぎて、メモリに入らない | 残る |
 
-`@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。
+`@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。`read` に `?` も `else` も付けないことも、このファイルの中だけでできます。
 
-**警告 (12種類)**
+`main` から `?` や `fail` で抜けると、エラーを表示して終わります。自分で書いた所だけなので、上には数えていません。
+
+**警告 (13種類)**
 
 | 名前 | 出るとき |
 |---|---|
@@ -53,7 +55,7 @@ cargo test --release
 | `unused_mut` | 書き換えない変数に `mut` が付いている |
 | `always` | 条件が、いつも真か、いつも偽 |
 | `endless` | 必ず自分を呼び続ける関数 |
-| `needless` | 要らない `else` / 要らない `assert` / 要らない `allow(panic)` / 要らない `@suppress` |
+| `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` |
 
 関数だけを見ると要りそうでも、今の呼び出し方なら要らない条件・`else`・`assert` にも、「今の呼び出し方では」と付けて知らせます。
 その関数が `pub` か `sub` なら、外から別の呼び方をされるかもしれないので、「弱い警告」にします。trait などに合わせた使わない引数も、同じ分け方です。
@@ -81,6 +83,7 @@ const DEBUG: bool = false;
 | `check/pick.rs` | 呼ぶ関数を選び、引数を並べる。`From` の変換 |
 | `check/inst.rs` | 型の引数ごとに、関数と型を作る |
 | `check/func.rs` | 関数の値、`Map`、`Set` |
+| `check/fail.rs` | エラー。`fail` と `?` を読んで、関数がどのエラーで失敗するかを集める |
 | `check/useful.rs` | `match` の来ない腕を見つける |
 | `lint.rs` | 警告を集め、`@suppress` で消したものを除く |
 | `run.rs` | その木をたどって実行する |
@@ -91,7 +94,7 @@ const DEBUG: bool = false;
 
 1. 整数・配列・文字列・分岐・ループ・関数
 2. `struct`、enum、union、継承、trait、型の引数
-3. 範囲や添字の証明 ← 今ここ
-4. エラーと副作用の推論
+3. 範囲や添字の証明
+4. エラーの推論 ← 今ここ (副作用は、パッケージを作るときに)
 5. 借用と線形型
 6. 機械語の出力

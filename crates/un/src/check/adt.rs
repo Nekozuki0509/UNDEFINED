@@ -183,9 +183,13 @@ impl Checker {
         };
         let Some(m) = m else { return Ok(Err(r)) };
         let h = self.coerce(r, &m, span)?;
-        let con = Con { id: self.case(&m), adt: usize::MAX, name: self.show(&m), shape: Shape::Case, nums: 0 };
+        Ok(Ok(H::Obj(self.case_con(&m), vec![(0, h)])))
+    }
+    /// union の包みの作り方。
+    pub fn case_con(&mut self, m: &Ty) -> usize {
+        let con = Con { id: self.case(m), adt: usize::MAX, name: self.show(m), shape: Shape::Case, nums: 0 };
         self.ins.objs.push(Some((Rc::new(con), vec![])));
-        Ok(Ok(H::Obj(self.ins.objs.len() - 1, vec![(0, h)])))
+        self.ins.objs.len() - 1
     }
 
     // ---- 値を作る ----
@@ -718,6 +722,12 @@ impl Checker {
         let only = || if refutable { Ok(()) } else { err_help(p.span, "ここには、必ず当てはまるパターンだけを書けます", "分けるときは match、if、let .. else を使います") };
         if let Ty::Union(ms) = t {
             only()?;
+            // 親の名前なら、その子を全部受ける
+            let kids: Vec<Ty> = ms.iter().filter(|m| self.sub(m, &w)).cloned().collect();
+            if !kids.is_empty() {
+                let q = self.pat_via(inner, &w, refutable, via)?;
+                return Ok(PatH::Obj(kids.iter().map(|m| self.case(m)).collect(), vec![(0, q)]));
+            }
             let Some(m) = ms.iter().find(|m| **m == w).or_else(|| ms.iter().find(|m| self.sub(&w, m))).cloned() else {
                 return err(te.span, format!("{} の中に {} はありません", self.show(t), self.show(&w)));
             };

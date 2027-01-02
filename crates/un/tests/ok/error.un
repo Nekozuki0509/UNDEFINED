@@ -1,0 +1,68 @@
+// エラー。どのエラーで失敗するかは、書かなくても推論される
+@sealed error DbError { query: String }
+error NotFound : DbError { id: u64 }
+error Timeout : DbError { }
+error NetError { code: u64 }
+
+struct User { name: String, id: u64 }
+
+fn find(id: u64) -> Option<User> {
+    if id == 1 { Some(User { name: "太郎", id }) } else { None }
+}
+// 推論: NotFound | Timeout
+fn load(id: u64) -> User {
+    if id == 9 { fail Timeout { query: "load" }; }
+    find(id) else { fail NotFound { query: "find", id } }
+}
+// 推論: NetError | NotFound | Timeout
+fn name_of(id: u64) -> String {
+    if id == 7 { fail NetError { code: 500 }; }
+    load(id)?.name
+}
+// 親の名前で、子をまとめて受けられる
+fn show(id: u64) {
+    name_of(id) match {
+        Ok(n) => print("名前", n),
+        Err(NotFound e) => print("無い", e.id),
+        Err(DbError e) => print("DB", e.query),
+        Err(NetError e) => print("通信", e.code),
+    }
+}
+// Option の ? は、None を返して抜ける
+fn first(v: &[&str]) -> Option<u64> {
+    let s = v.first()?;
+    Some(s.parse<u64>() else { 0 })
+}
+// お互いを呼ぶ関数でも推論できる
+fn even(n: u64) -> bool {
+    if n > 20 { fail NetError { code: n }; }
+    if n == 0 { true } else { odd(n - 1)? }
+}
+fn odd(n: u64) -> bool { if n == 0 { false } else { even(n - 1)? } }
+
+// 失敗する前の書き換えは残る
+fn count(x: &mut u64, ng: bool) -> u64 {
+    x = 5;
+    if ng { fail NetError { code: 1 }; }
+    7
+}
+
+fn main() {
+    for [1u64, 2, 7, 9] |i| { show(i); }  //> 名前 太郎
+    //> 無い 2
+    //> 通信 500
+    //> DB load
+    let u = load(3) else { User { name: "客", id: 0 } };
+    print(u.name);  //> 客
+    let v = name_of(2) else |e| { print(e); "x" };  //> NotFound { query: find, id: 2 }
+    print(v);  //> x
+    if load(1) |u| { print(u.id); } else |e| { print(e); }  //> 1
+    print(first(&["12"]), first(&[]));  //> Some(12) None
+    print("ab".parse<u8>() else |e| { print(e.message); 0 });  //> "ab" を u8 として読めません
+    //> 0
+    print(even(4)?, odd(25) else { true });  //> true true
+    let mut x = 0;
+    print(count(&mut x, true) else { 0 }, x);  //> 0 5
+    let r: Result<u64, String> = Ok(3);
+    print(r);  //> Ok(3)
+}

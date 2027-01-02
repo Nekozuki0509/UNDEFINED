@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 /// 最初からある trait。同じ名前で書けば、そちらが使われる。
 /// 中身の無い `Ord` と `Hash` は印で、比べ方はフィールドの順と決まっている。
-const PRELUDE: &str = "
+pub const PRELUDE: &str = "
 trait Add { fn add(&self, o: &Self) -> Self; }
 trait Sub { fn sub(&self, o: &Self) -> Self; }
 trait Mul { fn mul(&self, o: &Self) -> Self; }
@@ -18,6 +18,9 @@ trait Neg { fn neg(&self) -> Self; }
 trait Ord { }
 trait Hash { }
 trait From<T> { fn from(x: T) -> Self; }
+enum Result<T, E> { Ok(T), Err(E) }
+error InputError { message: String }
+error ParseError { message: String }
 ";
 
 #[derive(Default)]
@@ -98,6 +101,7 @@ pub struct Adt {
     pub bounds: Rc<Vec<Bound>>,
     pub sealed: bool,
     pub is_enum: bool,
+    pub is_error: bool,
     pub parent: Option<(usize, Vec<Ty>)>,
     pub kids: Vec<usize>,
     /// 親のものが先
@@ -155,6 +159,7 @@ impl Checker {
                 bounds: Rc::default(),
                 sealed: t.attrs.sealed,
                 is_enum: t.is_enum,
+                is_error: t.is_error,
                 parent: None,
                 kids: vec![],
                 fields: vec![],
@@ -208,6 +213,9 @@ impl Checker {
                 _ => return err(s, format!("{n} という struct はありません")),
             }
             let Ty::Adt(q, a) = self.ty(p)? else { unreachable!() };
+            if t.is_error != f.types[q].is_error {
+                return err(s, if t.is_error { format!("{n} は error ではないので、error の親にはできません") } else { format!("{n} は error なので、子も error と書きます") });
+            }
             if f.types[q].attrs.final_ {
                 return err(s, format!("{n} は @final なので、継承できません"));
             }

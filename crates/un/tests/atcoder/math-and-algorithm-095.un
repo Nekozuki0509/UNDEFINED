@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100000>, x: [(u8, u64<0..=100>); n], q: usize, qs: [(usize<1..=n> - 1, usize<1..=n>); q] };
+    read { n: usize<1..=100000>, x: [(u8, u64<0..=100>); n], q: usize, qs: [(usize<1..=n> - 1, usize<1..=n>); q] }?;
     let mut one = Vec[0u64];
     let mut two = Vec[0u64];
     for (x, 0..) |(c, p), i| {

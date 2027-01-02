@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 mod adt;
 mod decl;
+mod fail;
 mod func;
 mod inst;
 mod pick;
@@ -23,88 +24,129 @@ mod useful;
 use decl::{Bound, Named, Tp};
 use pick::Cand;
 
-/// `lint` が true なら、警告に使う印も付ける。実行するだけなら要らない
+/// `lint` が true なら、警告に使う印も付ける。実行するだけなら要らない。
+/// 関数がどのエラーで失敗するかは、読んでみないとわからない。わかったものを使って、増えなくなるまで読み直す
 pub fn check(f: &File, lint: bool) -> Res<Program> {
-    let (mut allow_clone, mut allow_into, mut allow_at) = (false, false, None);
-    for (a, s) in &f.allow {
-        match a.as_str() {
-            "clone" => allow_clone = true,
-            "into" => allow_into = true,
-            "panic" => allow_at = Some(*s),
-            _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic、clone、into)")),
+    let f = &fail::with_prelude(f);
+    let mut known: fail::Fails = vec![];
+    loop {
+        let (r, more) = check_once(f, lint, &mut known);
+        if !more {
+            return r;
         }
     }
-    let mut c = Checker {
-        inf: Infer::default(),
-        ts: decl::Types::default(),
-        ins: inst::Insts::default(),
-        tps: Rc::default(),
-        targs: vec![],
-        bounds: Rc::default(),
-        infer_args: false,
-        outer: 0,
-        rts: vec![],
-        caps: BTreeSet::new(),
-        funcs: HashMap::new(),
-        sigs: vec![],
-        scopes: vec![],
-        vars: vec![],
-        loops: vec![],
-        uninit: BTreeSet::new(),
-        ret: unit(),
-        can_return: true,
-        self_ty: None,
-        owner: None,
-        tys: vec![],
-        allow_clone,
-        allow_into,
-        reading: (0, false),
-        picked: HashMap::new(),
-        trying: 0,
-        tried: HashMap::new(),
-        fixed: vec![],
-        lint,
-        dropped: vec![],
+}
+/// 1回読む。2つ目は、呼んだ関数のエラーが、`known` よりも多かったか
+fn check_once(f: &File, lint: bool, known: &mut fail::Fails) -> (Res<Program>, bool) {
+    let mut c = match Checker::new(f, lint) {
+        Ok(c) => c,
+        Err(e) => return (Err(e), false),
     };
-    c.declare_types(f)?;
-    for g in &f.funcs {
-        if ["print", "min", "max", "read"].contains(&g.name.as_str()) {
-            return err(g.span, format!("{} は最初からある関数なので、定義できません", g.name));
-        }
-        if g.params.first().is_some_and(|p| p.0 == "self") {
-            return err(g.span, "self を取れるのは、型の { } の中の関数だけです");
-        }
-        let id = c.add_fn(g, None, None, false)?;
-        let v = c.funcs.entry(g.name.clone()).or_default();
-        if !v.is_empty() && !matches!(g.alt, Some(k) if k > 0) {
-            return err_help(g.span, format!("{} は2回定義されています", g.name), format!("引数の型で呼び分けるなら、fn {} {{ (..) {{ .. }} (..) {{ .. }} }} とまとめます", g.name));
-        }
-        v.push(id);
-    }
-    c.infer_args = true;
-    let main = c.check_all()?;
-    let (mut ints, mut copy) = (vec![], vec![]);
-    for (t, _) in &c.tys {
-        copy.push(c.inf.copy(t).unwrap_or(false));
-        ints.push(match t {
-            Ty::Int(i) => {
-                let (lo, hi) = i.range();
-                Some((IntRange { lo, hi, bits: i.bits as u32, signed: i.signed }, i.name()))
+    c.fails = std::mem::take(known);
+    let r = c.program(f);
+    let more = c.learn();
+    *known = std::mem::take(&mut c.fails);
+    (r, more)
+}
+impl Checker {
+    fn new(f: &File, lint: bool) -> Res<Checker> {
+        let (mut allow_clone, mut allow_into, mut allow_at) = (false, false, None);
+        for (a, s) in &f.allow {
+            match a.as_str() {
+                "clone" => allow_clone = true,
+                "into" => allow_into = true,
+                "panic" => allow_at = Some(*s),
+                _ => return err(*s, format!("{a} は許可できるものの中にありません (今あるのは panic、clone、into)")),
             }
-            _ => None,
-        });
-    }
-    let written = c.written();
-    let (i, dropped) = (c.ins, c.dropped);
-    let funcs = i.funcs.into_iter().map(|f| f.expect("読み終えた関数")).collect();
-    let adts = (c.ts.adts.iter())
-        .map(|a| {
-            let tys = |f: &[decl::FieldT]| f.iter().map(|f| f.ty.clone()).collect();
-            Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), names: a.fields.iter().map(|f| f.name.clone()).collect(), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
+        }
+        Ok(Checker {
+            inf: Infer::default(),
+            ts: decl::Types::default(),
+            ins: inst::Insts::default(),
+            tps: Rc::default(),
+            targs: vec![],
+            bounds: Rc::default(),
+            infer_args: false,
+            outer: 0,
+            rts: vec![],
+            caps: BTreeSet::new(),
+            funcs: HashMap::new(),
+            sigs: vec![],
+            scopes: vec![],
+            vars: vec![],
+            loops: vec![],
+            uninit: BTreeSet::new(),
+            ret: unit(),
+            can_return: true,
+            self_ty: None,
+            owner: None,
+            tys: vec![],
+            allow_clone,
+            allow_into,
+            reading: (0, false),
+            picked: HashMap::new(),
+            trying: 0,
+            tried: HashMap::new(),
+            fixed: vec![],
+            lint,
+            dropped: vec![],
+            allow_at,
+            fails: vec![],
+            found: vec![],
+            asked: BTreeSet::new(),
+            now: BTreeSet::new(),
+            direct: false,
+            pending: vec![],
+            catch: None,
+            closed: false,
+            tries: vec![],
+            first_error: None,
         })
-        .collect();
-    let steps = f.steps.unwrap_or(crate::prove::STEPS);
-    Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, lambdas: i.lambdas })
+    }
+    fn program(&mut self, f: &File) -> Res<Program> {
+        let c = self;
+        let allow_at = c.allow_at;
+        c.declare_types(f)?;
+        for g in &f.funcs {
+            if ["print", "min", "max", "read"].contains(&g.name.as_str()) {
+                return err(g.span, format!("{} は最初からある関数なので、定義できません", g.name));
+            }
+            if g.params.first().is_some_and(|p| p.0 == "self") {
+                return err(g.span, "self を取れるのは、型の { } の中の関数だけです");
+            }
+            let id = c.add_fn(g, None, None, false)?;
+            let v = c.funcs.entry(g.name.clone()).or_default();
+            if !v.is_empty() && !matches!(g.alt, Some(k) if k > 0) {
+                return err_help(g.span, format!("{} は2回定義されています", g.name), format!("引数の型で呼び分けるなら、fn {} {{ (..) {{ .. }} (..) {{ .. }} }} とまとめます", g.name));
+            }
+            v.push(id);
+        }
+        c.infer_args = true;
+        let main = c.check_all()?;
+        let (mut ints, mut copy) = (vec![], vec![]);
+        for (t, _) in &c.tys {
+            copy.push(c.inf.copy(t).unwrap_or(false));
+            ints.push(match t {
+                Ty::Int(i) => {
+                    let (lo, hi) = i.range();
+                    Some((IntRange { lo, hi, bits: i.bits as u32, signed: i.signed }, i.name()))
+                }
+                _ => None,
+            });
+        }
+        let written = c.written();
+        let (i, dropped) = (std::mem::take(&mut c.ins), std::mem::take(&mut c.dropped));
+        let tys = c.tys.iter().map(|t| t.0.clone()).collect();
+        let funcs = i.funcs.into_iter().map(|f| f.expect("読み終えた関数")).collect();
+        let adts = (c.ts.adts.iter())
+            .map(|a| {
+                let tys = |f: &[decl::FieldT]| f.iter().map(|f| f.ty.clone()).collect();
+                Layout { is_enum: a.is_enum, con: a.con, fields: tys(&a.fields), names: a.fields.iter().map(|f| f.name.clone()).collect(), variants: a.variants.iter().map(|v| (v.con, tys(&v.fields))).collect() }
+            })
+            .collect();
+        let steps = f.steps.unwrap_or(crate::prove::STEPS);
+        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), lambdas: i.lambdas })
+    }
 }
 
 struct Checker {
@@ -154,6 +196,28 @@ struct Checker {
     lint: bool,
     /// 値を捨てている文
     dropped: Vec<Span>,
+    /// `@file allow(panic)` の位置
+    allow_at: Option<Span>,
+    /// 関数ごとの、前に読んだときにわかったエラー
+    fails: fail::Fails,
+    /// 今回わかったエラー
+    found: fail::Fails,
+    /// 呼んだ関数
+    asked: BTreeSet<usize>,
+    /// 今読んでいる関数のエラー
+    now: BTreeSet<usize>,
+    /// 次に読む式が呼び出しなら、そのエラーは `?` が受ける
+    direct: bool,
+    /// まだ誰も受けていないエラーと、その場所と、関数の名前
+    pending: Vec<(Span, String, BTreeSet<usize>)>,
+    /// `else` などの中なら、そこで受けるエラー
+    catch: Option<BTreeSet<usize>>,
+    /// クロージャの中か
+    closed: bool,
+    /// `?` の位置と、受けるものがあったか
+    tries: Vec<(Span, bool)>,
+    /// 最初に見つけた間違い。ほかの関数のエラーの種類も知りたいので、最後まで読んでから返す
+    first_error: Option<Box<crate::diag::Error>>,
 }
 
 #[derive(Clone)]
@@ -642,6 +706,14 @@ impl Checker {
 
     // ---- 式 ----
     fn expr(&mut self, e: &Expr, want: Option<&Ty>) -> Res<R> {
+        let (direct, mark) = (std::mem::take(&mut self.direct), self.pending.len());
+        let r = self.expr_in(e, want)?;
+        if !direct {
+            self.settle(mark)?;
+        }
+        Ok(r)
+    }
+    fn expr_in(&mut self, e: &Expr, want: Option<&Ty>) -> Res<R> {
         let span = e.span;
         let want = want.map(|w| self.inf.get(w));
         Ok(match &e.k {
@@ -983,7 +1055,7 @@ impl Checker {
             }
             E::Else(a, bl) => {
                 // 失敗しうる式の全体を包む。`Option` なら中身を取り出すところまで
-                let r = self.expr(a, None)?;
+                let (r, _) = self.catching(a)?;
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = match &want {
                     Some(w) => (self.coerce(r, w, a.span)?, w.clone()),
@@ -1084,6 +1156,18 @@ impl Checker {
                     None => return err(span, format!("{} を返す関数なので、値が要ります", self.show(&r))),
                 };
                 val(H::Return(b(h)), Ty::Never)
+            }
+            E::Try(a) => self.try_(a, span)?,
+            E::Fail(a) => {
+                let (h, t) = self.val(a, None)?;
+                let t = self.inf.get(&t);
+                let Ty::Adt(i, _) = t else { return err_help(a.span, format!("fail で返せるのは error の値だけです。これは {} です", self.show(&t)), "error NotFound { .. } のように宣言します") };
+                if !self.ts.adts[i].is_error {
+                    return err_help(a.span, format!("{} は error ではありません", self.show(&t)), format!("struct ではなく error {} {{ .. }} と宣言します", self.show(&t)));
+                }
+                self.leaves(span, "fail")?;
+                self.now.insert(i);
+                val(H::Fail(b(h), span), Ty::Never)
             }
             E::Unreachable => val(H::Assert(b(H::Const(Value::Bool(false))), span), Ty::Never),
         })
@@ -1218,7 +1302,7 @@ impl Checker {
 
     fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
         // 場所なら、移動が要るかどうかは腕を見てから決める。値なら、中身をそのままもらえる
-        let (place, temp, t, via) = match self.expr(s, None)? {
+        let (place, temp, t, via) = match self.subject(s, arms)? {
             R::Pl { p, ty, via, mutable, name } => (Some((p, mutable, name)), None, ty, via),
             r => {
                 let (h, t) = self.value(r, s.span)?;
@@ -1736,7 +1820,9 @@ impl Checker {
                             return err(t.span, "今読めるのは、整数と f64 だけです");
                         }
                         let tag = H::Const(Value::Int(if ty == Ty::F64 { -1 } else { id as i128 }));
-                        return Ok(val(H::Method(Parse, vec![H::Read(p), tag], span), Ty::Opt(rc(ty))));
+                        let h = self.or_err(H::Method(Parse, vec![H::Read(p), tag], span), fail::PARSE, span);
+                        self.pending.push((span, "parse".into(), BTreeSet::from([fail::PARSE])));
+                        return Ok(val(h, ty));
                     }
                     "push" => {
                         argc(1)?;
@@ -1925,7 +2011,7 @@ impl Checker {
             }
             // let Werewolf w = role else { return };
             S::Let(p, None, Some(Expr { k: E::Else(a, bl), .. })) if matches!(p.k, P::Ty(..) | P::Con(..) | P::Some(_) | P::Lit(_) | P::Range(..)) => {
-                let r = self.expr(a, None)?;
+                let (r, _) = self.catching(a)?;
                 let r = self.unwrap_r(r, a.span)?;
                 let (h, t) = self.value(r, a.span)?;
                 let (eh, et) = self.block(bl, Some(&unit()))?;
@@ -1949,7 +2035,7 @@ impl Checker {
                         let h = match &e.k {
                             // 範囲から外れたときも else で受ける
                             E::Else(a, bl) if has_range(t) => {
-                                let r = self.expr(a, None)?;
+                                let (r, _) = self.catching(a)?;
                                 let r = self.unwrap_r(r, a.span)?;
                                 let h = self.coerce(r, &ty, a.span)?;
                                 let h = self.ranged(t, h)?;
@@ -1994,15 +2080,20 @@ impl Checker {
                 }
                 out.push(unit_h());
                 let h = H::Block(out);
+                if let OnFail::Pass(_) | OnFail::Bind(..) = els {
+                    let h = self.or_err(h, fail::INPUT, s.span);
+                    return self.read_or(h, els, s.span);
+                }
                 match els {
-                    None => (h, unit()),
-                    Some(e) => {
+                    OnFail::Else(e) => {
                         let (eh, t) = self.block(e, Some(&unit()))?;
                         if self.inf.get(&t) != Ty::Never {
                             return err_help(e.span, "読めなかったときは、この先へ進めません", "return などで抜けます");
                         }
                         (H::Else(b(h), b(eh), e.span), unit())
                     }
+                    _ if self.allow_at.is_some() => (h, unit()),
+                    _ => return err_help(s.span, "入力が合わないかもしれません", "呼び出し元へ伝えるなら read { .. }?; と書き、ここで受けるなら else { .. } を付けます"),
                 }
             }
         })
@@ -2012,7 +2103,7 @@ impl Checker {
     fn acts(&self, h: &H) -> bool {
         let by_mut = |i: &usize| matches!(self.inf.get(&self.vars[*i].ty), Ty::Mut(_));
         let hit = match h {
-            H::MutMethod(..) | H::RefMut(_) | H::Store(..) | H::StoreSame(..) | H::SortKey(..) | H::CallV(..) | H::Break(..) | H::Continue(_) | H::Return(_) => true,
+            H::MutMethod(..) | H::RefMut(_) | H::Store(..) | H::StoreSame(..) | H::SortKey(..) | H::CallV(..) | H::Break(..) | H::Continue(_) | H::Return(_) | H::Fail(..) => true,
             H::Take(i, ..) | H::Read(Place { root: Root::Slot(i, _), .. }) => by_mut(i),
             _ => false,
         };
@@ -2120,7 +2211,9 @@ impl Checker {
                 let E::Else(v, bl) = &r.k else { return self.hidden_err(l, &t) };
                 // h = Werewolf { .. } else { .. }: 実際の型が同じときだけ入れ替える
                 let (p, t) = self.place_mut(l)?;
+                let old = self.catch.replace(BTreeSet::new());
                 let h = self.to(v, &t)?;
+                self.catch = old;
                 let before = self.uninit.clone();
                 let (eh, _) = self.block(bl, Some(&unit()))?;
                 self.uninit = before;

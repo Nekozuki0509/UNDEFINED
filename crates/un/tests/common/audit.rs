@@ -43,6 +43,10 @@ pub fn lint(src: &str, input: &str) -> Option<String> {
 
 /// 失敗した所が、示せなかった所なら `hit`、ここで扱わない失敗なら `skip`、食い違いなら `BUG`
 pub fn audit(src: &str, sites: &[Site], e: &un::diag::Error) -> String {
+    // 自分で `?` と書いて伝えたもの
+    if e.msg.starts_with("main が失敗しました") {
+        return "skip main".into();
+    }
     // 入力の誤り、移動、assert、深すぎる再帰は、ここでは示さない
     let table = [
         ("入力", None),

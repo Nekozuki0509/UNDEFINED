@@ -1,5 +1,5 @@
 fn main() {
-    read { h: usize<1..=1000>, w: usize<1..=1000>, a: [[u64<0..=1000>; w]; h], q: usize, qs: [(usize<1..=h>, usize<1..=w>); q] };
+    read { h: usize<1..=1000>, w: usize<1..=1000>, a: [[u64<0..=1000>; w]; h], q: usize, qs: [(usize<1..=h>, usize<1..=w>); q] }?;
     let mut s = [[0u64; w + 1]; h + 1];
     for 1..=h |i| { for 1..=w |j| { s[i][j] = a[i - 1][j - 1] + s[i - 1][j] + s[i][j - 1] - s[i - 1][j - 1]; } }
     for qs |(y, x)| { print(s[y][x]); }

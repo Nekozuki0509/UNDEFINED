@@ -59,6 +59,9 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     if let Some(s) = p.allow_at.filter(|_| r.sites.iter().all(|s| s.ok)) {
         add("needless", s, "全部示せているので、allow(panic) は要りません".into(), "消せば、後で失敗する所ができたときに、エラーで気づけます");
     }
+    for s in &p.tries {
+        add("needless", *s, "失敗することが無いので、この ? は要りません".into(), "消せます");
+    }
     let quiet = |s: Span| r.idle.iter().any(|f| inside(s, f.body));
     for s in p.dropped.iter().collect::<HashSet<_>>().into_iter().filter(|s| !quiet(**s)) {
         add("unused_result", *s, "この値は、使われずに捨てられます".into(), "わざとなら let _ = .. と書きます");
@@ -187,6 +190,7 @@ fn sure(p: &Program, h: &H) -> (BTreeSet<usize>, bool) {
             tail = arms.iter().map(|a| sure(p, &a.2)).reduce(both).unwrap_or(tail);
             tail.1 |= arms.iter().filter_map(|a| a.1.as_ref()).any(|g| sure(p, g).1);
         }
+        H::Catch(a, _) => tail.1 = sure(p, a).1,
         H::Else(a, e, _) => {
             let (a, e) = (sure(p, a), sure(p, e));
             // a は途中で失敗するかもしれない
@@ -208,7 +212,7 @@ fn sure(p: &Program, h: &H) -> (BTreeSet<usize>, bool) {
             h.kids(&mut |h| seq.push(h));
             match h {
                 H::Call(k, ..) => tail.0.extend([p.calls[*k].0]),
-                H::Return(_) | H::Break(..) | H::Continue(_) => tail.1 = true,
+                H::Return(_) | H::Break(..) | H::Continue(_) | H::Pass(_) | H::Fail(..) => tail.1 = true,
                 _ => {}
             }
         }
@@ -226,7 +230,7 @@ fn sure(p: &Program, h: &H) -> (BTreeSet<usize>, bool) {
 }
 /// 中に return などがあるか
 fn exits(h: &H) -> bool {
-    let mut hit = matches!(h, H::Return(_) | H::Break(..) | H::Continue(_));
+    let mut hit = matches!(h, H::Return(_) | H::Break(..) | H::Continue(_) | H::Pass(_) | H::Fail(..));
     h.kids(&mut |h| hit = hit || exits(h));
     hit
 }
@@ -433,7 +437,13 @@ impl<'a> Flow<'a> {
                 return self.go(v, to);
             }
             H::Continue(id) => return self.frames.iter().rfind(|f| f.0 == *id).map_or(Set::new(), |f| f.2.clone()),
-            H::Return(v) => return self.go(v, Set::new()),
+            H::Return(v) | H::Fail(v, _) => return self.go(v, Set::new()),
+            H::Catch(a, _) => {
+                self.always.push(out.clone());
+                let out = self.go(a, out);
+                self.always.pop();
+                return out;
+            }
             H::Take(i, ..) => self.used(*i, &mut out),
             H::Call(k, ..) | H::FnVal(k) => self.p.calls[*k].1.iter().for_each(|i| self.used(*i, &mut out)),
             H::Obj(k, _) => self.p.objs[*k].iter().flat_map(|o| &o.1).for_each(|i| self.used(*i, &mut out)),

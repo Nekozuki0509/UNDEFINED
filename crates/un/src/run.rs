@@ -265,6 +265,10 @@ enum Ctl {
     Return(Value),
     /// 失敗。`else { .. }` があればそこで受け、無ければ panic になる
     Fail(Box<Error>),
+    /// エラーの値と、起きた場所。`else` か `match` が受ける
+    Throw(Box<(Value, Span)>),
+    /// エラーを持って、今の関数を抜ける途中
+    Out(Box<(Value, Span)>),
     Panic(Box<Error>),
 }
 type R = Result<Value, Ctl>;
@@ -294,6 +298,14 @@ pub fn run<'a>(p: &'a Program, input: &'a str, out: &'a mut dyn Write, stack: us
     match vm.call(p.main, vec![], Span::default()) {
         Ok(_) => Ok(()),
         Err(Ctl::Panic(e) | Ctl::Fail(e)) => Err(e),
+        Err(Ctl::Throw(e)) => {
+            // 最初からあるエラーは、説明の文だけを見せる
+            let text = match &e.0 {
+                Value::Obj(c, v) if ["InputError", "ParseError"].contains(&c.name.trim()) => v[0].to_string(),
+                v => v.to_string(),
+            };
+            Err(Box::new(Error { span: e.1, msg: format!("main が失敗しました: {text}"), help: None }))
+        }
         Err(_) => unreachable!("ループの外の break"),
     }
 }
@@ -322,6 +334,7 @@ impl Vm<'_> {
             Err(Ctl::Return(v)) => Ok(v),
             // 関数の中の失敗は、呼んだ側の else では受けない
             Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            Err(Ctl::Out(e)) => Err(Ctl::Throw(e)),
             r => r,
         }
     }
@@ -354,6 +367,7 @@ impl Vm<'_> {
         match r {
             Err(Ctl::Return(v)) => Ok(v),
             Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            Err(Ctl::Out(e)) => Err(Ctl::Throw(e)),
             r => r,
         }
     }
@@ -581,7 +595,7 @@ impl Vm<'_> {
                 _ => return fail(*span, "値がありません (None)".into()),
             },
             H::Else(a, e, span) => match self.eval(a) {
-                Err(Ctl::Fail(_)) => {
+                Err(Ctl::Fail(_) | Ctl::Throw(_)) => {
                     if self.p.claims.get(span) == Some(&None) {
                         return wrong(*span);
                     }
@@ -589,6 +603,29 @@ impl Vm<'_> {
                 }
                 r => r?,
             },
+            H::Pass(a) => match self.eval(a) {
+                Err(Ctl::Throw(e)) => return Err(Ctl::Out(e)),
+                r => r?,
+            },
+            H::Fail(a, span) => return Err(Ctl::Out(Box::new((self.eval(a)?, *span)))),
+            H::OrErr(a, k, _) => match self.eval(a) {
+                Err(Ctl::Fail(e)) => {
+                    let con = self.p.objs[*k].as_ref().expect("作り方").0.clone();
+                    return Err(Ctl::Throw(Box::new((Value::Obj(con, Rc::new(vec![Value::str(&e.msg)])), e.span))));
+                }
+                r => r?,
+            },
+            H::Catch(a, c) => {
+                let make = |k: usize, v| Value::Obj(self.p.objs[k].as_ref().expect("作り方").0.clone(), Rc::new(vec![v]));
+                match self.eval(a) {
+                    Err(Ctl::Throw(e)) => {
+                        let Value::Obj(con, _) = &e.0 else { unreachable!("エラーの値") };
+                        let case = c.cases.iter().find(|x| x.0 == con.id).map(|x| x.1);
+                        make(c.err, case.map_or(e.0.clone(), |k| make(k, e.0.clone())))
+                    }
+                    r => make(c.ok, r?),
+                }
+            }
             H::Cond(a, span) => {
                 let v = self.eval(a)?;
                 if matches!(self.p.claims.get(span), Some(Some(x)) if *x != v.bool()) {
@@ -1174,13 +1211,19 @@ impl Vm<'_> {
             M::Split => Value::arr(x.s().split(a[0].s()).map(Value::str)),
             M::Trim => Value::str(x.s().trim()),
             M::StartsWith => Value::Bool(x.s().starts_with(a[0].s())),
-            M::Parse => Value::opt(match a[0].int() {
-                -1 => x.s().parse().ok().map(Value::F64),
-                t => {
-                    let r = self.range(t as usize);
-                    x.s().parse().ok().filter(|n| (r.lo..=r.hi).contains(n)).map(Value::Int)
+            M::Parse => {
+                let (v, name) = match a[0].int() {
+                    -1 => (x.s().parse().ok().map(Value::F64), "f64"),
+                    t => {
+                        let (r, name) = self.p.ints[t as usize].as_ref().expect("整数の型");
+                        (x.s().parse().ok().filter(|n| (r.lo..=r.hi).contains(n)).map(Value::Int), name.as_str())
+                    }
+                };
+                match v {
+                    Some(v) => v,
+                    None => return fail(span, format!("{:?} を {name} として読めません", x.s())),
                 }
-            }),
+            }
             M::Contains => match &x {
                 Value::Map(m) => Value::Bool(m.get(&a[0]).is_some()),
                 Value::Str(s) => Value::Bool(s.contains(a[0].s())),

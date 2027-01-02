@@ -69,12 +69,16 @@ impl Checker {
                 all = all.iter().flat_map(|a| c.iter().map(|t| [a.clone(), vec![t.clone()]].concat())).collect();
             }
             for args in all {
-                self.func(id, args, true)?;
+                let r = self.func(id, args, true);
+                self.keep(id, r);
             }
         }
         while let Some((iid, fid, args)) = self.ins.queue.pop() {
-            let f = self.func(fid, args, false)?;
-            self.ins.funcs[iid] = Some(f);
+            let r = self.func(fid, args, false);
+            self.ins.funcs[iid] = self.keep(fid, r);
+        }
+        if let Some(e) = self.first_error.take() {
+            return Err(e);
         }
         let Some(main) = self.funcs.get("main").map(|v| v[0]) else { return err(Span::default(), "main 関数がありません") };
         let info = &self.ts.fns[main];
@@ -142,6 +146,7 @@ impl Checker {
             names: self.vars.iter().map(|v| v.name.clone()).collect(),
             at: self.vars.iter().map(|v| v.at.map(|s| (s, v.mutable))).collect(),
             ret: self.inf.full(&r),
+            fails: !self.now.is_empty(),
             pre: pre.len() - 1,
             body: H::Block(pre),
         })
@@ -380,6 +385,7 @@ impl Checker {
     }
     /// 関数の呼び出し。型の引数は、後で決まってもよい
     pub fn call_h(&mut self, id: usize, args: Vec<Ty>, hs: Vec<H>, span: Span) -> H {
+        self.may_fail(id, span);
         H::Call(self.call_id(id, args, span), hs, span)
     }
     pub fn call_id(&mut self, id: usize, args: Vec<Ty>, span: Span) -> usize {

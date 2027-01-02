@@ -1,4 +1,4 @@
 fn main() {
-    read { n: usize, m: u64, a: [u64; n] };
+    read { n: usize, m: u64, a: [u64; n] }?;
     print(if a.sum() <= m { "Yes" } else { "No" });
 }

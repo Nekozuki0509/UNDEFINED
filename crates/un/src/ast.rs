@@ -135,6 +135,10 @@ pub enum E {
     Break(Option<String>, Option<Box<Expr>>),
     Continue(Option<String>),
     Return(Option<Box<Expr>>),
+    /// `f()?`
+    Try(Box<Expr>),
+    /// `fail NoUser { id }`
+    Fail(Box<Expr>),
     /// `unreachable()`
     Unreachable,
 }
@@ -201,7 +205,7 @@ pub enum S {
     Let(Pat, Option<TyExpr>, Option<Expr>),
     Assign(Expr, Option<Op>, Expr),
     /// 名前、`mut` かどうか、位置、型
-    Read(Vec<(String, bool, Span, TyExpr)>, Option<Block>),
+    Read(Vec<(String, bool, Span, TyExpr)>, OnFail),
     Assert(Expr),
     Expr(Expr),
 }
@@ -285,11 +289,25 @@ pub struct Variant {
 }
 
 /// `struct` と `enum`。
+/// `read { .. }` で読めなかったとき
+#[derive(Clone, Debug)]
+pub enum OnFail {
+    Nothing,
+    /// `else { .. }`
+    Else(Block),
+    /// `else |e| { .. }`
+    Bind(Pat, Block),
+    /// `?`
+    Pass(Span),
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeDecl {
     pub name: String,
     pub span: Span,
     pub is_enum: bool,
+    /// `error` で宣言したもの
+    pub is_error: bool,
     pub attrs: Attrs,
     pub tps: Vec<TParam>,
     pub parent: Option<TyExpr>,
