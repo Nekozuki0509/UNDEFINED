@@ -7,7 +7,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// 最初からある trait。同じ名前で書けば、そちらが使われる。
-/// 中身の無い `Ord` と `Hash` は印で、比べ方はフィールドの順と決まっている。
+/// `Ord` の `cmp` は、書かなければフィールドの順に比べる。`Show` は、書かなければ `名前 { .. }` の形になる。
 pub const PRELUDE: &str = "
 trait Add { fn add(&self, o: &Self) -> Self; }
 trait Sub { fn sub(&self, o: &Self) -> Self; }
@@ -15,13 +15,33 @@ trait Mul { fn mul(&self, o: &Self) -> Self; }
 trait Div { fn div(&self, o: &Self) -> Self; }
 trait Rem { fn rem(&self, o: &Self) -> Self; }
 trait Neg { fn neg(&self) -> Self; }
-trait Ord { }
+trait Not { fn not(&self) -> Self; }
+trait Concat { fn concat(&self, o: &Self) -> Self; }
+trait BitAnd { fn bit_and(&self, o: &Self) -> Self; }
+trait BitOr { fn bit_or(&self, o: &Self) -> Self; }
+trait BitXor { fn bit_xor(&self, o: &Self) -> Self; }
+trait Shl { fn shl(&self, n: u32) -> Self; }
+trait Shr { fn shr(&self, n: u32) -> Self; }
+trait WrapAdd { fn wrap_add(&self, o: &Self) -> Self; }
+trait WrapSub { fn wrap_sub(&self, o: &Self) -> Self; }
+trait WrapMul { fn wrap_mul(&self, o: &Self) -> Self; }
+trait SatAdd { fn sat_add(&self, o: &Self) -> Self; }
+trait SatSub { fn sat_sub(&self, o: &Self) -> Self; }
+trait SatMul { fn sat_mul(&self, o: &Self) -> Self; }
+trait Ord { fn cmp(&self, o: &Self) -> Ordering; }
+trait Show { fn show(&self) -> String; }
 trait Hash { }
+trait Index<I, T> { fn index(&self, i: I) -> &T; }
+trait IndexSet<I, T> { fn index_set(&mut self, i: I, x: T); }
+trait Iter<T> { fn next(&mut self) -> Option<T>; }
+trait FromList<T> { fn from_list(v: Vec<T>) -> Self; }
+trait FromPairs<K, V> { fn from_pairs(v: Vec<(K, V)>) -> Self; }
 trait From<T> { fn from(x: T) -> Self; }
 trait Read { fn read() -> Self; }
 enum Result<T, E> { Ok(T), Err(E) }
 error InputError { message: String }
 error ParseError { message: String }
+enum Ordering { Less, Equal, Greater }
 ";
 
 #[derive(Default)]
@@ -31,6 +51,8 @@ pub struct Types {
     /// trait の宣言と、型の引数を入れて作った trait の番号
     trait_decls: Vec<Rc<TraitDecl>>,
     trait_ids: HashMap<(usize, Vec<Ty>), usize>,
+    /// 型の引数を決める前の trait の番号
+    bases: Vec<usize>,
     pub names: HashMap<String, Named>,
     /// メソッドの番号から、名前
     pub sels: Vec<String>,
@@ -150,6 +172,12 @@ impl Checker {
         let mut traits: Vec<TraitDecl> = prelude.traits.into_iter().filter(|t| !mine.contains(&t.name.as_str())).collect();
         // 演算子などが呼ぶ関数は、失敗できない
         traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = g.name != "read");
+        // 同じ名前の型を自分で書いたときは、名前を変えて残してある
+        if f.types[super::fail::ORDER].name != "Ordering"
+            && let Some(t) = traits.iter_mut().find(|t| t.name == "Ord").and_then(|t| t.funcs[0].ret.as_mut())
+        {
+            t.k = TyK::Name(" Ordering".into(), vec![]);
+        }
         self.ts.prelude = traits.len();
         traits.extend(f.traits.iter().cloned());
 
@@ -223,6 +251,7 @@ impl Checker {
                 self.ts.traits.push(Trait::default());
             }
             self.ts.trait_decls.push(Rc::new(t.clone()));
+            self.ts.bases.push(i);
         }
         let made = conversions(f)?;
         for (i, t) in f.types.iter().enumerate() {
@@ -289,7 +318,7 @@ impl Checker {
         }
         // `has Ord` の型は、フィールドも全部比べられないといけない
         if let Some(&Named::Trait(ord)) = self.ts.names.get("Ord") {
-            for (i, t) in f.types.iter().enumerate().filter(|(i, _)| self.ts.adts[*i].traits.contains(&ord)).collect::<Vec<_>>() {
+            for (i, t) in f.types.iter().enumerate().filter(|(i, _)| self.ts.adts[*i].traits.contains(&ord) && !self.own_order(*i)).collect::<Vec<_>>() {
                 self.enter_adt(i);
                 let a = &self.ts.adts[i];
                 let all: Vec<FieldT> = a.fields.iter().chain(a.variants.iter().flat_map(|v| &v.fields)).cloned().collect();
@@ -328,7 +357,7 @@ impl Checker {
                 Some((t, s)) => return err_help(s, format!("{} は、型の条件に使えません", self.show(&t)), "struct の名前か、i64 | f64 のような並びを書きます"),
             }
             for r in &t.has {
-                b.has.push(self.trait_ref(r)?);
+                b.has.push(self.trait_ref(r, false)?);
             }
             bs.push(b);
         }
@@ -336,7 +365,8 @@ impl Checker {
         Ok((out, Rc::new(bs)))
     }
     /// `Show` や `From<Celsius>` の番号。型の引数があれば、その型のための trait を作る
-    pub fn trait_ref(&mut self, (n, span, args): &TraitRef) -> Res<usize> {
+    /// `own` なら、`struct Stack<T> has Index<usize, T>` のように、その型の引数も使える
+    pub fn trait_ref(&mut self, (n, span, args): &TraitRef, own: bool) -> Res<usize> {
         let Some(&Named::Trait(k)) = self.ts.names.get(n) else { return err(*span, format!("{n} という trait はありません")) };
         let d = self.ts.trait_decls[k].clone();
         if d.tps.len() != args.len() {
@@ -346,7 +376,7 @@ impl Checker {
             return Ok(k);
         }
         let args = args.iter().map(|t| self.ty(t)).collect::<Res<Vec<_>>>()?;
-        if args.iter().any(|t| t.any(&|t| matches!(t, Ty::Param(_) | Ty::Var(_)))) {
+        if args.iter().any(|t| t.any(&|t| matches!(t, Ty::Var(_)) || (!own && matches!(t, Ty::Param(_))))) {
             return err(*span, format!("{n} の型の引数には、まだ決まった型しか書けません"));
         }
         if let Some(i) = self.ts.trait_ids.get(&(k, args.clone())) {
@@ -365,6 +395,7 @@ impl Checker {
         self.restore_env(old);
         self.bounds = bounds;
         self.ts.trait_decls.push(d);
+        self.ts.bases.push(k);
         r?;
         Ok(i)
     }
@@ -373,6 +404,40 @@ impl Checker {
     }
     pub fn restore_env(&mut self, old: (Rc<Vec<Tp>>, Vec<Ty>)) {
         (self.tps, self.targs) = old;
+    }
+    /// 最初からある `Ord` と `Show` の関数の番号。同じ名前の trait を自分で書いたときは無い
+    pub fn sel_of(&self, n: &str) -> Option<usize> {
+        let Some(&Named::Trait(k)) = self.ts.names.get(n) else { return None };
+        (k < self.ts.prelude).then(|| self.ts.traits[k].methods[0].1)
+    }
+    /// 比べ方を自分で書いた型か
+    pub fn own_order(&self, i: usize) -> bool {
+        self.sel_of("Ord").is_some_and(|s| self.ts.adts[i].vt.contains_key(&s))
+    }
+    /// `t` に、`n` という名前の trait が付いているか。型の引数は問わない
+    pub fn has_base(&self, t: &Ty, n: &str) -> bool {
+        let Some(&Named::Trait(k)) = self.ts.names.get(n) else { return false };
+        let is = |j: &usize| self.ts.bases[*j] == k;
+        match self.inf.get(t) {
+            Ty::Adt(i, _) | Ty::Dyn(i, _) => self.ts.adts[i].traits.iter().any(is),
+            Ty::DynT(j) => is(&j),
+            Ty::Param(p) => self.bounds[p].has.iter().any(is),
+            _ => false,
+        }
+    }
+    /// 型の引数を使って付けた trait も含めて、`k` が付いているか
+    pub fn has_given(&self, t: &Ty, k: usize) -> bool {
+        let (Ty::Adt(i, a), Some((base, want))) = (self.inf.full(t), self.ts.trait_ids.iter().find(|x| *x.1 == k).map(|x| x.0)) else { return false };
+        let mut up = Some(i);
+        while let Some(o) = up {
+            let args = self.lift(i, &a, o).unwrap_or_default();
+            let up_has = |j: &usize| self.ts.adts[o].parent.as_ref().is_some_and(|p| self.ts.adts[p.0].traits.contains(j));
+            if self.ts.trait_ids.iter().any(|((b, v), j)| b == base && self.ts.adts[o].traits.contains(j) && !up_has(j) && v.iter().map(|t| t.subst(&args)).eq(want.iter().cloned())) {
+                return true;
+            }
+            up = self.ts.adts[o].parent.as_ref().map(|p| p.0);
+        }
+        false
     }
     /// この型の宣言の中にいることにする。
     fn enter_adt(&mut self, i: usize) {
@@ -387,7 +452,7 @@ impl Checker {
         (self.tps, self.bounds, self.targs, self.self_ty) = (Rc::default(), Rc::default(), vec![], None);
     }
     fn name_type(&mut self, n: &str, span: Span, k: Named) -> Res<()> {
-        if !n.starts_with(char::is_uppercase) {
+        if !n.trim_start().starts_with(char::is_uppercase) {
             return err(span, format!("型の名前は大文字で始めます: {n}"));
         }
         if ["Vec", "Deque", "Map", "Set", "Option", "String", "Self", "Some", "None"].contains(&n) {
@@ -516,7 +581,7 @@ impl Checker {
         let mut new = BTreeSet::new();
         let mut impl_ids = vec![];
         for (n, r) in t.has.iter().chain(impls.iter().map(|m| &m.tr)).enumerate() {
-            let k = self.trait_ref(r)?;
+            let k = self.trait_ref(r, true)?;
             if !new.insert(k) {
                 return err(r.1, format!("{} は2回付いています", self.inf.traits[k]));
             }
@@ -588,6 +653,10 @@ impl Checker {
             let a = &mut self.ts.adts[i];
             for (n, sel, id) in &tr.methods {
                 if a.vt.contains_key(sel) {
+                    continue;
+                }
+                // 書かなければ、フィールドの順に比べる
+                if k < self.ts.prelude && tn == "Ord" {
                     continue;
                 }
                 if self.ts.fns[*id].decl.body.is_none() {
@@ -827,7 +896,7 @@ pub fn is_method(g: &Func) -> bool {
     g.params.first().is_some_and(|p| p.0 == "self")
 }
 /// フィールドに書ける範囲か。整数と、その配列と組だけ
-fn rangeable(t: &TyExpr) -> bool {
+pub fn rangeable(t: &TyExpr) -> bool {
     match &t.k {
         TyK::Ranged(..) => true,
         TyK::Arr(e, _) => rangeable(e),

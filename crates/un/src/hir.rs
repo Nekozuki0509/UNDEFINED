@@ -273,6 +273,8 @@ pub enum M {
     Ceil,
     Round,
     ToString,
+    /// 自分で書いた `cmp` を使うかもしれない、大小の比較
+    Order(Op),
     ToDigit,
     Code,
     Chars,
@@ -384,6 +386,11 @@ pub struct Program {
     pub steps: usize,
     /// `@file allow(panic)`。示せない所は、実行時に調べる
     pub allow_panic: bool,
+    /// `Ord` の `cmp` と、`Show` の `show` の番号。自分で書いた型が無ければ `None`
+    pub cmp: Option<usize>,
+    pub show: Option<usize>,
+    /// 呼び出しを書かなくても、比べたり表示したりする所から呼ばれる関数
+    pub implied: Vec<usize>,
     /// 人が書いた関数
     pub written: Vec<Written>,
     /// 値を捨てている文

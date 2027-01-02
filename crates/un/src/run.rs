@@ -198,63 +198,95 @@ fn lex_cmp<'a>(a: impl Iterator<Item = &'a Value>, mut b: impl Iterator<Item = &
     if b.next().is_some() { Ordering::Less } else { Ordering::Equal }
 }
 
+/// 値を文字列にする。`own` は、自分で書いた `show` があれば、その結果を返す
+fn write<E>(v: &Value, s: &mut String, own: &mut dyn FnMut(&Value) -> Result<Option<String>, E>) -> Result<(), E> {
+    use std::fmt::Write;
+    fn list<'a, E>(v: impl Iterator<Item = &'a Value>, s: &mut String, own: &mut dyn FnMut(&Value) -> Result<Option<String>, E>) -> Result<(), E> {
+        for (i, x) in v.enumerate() {
+            if i > 0 {
+                s.push_str(", ");
+            }
+            write(x, s, own)?;
+        }
+        Ok(())
+    }
+    macro_rules! put {
+        ($($x:tt)*) => {{ let _ = write!(s, $($x)*); }};
+    }
+    match v {
+        Value::Int(n) => put!("{n}"),
+        Value::F64(n) => put!("{n}"),
+        Value::Bool(n) => put!("{n}"),
+        Value::Char(n) => put!("{n}"),
+        Value::Str(n) => s.push_str(n),
+        Value::Arr(a) => {
+            s.push('[');
+            list(a.iter(), s, own)?;
+            s.push(']');
+        }
+        Value::Tup(a) => {
+            s.push('(');
+            list(a.iter(), s, own)?;
+            s.push(')');
+        }
+        Value::Map(m) => {
+            s.push('{');
+            for (n, (_, k, v)) in m.iter().enumerate() {
+                if n > 0 {
+                    s.push_str(", ");
+                }
+                write(k, s, own)?;
+                if !m.set {
+                    s.push_str(": ");
+                    write(v, s, own)?;
+                }
+            }
+            s.push('}');
+        }
+        Value::Fn(_) => s.push_str("fn"),
+        Value::Obj(c, a) => {
+            if let Shape::Case = c.shape {
+                return write(&a[0], s, own);
+            }
+            if let Some(t) = own(v)? {
+                s.push_str(&t);
+                return Ok(());
+            }
+            s.push_str(&c.name);
+            match &c.shape {
+                Shape::Case | Shape::Unit => {}
+                Shape::Tuple => {
+                    s.push('(');
+                    list(a[..a.len() - c.nums].iter(), s, own)?;
+                    s.push(')');
+                }
+                Shape::Named(ns) if ns.is_empty() => s.push_str(" {}"),
+                Shape::Named(ns) => {
+                    s.push_str(" { ");
+                    for (i, (n, x)) in ns.iter().zip(a.iter()).enumerate() {
+                        put!("{}{n}: ", if i > 0 { ", " } else { "" });
+                        write(x, s, own)?;
+                    }
+                    s.push_str(" }");
+                }
+            }
+        }
+        Value::None => s.push_str("None"),
+        Value::Some(x) => {
+            s.push_str("Some(");
+            write(x, s, own)?;
+            s.push(')');
+        }
+        Value::Range(a, b, _) => put!("{a}..{}", b.map_or(String::new(), |b| b.to_string())),
+        Value::Ref(_) | Value::Moved => s.push('?'),
+    }
+    Ok(())
+}
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let list = |f: &mut std::fmt::Formatter, v: &mut dyn Iterator<Item = &Value>| -> std::fmt::Result {
-            for (i, x) in v.enumerate() {
-                write!(f, "{}{x}", if i > 0 { ", " } else { "" })?;
-            }
-            Ok(())
-        };
-        match self {
-            Value::Int(n) => write!(f, "{n}"),
-            Value::F64(n) => write!(f, "{n}"),
-            Value::Bool(n) => write!(f, "{n}"),
-            Value::Char(n) => write!(f, "{n}"),
-            Value::Str(n) => write!(f, "{n}"),
-            Value::Arr(a) => {
-                write!(f, "[")?;
-                list(f, &mut a.iter())?;
-                write!(f, "]")
-            }
-            Value::Tup(a) => {
-                write!(f, "(")?;
-                list(f, &mut a.iter())?;
-                write!(f, ")")
-            }
-            Value::Map(m) => {
-                write!(f, "{{")?;
-                for (n, (_, k, v)) in m.iter().enumerate() {
-                    write!(f, "{}{k}", if n > 0 { ", " } else { "" })?;
-                    if !m.set {
-                        write!(f, ": {v}")?;
-                    }
-                }
-                write!(f, "}}")
-            }
-            Value::Fn(_) => write!(f, "fn"),
-            Value::Obj(c, a) => match &c.shape {
-                Shape::Case => write!(f, "{}", a[0]),
-                Shape::Unit => write!(f, "{}", c.name),
-                Shape::Tuple => {
-                    write!(f, "{}(", c.name)?;
-                    list(f, &mut a[..a.len() - c.nums].iter())?;
-                    write!(f, ")")
-                }
-                Shape::Named(ns) if ns.is_empty() => write!(f, "{} {{}}", c.name),
-                Shape::Named(ns) => {
-                    write!(f, "{} {{ ", c.name)?;
-                    for (i, (n, x)) in ns.iter().zip(a.iter()).enumerate() {
-                        write!(f, "{}{n}: {x}", if i > 0 { ", " } else { "" })?;
-                    }
-                    write!(f, " }}")
-                }
-            },
-            Value::None => write!(f, "None"),
-            Value::Some(x) => write!(f, "Some({x})"),
-            Value::Range(a, b, _) => write!(f, "{a}..{}", b.map_or(String::new(), |b| b.to_string())),
-            Value::Ref(_) | Value::Moved => write!(f, "?"),
-        }
+        let mut s = String::new();
+        let _ = write(self, &mut s, &mut |_| Ok::<_, ()>(None));
+        f.write_str(&s)
     }
 }
 
@@ -334,7 +366,7 @@ pub fn run<'a>(p: &'a Program, input: &'a str, out: &'a mut dyn Write, stack: us
             // 最初からあるエラーは、説明の文だけを見せる
             let text = match &e.v {
                 Value::Obj(c, v) if ["InputError", "ParseError"].contains(&c.name.trim()) => v[0].to_string(),
-                v => v.to_string(),
+                v => vm.text(v, Span::default()).unwrap_or_else(|_| v.to_string()),
             };
             let from = e.from.iter().map(|(v, s)| (format!("元のエラー: {v}"), *s)).collect();
             let note = |n: Option<Rc<String>>| n.map(|n| n.to_string());
@@ -422,9 +454,93 @@ impl Vm<'_> {
         }
         None
     }
+    /// 値の型に合わせて、メソッドを呼ぶ
+    fn virt(&mut self, sel: usize, mut a: Vec<Value>, span: Span) -> R {
+        let f = match self.follow(&a[0], span)? {
+            Value::Obj(c, v) => {
+                // 型の引数の数は、値の中から渡す
+                let (f, nums) = &self.p.vts[c.adt][&sel];
+                let nums: Vec<Value> = nums.iter().map(|i| v[v.len() - c.nums + i].clone()).collect();
+                a.extend(nums);
+                *f
+            }
+            Value::Moved => return moved(span),
+            v => unreachable!("メソッドを持たない値: {v:?}"),
+        };
+        self.call(f, a, span)
+    }
+    /// 文字列にする。自分で書いた `show` があれば呼ぶ
+    fn text(&mut self, v: &Value, span: Span) -> Result<String, Ctl> {
+        let Some(sel) = self.p.show else { return Ok(v.to_string()) };
+        let mut s = String::new();
+        write(v, &mut s, &mut |v| match v {
+            Value::Obj(c, _) if self.p.vts[c.adt].contains_key(&sel) => Ok(Some(self.virt(sel, vec![v.clone()], span)?.s().to_string())),
+            _ => Ok(None),
+        })?;
+        Ok(s)
+    }
+    /// 大小を比べる。自分で書いた `cmp` があれば呼ぶ
+    fn order(&mut self, a: &Value, c: &Value, span: Span) -> Result<Ordering, Ctl> {
+        use Value::*;
+        let Option::Some(sel) = self.p.cmp else { return Ok(a.cmp(c)) };
+        let (x, y): (Vec<&Value>, Vec<&Value>) = match (a, c) {
+            (Arr(x), Arr(y)) => (x.iter().collect(), y.iter().collect()),
+            (Tup(x), Tup(y)) => (x.iter().collect(), y.iter().collect()),
+            (Some(x), Some(y)) => return self.order(x, y, span),
+            (Obj(p, x), Obj(q, y)) => {
+                let (f, g) = (self.p.vts[p.adt].get(&sel), self.p.vts[q.adt].get(&sel));
+                if let (Option::Some(f), Option::Some(g)) = (f, g)
+                    && f.0 == g.0
+                {
+                    let r = self.virt(sel, vec![a.clone(), c.clone()], span)?;
+                    let Obj(r, _) = &r else { unreachable!() };
+                    return Ok(match r.name.trim() {
+                        "Less" => Ordering::Less,
+                        "Equal" => Ordering::Equal,
+                        _ => Ordering::Greater,
+                    });
+                }
+                if p.id != q.id {
+                    return Ok(p.id.cmp(&q.id));
+                }
+                (x.iter().collect(), y.iter().collect())
+            }
+            _ => return Ok(a.cmp(c)),
+        };
+        for (x, y) in x.iter().zip(&y) {
+            let o = self.order(x, y, span)?;
+            if o.is_ne() {
+                return Ok(o);
+            }
+        }
+        Ok(x.len().cmp(&y.len()))
+    }
+    /// 前から順に並べる。`cmp` のつじつまが合っていなくても、止まらない
+    fn sort<X: Clone>(&mut self, v: &mut [X], key: fn(&X) -> &Value, span: Span) -> Result<(), Ctl> {
+        if self.p.cmp.is_none() {
+            v.sort_by(|a, b| key(a).cmp(key(b)));
+            return Ok(());
+        }
+        if v.len() < 2 {
+            return Ok(());
+        }
+        let (l, r) = v.split_at_mut(v.len() / 2);
+        self.sort(l, key, span)?;
+        self.sort(r, key, span)?;
+        let (l, r) = (l.to_vec(), r.to_vec());
+        let (mut i, mut j) = (0, 0);
+        for x in v {
+            let left = j == r.len() || (i < l.len() && self.order(key(&l[i]), key(&r[j]), span)?.is_le());
+            *x = if left { l[i].clone() } else { r[j].clone() };
+            if left { i += 1 } else { j += 1 }
+        }
+        Ok(())
+    }
     fn call(&mut self, f: usize, args: Vec<Value>, span: Span) -> R {
         let fun = &self.p.funcs[f];
         if self.top.abs_diff(here()) > self.limit {
+            // `{p}` などから呼ばれたときは、呼んだ所がわからない
+            let span = if span == Span::default() { fun.span } else { span };
             return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None, via: vec![], why: None, from: vec![] })));
         }
         let old = std::mem::replace(&mut self.base, self.stack.len());
@@ -815,18 +931,7 @@ impl Vm<'_> {
                 for h in v {
                     a.push(self.eval(h)?);
                 }
-                let f = match self.follow(&a[0], *span)? {
-                    Value::Obj(c, v) => {
-                        // 型の引数の数は、値の中から渡す
-                        let (f, nums) = &self.p.vts[c.adt][sel];
-                        let nums: Vec<Value> = nums.iter().map(|i| v[v.len() - c.nums + i].clone()).collect();
-                        a.extend(nums);
-                        *f
-                    }
-                    Value::Moved => return moved(*span),
-                    v => unreachable!("メソッドを持たない値: {v:?}"),
-                };
-                self.call(f, a, *span)?
+                self.virt(*sel, a, *span)?
             }
             H::CallV(f, v, span) => {
                 let f = self.eval(f)?;
@@ -849,6 +954,12 @@ impl Vm<'_> {
                 let mut a = Vec::with_capacity(v.len());
                 for h in v {
                     a.push(self.sealed(h)?);
+                }
+                if let (M::Sort, true) = (m, self.p.cmp.is_some()) {
+                    let mut v: Vec<Value> = self.with(p, |x| x.a().iter().cloned().collect())?;
+                    self.sort(&mut v, |x| x, *span)?;
+                    self.with_mut(p, |x| *x = Value::arr(v))?;
+                    return Ok(Value::unit());
                 }
                 self.with_mut(p, |x| mut_method(*m, x, a, *span))??
             }
@@ -1104,7 +1215,7 @@ impl Vm<'_> {
                     self.bind(px, x);
                     v.push((self.inner(body)?, x.clone()));
                 }
-                v.sort_by(|a, b| a.0.cmp(&b.0));
+                self.sort(&mut v, |x| &x.0, Span::default())?;
                 self.with_mut(p, |x| *x = Value::arr(v.into_iter().map(|x| x.1)))?;
                 Value::unit()
             }
@@ -1155,7 +1266,8 @@ impl Vm<'_> {
             H::Fmt(v) => {
                 let mut s = String::new();
                 for h in v {
-                    s += &self.eval(h)?.to_string();
+                    let v = self.eval(h)?;
+                    s += &self.text(&v, Span::default())?;
                 }
                 Value::Str(Rc::new(s))
             }
@@ -1165,7 +1277,8 @@ impl Vm<'_> {
                     if i > 0 {
                         s.push(' ');
                     }
-                    s += &self.eval(h)?.to_string();
+                    let v = self.eval(h)?;
+                    s += &self.text(&v, Span::default())?;
                 }
                 s.push('\n');
                 // 出力先が閉じられていたら、黙って続ける
@@ -1345,7 +1458,7 @@ impl Vm<'_> {
         }))
     }
 
-    fn method(&self, m: M, mut a: Vec<Value>, span: Span) -> R {
+    fn method(&mut self, m: M, mut a: Vec<Value>, span: Span) -> R {
         let x = a.remove(0);
         Ok(match m {
             M::Abs => match x {
@@ -1359,17 +1472,31 @@ impl Vm<'_> {
             M::Min | M::Max => {
                 let want = if m == M::Min { Ordering::Less } else { Ordering::Greater };
                 if let Some(y) = a.pop() {
-                    return Ok(if y.cmp(&x) == want { y } else { x });
+                    return Ok(if self.order(&y, &x, span)? == want { y } else { x });
                 }
                 let mut it = x.a().iter();
-                let first = it.next().cloned();
-                Value::opt(first.map(|f| it.fold(f, |b, v| if v.cmp(&b) == want { v.clone() } else { b })))
+                let Some(mut best) = it.next().cloned() else { return Ok(Value::None) };
+                for v in it {
+                    if self.order(v, &best, span)? == want {
+                        best = v.clone();
+                    }
+                }
+                Value::opt(Some(best))
             }
             M::Sqrt => Value::F64(x.f64().sqrt()),
             M::Floor => Value::F64(x.f64().floor()),
             M::Ceil => Value::F64(x.f64().ceil()),
             M::Round => Value::F64(x.f64().round()),
-            M::ToString => Value::Str(Rc::new(x.to_string())),
+            M::ToString => Value::Str(Rc::new(self.text(&x, span)?)),
+            M::Order(op) => {
+                let o = self.order(&x, &a[0], span)?;
+                Value::Bool(match op {
+                    Op::Lt => o.is_lt(),
+                    Op::Le => o.is_le(),
+                    Op::Gt => o.is_gt(),
+                    _ => o.is_ge(),
+                })
+            }
             M::ToDigit | M::Code => {
                 let Value::Char(c) = x else { unreachable!() };
                 if m == M::Code { Value::Int(c as i128) } else { Value::opt(c.to_digit(10).map(|d| Value::Int(d as i128))) }
@@ -1419,7 +1546,10 @@ impl Vm<'_> {
                     None => return fail(span, "計算の途中で128ビットを超えました".into()),
                 },
             },
-            M::Join => Value::Str(Rc::new(x.a().iter().map(|v| v.to_string()).collect::<Vec<_>>().join(a[0].s()))),
+            M::Join => {
+                let v = x.a().iter().map(|v| self.text(v, span)).collect::<Result<Vec<_>, _>>()?;
+                Value::Str(Rc::new(v.join(a[0].s())))
+            }
             M::Rev => match x {
                 Value::Range(_, None, _) => return fail(span, "終わりの無い範囲は、逆向きに回せません".into()),
                 Value::Range(lo, hi, r) => Value::Range(lo, hi, !r),

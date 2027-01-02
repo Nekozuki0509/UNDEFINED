@@ -204,7 +204,8 @@ fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
     p.lambdas.iter().for_each(|l| literals(&l.body, &mut all));
     let all = pick_consts(all);
     let specs: Specs = p.funcs.iter().map(|_| RefCell::default()).collect();
-    specs[p.main].borrow_mut().pre = Some(vec![]);
+    // 誰が呼ぶかわからないので、引数については何も決めつけない
+    p.implied.iter().chain([&p.main]).for_each(|f| specs[*f].borrow_mut().pre = Some(vec![]));
     let values = spec::escaped(p);
     let invs = inv::Invs::new(p);
     let cx = |f: usize| Cx::new(p, f, &eff, &specs, &invs, &all, &values, skip);
@@ -264,7 +265,7 @@ fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
                 c.seen = seen[f].clone();
             }
             c.function(&[]);
-            if f != p.main {
+            if f != p.main && !p.implied.contains(&f) {
                 let mut new = std::mem::take(&mut c.wants);
                 let old = specs[f].borrow().req.clone();
                 new.retain(|r| !old.contains(r));

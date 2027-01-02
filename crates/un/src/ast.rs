@@ -103,7 +103,7 @@ pub enum E {
     Named(String, Box<Expr>),
     Spread(Box<Expr>),
     /// `Map["a": 1]`
-    MapLit(Vec<(Expr, Expr)>),
+    MapLit(String, Vec<(Expr, Expr)>),
     /// `u64::MAX`
     Path(String, String),
     Tup(Vec<Expr>),

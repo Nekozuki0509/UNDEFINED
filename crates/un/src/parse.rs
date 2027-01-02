@@ -1312,15 +1312,10 @@ impl Parser<'_> {
                     let b = self.block()?;
                     let e = if self.eat("else") {
                         if self.is("|") {
-                            // 失敗したら終わる。`loop { f() match { Ok(x) => .., Err(e) => { ..; break } } }` と同じ
                             let Some(p) = p else { return err_help(self.span(), "else |e| を使うときは、while f() |x| のように、うまくいったときの値も受けます", "失敗だけを受けるなら、loop の中で f() else |e| { .. } と書きます") };
-                            let (q, mut z) = (self.capture()?, self.block()?);
-                            let (at, none) = (b.span, Span::default());
-                            z.stmts.extend(z.last.take().map(|e| Stmt { span: e.span, k: S::Expr(*e) }));
-                            z.stmts.push(Stmt { k: S::Expr(Expr { k: E::Break(None, None), span: none }), span: none });
-                            let m = Expr { k: on_err(c, p, Expr { k: E::Block(b), span: at }, q, z), span: lo.to(self.prev()) };
-                            let all = Block { span: m.span, stmts: vec![Stmt { span: m.span, k: S::Expr(m) }], last: None };
-                            return Ok(Expr { k: E::Loop(all, label), span: lo.to(self.prev()) });
+                            let (q, z) = (self.capture()?, self.block()?);
+                            let (b, z) = (Expr { span: b.span, k: E::Block(b) }, Expr { span: z.span, k: E::Block(z) });
+                            return Ok(while_err(&c, p, b, q, z, label, lo.to(self.prev())));
                         }
                         let b = self.block()?;
                         let span = b.span;
@@ -1370,13 +1365,18 @@ impl Parser<'_> {
                         }
                         let ts = self.ty_args();
                         if self.eat("(") { E::Call(x, m, ts, self.args()?) } else { E::Path(x, m) }
-                    } else if self.is("[") && (x == "Vec" || x == "Deque" || x == "Set") {
+                    } else if self.is("[") && x != "Map" && x.starts_with(char::is_uppercase) {
                         self.bump();
-                        self.array(x)?
+                        let lo = self.prev();
+                        match self.array(x.clone())? {
+                            // `DIRS[0]` は定数の要素かもしれない。型かどうかは、後でわかる
+                            E::List(_, mut v) if v.len() == 1 && !x.contains(char::is_lowercase) => E::Index(Box::new(Expr { k: E::Var(x), span: lo }), Box::new(v.remove(0))),
+                            k => k,
+                        }
                     } else if self.is("{") && !self.no_pipe && is_type_name(&x) {
                         self.new_(None, x, vec![])?
                     } else if x == "Map" && self.eat("[") {
-                        E::MapLit(self.list("]", |p| {
+                        E::MapLit(x, self.list("]", |p| {
                             let k = p.expr()?;
                             p.want(":")?;
                             Ok((k, p.expr()?))
@@ -1477,7 +1477,7 @@ impl Parser<'_> {
                 let n = self.expr()?;
                 self.want("]")?;
                 // `[|i| i * 2; 5]` は、添字から要素を作る。`,` で並べたものは、関数の並び
-                if !matches!(name.as_str(), "" | "Vec" | "Deque") {
+                if name == "Set" {
                     return err(self.prev(), format!("{name} は、[値; 個数] の形では作れません"));
                 }
                 match e.k {
@@ -1487,6 +1487,17 @@ impl Parser<'_> {
                     }
                     _ => E::Fill(name, Box::new(e), Box::new(n)),
                 }
+            } else if !matches!(name.as_str(), "" | "Vec" | "Deque" | "Set") && self.eat(":") {
+                let mut v = vec![(e, self.expr()?)];
+                if !self.is("]") {
+                    self.want(",")?;
+                }
+                v.extend(self.list("]", |p| {
+                    let k = p.expr()?;
+                    p.want(":")?;
+                    Ok((k, p.expr()?))
+                })?);
+                E::MapLit(name, v)
             } else {
                 let mut v = vec![e];
                 if !self.is("]") {
@@ -1521,7 +1532,7 @@ impl Parser<'_> {
             let Some(p) = p else { return err_help(self.span(), "else |e| を使うときは、if f() |x| のように、うまくいったときの値も受けます", "失敗だけを受けるなら、f() else |e| { .. } と書きます") };
             let (q, b) = (self.capture()?, self.block()?);
             let (at, span) = (t.span, lo.to(self.prev()));
-            return Ok(Expr { k: on_err(c, p, Expr { k: E::Block(t), span: at }, q, b), span });
+            return Ok(Expr { k: on_err(&c, p, Expr { k: E::Block(t), span: at }, q, Expr { span: b.span, k: E::Block(b) }), span });
         } else if self.is("if") {
             let lo = self.span();
             self.bump();
@@ -1536,13 +1547,20 @@ impl Parser<'_> {
 }
 
 /// 失敗したかどうかで分ける。`match { Ok(p) => a, Err(q) => b }` と同じ
-fn on_err(e: Expr, p: Pat, a: Expr, q: Pat, b: Block) -> E {
+pub fn on_err(e: &Expr, p: Pat, a: Expr, q: Pat, b: Expr) -> E {
     let arm = |n: &str, p: Pat, body: Expr| {
         let span = p.span;
         Arm { pat: Some(Pat { k: P::Con(None, n.into(), PArgs::Tup(vec![p])), span }), guard: None, bind: None, body, span }
     };
-    let span = b.span;
-    E::Match(Box::new(e), vec![arm("Ok", p, a), arm("Err", q, Expr { k: E::Block(b), span })])
+    E::Match(Box::new(e.clone()), vec![arm("Ok", p, a), arm("Err", q, b)])
+}
+/// 失敗したら終わる繰り返し。`loop { f() match { Ok(x) => .., Err(e) => { ..; break } } }` と同じ
+pub fn while_err(c: &Expr, p: Pat, a: Expr, q: Pat, b: Expr, label: Option<String>, span: Span) -> Expr {
+    let none = Span::default();
+    let end = Stmt { k: S::Expr(Expr { k: E::Break(None, None), span: none }), span: none };
+    let z = Expr { span: b.span, k: E::Block(Block { span: b.span, stmts: vec![Stmt { span: b.span, k: S::Expr(b) }, end], last: None }) };
+    let m = Expr { k: on_err(c, p, a, q, z), span };
+    Expr { k: E::Loop(Block { span, stmts: vec![Stmt { span, k: S::Expr(m) }], last: None }, label), span }
 }
 
 /// `}` で終わるので、文の後の `;` を省けるもの
