@@ -90,18 +90,40 @@ impl<'a> Cx<'a> {
                 let m = self.mods_of(h, &[&**a]);
                 let (mut ok, mut bad) = (st.clone(), st.clone());
                 let look = self.report && self.marks.is_some();
+                // 引数の中は else で受けないので、外と同じように調べる
+                let out = self.seal.unwrap_or(self.report);
+                let seal = self.seal.replace(out);
                 let (old, sites) = (std::mem::replace(&mut self.report, look), look.then(|| std::mem::take(&mut self.sites)));
                 let v = self.eval(&mut ok, a);
                 self.report = old;
+                self.seal = seal;
                 if let Some(sites) = sites {
                     // 中に失敗する所が1つも無ければ、else は要らない
                     let now = std::mem::replace(&mut self.sites, sites);
-                    let fine = now.values().all(|s| s.ok) && !reads(a);
+                    let fine = now.values().all(|s| s.ok) && !reads(a) && !throws(self.p, a);
                     self.mark(st, Mark::Else(*span), if fine { &F::True } else { &F::False });
                 }
                 self.havoc(&mut bad, &m);
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
+            }
+            H::Pass(a) => self.eval(st, a),
+            H::Fail(a, _) => {
+                self.eval(st, a);
+                st.dead = true;
+                UNKNOWN
+            }
+            H::OrErr(a, ..) => self.eval(st, a),
+            H::Arg(a) => self.sealed(|c| c.eval(st, a)),
+            H::Sift(a, arms, errs, _) => {
+                let ((ok, v), (bad, e)) = self.caught(st, a, errs);
+                let mut ends = vec![(ok, v)];
+                self.arms(bad, e, arms, &mut ends);
+                self.merge(st, ends)
+            }
+            H::Catch(a, c) => {
+                let v = self.result(st, a, c);
+                self.merge(st, v)
             }
             H::Tup(v) => V::Tup(Rc::new(v.iter().map(|h| self.eval(st, h)).collect())),
             H::Call(_, v, _) | H::Virt(_, v, _) | H::CallV(_, v, _) => {
@@ -128,7 +150,7 @@ impl<'a> Cx<'a> {
                 V::Range(a, z, false)
             }
             H::MutMethod(m, p, v, span) => {
-                let a: Vec<V> = v.iter().map(|h| self.eval(st, h)).collect();
+                let a: Vec<V> = v.iter().map(|h| self.sealed(|c| c.eval(st, h))).collect();
                 let id = v.first().and_then(|h| key_id(h, &a[0]));
                 let mut out = unit_v();
                 self.write(st, p, &mut |c, st, x| {
@@ -202,20 +224,17 @@ impl<'a> Cx<'a> {
                 self.merge(st, vec![(a, v), (z, w)])
             }
             H::Match(s, arms, _) => {
-                let v = self.eval(st, s);
-                let (mut rest, mut ends) = (st.clone(), vec![]);
-                for (p, g, h) in arms {
-                    let mut a = rest.clone();
-                    let mut f = p.as_ref().map_or(F::True, |p| self.pat(&mut a, p, v.clone()));
-                    a.assume(f.clone());
-                    if let Some(g) = g {
-                        let g = self.cond(&mut a, g);
-                        a.assume(g.clone());
-                        f = F::and(vec![f, g]);
+                // うまくいったときと失敗したときは、別々に調べる。まとめると、値の条件が消えてしまう
+                let heads = match &**s {
+                    H::Catch(a, c) => self.result(st, a, c),
+                    s => {
+                        let v = self.eval(st, s);
+                        vec![(st.clone(), v)]
                     }
-                    rest.assume(f.not());
-                    let x = self.eval(&mut a, h);
-                    ends.push((a, x));
+                };
+                let mut ends = vec![];
+                for (rest, v) in heads {
+                    self.arms(rest, v, arms, &mut ends);
                 }
                 self.merge(st, ends)
             }
@@ -492,7 +511,8 @@ impl<'a> Cx<'a> {
                 unit_v()
             }
             H::Method(m, v, span) => {
-                let a: Vec<V> = v.iter().map(|h| self.eval(st, h)).collect();
+                let inside = !matches!(m, M::Slice | M::Cat);
+                let a: Vec<V> = v.iter().enumerate().map(|(i, h)| if i > 0 && inside { self.sealed(|c| c.eval(st, h)) } else { self.eval(st, h) }).collect();
                 if let (M::Contains | M::Get, V::Map(..)) = (m, &a[0]) {
                     let at = match &v[0] {
                         H::Read(p @ Place { root: Root::Slot(i, _), proj }) if lead(p).1 == proj.len() && !matches!(st.env.get(i), Some(V::Leak(_))) => Some((*i, lead(p).0)),
@@ -957,6 +977,48 @@ impl<'a> Cx<'a> {
             }
         }
     }
+    /// うまくいった場合と、エラーになった場合
+    fn caught(&mut self, st: &St, a: &'a H, errs: &Errs) -> ((St, V), (St, V)) {
+        let m = self.mods_of(a, &[a]);
+        let (mut ok, mut bad) = (st.clone(), st.clone());
+        let v = self.eval(&mut ok, a);
+        self.havoc(&mut bad, &m);
+        let e = self.fresh(&self.p.tys[errs.ty]);
+        ((ok, v), (bad, e))
+    }
+    /// 上の2つを、`Result` の値にしたもの
+    fn result(&mut self, st: &St, a: &'a H, c: &Catch) -> Vec<(St, V)> {
+        let ((ok, v), (bad, e)) = self.caught(st, a, &c.errs);
+        let id = |k: usize| self.p.objs[k].as_ref().map(|o| o.0.id);
+        vec![(ok, V::Obj(id(c.ok), Rc::new(vec![v]))), (bad, V::Obj(id(c.err), Rc::new(vec![e])))]
+    }
+    /// 腕を順に調べて、それぞれの終わりを `ends` に足す
+    fn arms(&mut self, mut rest: St, v: V, arms: &'a [(Option<PatH>, Option<H>, H)], ends: &mut Vec<(St, V)>) {
+        for (p, g, h) in arms {
+            let mut a = rest.clone();
+            let mut f = p.as_ref().map_or(F::True, |p| self.pat(&mut a, p, v.clone()));
+            a.assume(f.clone());
+            if f == F::False {
+                continue;
+            }
+            if let Some(g) = g {
+                let g = self.cond(&mut a, g);
+                a.assume(g.clone());
+                f = F::and(vec![f, g]);
+            }
+            rest.assume(f.not());
+            let x = self.eval(&mut a, h);
+            ends.push((a, x));
+        }
+    }
+    /// 外側の `else` では受けない所
+    fn sealed<X>(&mut self, f: impl FnOnce(&mut Self) -> X) -> X {
+        let old = (self.report, self.seal.take());
+        self.report = old.1.unwrap_or(old.0);
+        let v = f(self);
+        (self.report, self.seal) = old;
+        v
+    }
     fn is_a(&mut self, v: &V, ids: &[usize]) -> F {
         match v {
             V::Obj(Some(c), _) => return if ids.contains(c) { F::True } else { F::False },
@@ -1327,11 +1389,8 @@ impl<'a> Cx<'a> {
             (M::Split, _) => V::Arr(Lin::atom(self.at.free(Some(1), Some(1 << 62))), Rc::new(Sh::Any(Ty::String))),
             (M::StartsWith | M::Contains, _) => V::Bool(self.flag()),
             (M::Parse, _) => match a[0] {
-                V::Int(ref t) if t.constant().is_some_and(|t| t >= 0) => {
-                    let x = self.ranged(t.c as usize);
-                    V::Opt(self.flag(), Rc::new(V::Int(x)))
-                }
-                _ => V::Opt(self.flag(), Rc::new(V::Any(Ty::F64))),
+                V::Int(ref t) if t.constant().is_some_and(|t| t >= 0) => V::Int(self.ranged(t.c as usize)),
+                _ => V::Any(Ty::F64),
             },
             (M::Find, V::Arr(n, _)) => {
                 let (i, f) = (self.fresh_len(), self.flag());
@@ -1520,6 +1579,17 @@ fn blur_sh(s: &Sh, t: &Ty) -> Sh {
         (Sh::Tup(v), Ty::Tup(t)) => Sh::Tup(v.iter().zip(t).map(|(s, t)| blur_sh(s, t)).collect()),
         (_, t) => Sh::Any(t.clone()),
     }
+}
+/// `else` が受けるエラーが、中で起きることがあるか
+fn throws(p: &Program, h: &H) -> bool {
+    let mut hit = match h {
+        H::Pass(_) => return false,
+        H::OrErr(..) | H::Method(M::Parse, ..) => true,
+        H::Call(k, ..) => p.funcs[p.calls[*k].0].fails,
+        _ => false,
+    };
+    h.kids(&mut |h| hit = hit || throws(p, h));
+    hit
 }
 /// 入力を読むか。入力は、いつでも合わないことがある
 fn reads(h: &H) -> bool {

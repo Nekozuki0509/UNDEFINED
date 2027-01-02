@@ -1,5 +1,5 @@
 fn main() {
-    read { h: usize<1..=1000>, w: usize<1..=1000>, c: [[char; w]; h], sy: usize<0..h>, sx: usize<0..w> };
+    read { h: usize<1..=1000>, w: usize<1..=1000>, c: [[char; w]; h], sy: usize<0..h>, sx: usize<0..w> }?;
     let mut dist = [[-1i64; w]; h];
     let mut q = Vec::new<(usize, usize)>();
     q.push((sy, sx));

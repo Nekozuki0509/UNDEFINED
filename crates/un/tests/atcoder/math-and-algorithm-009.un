@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, s: usize, a: [usize; n] };
+    read { n: usize, s: usize, a: [usize; n] }?;
     let mut v = [false; s + 1];
     v[0] = true;
     for a |x| {

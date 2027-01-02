@@ -20,6 +20,7 @@ impl Checker {
         let caps = std::mem::take(&mut self.caps);
         let loops = std::mem::take(&mut self.loops);
         let can_return = std::mem::replace(&mut self.can_return, true);
+        let closed = std::mem::replace(&mut self.closed, true);
         let ret = std::mem::replace(&mut self.ret, wr.clone());
         let uninit = self.uninit.clone();
         let (params, h) = self.scoped(|c| {
@@ -38,6 +39,7 @@ impl Checker {
         let used = std::mem::replace(&mut self.caps, caps);
         (self.loops, self.can_return, self.ret, self.uninit) = (loops, can_return, ret, uninit);
         self.outer = outer;
+        self.closed = closed;
         // 入れ子のクロージャが使った、さらに外の変数
         self.caps.extend(used.iter().filter(|i| **i < outer));
         self.ins.lambdas.push(Lambda { caps: used.into_iter().collect(), nums: self.rts.iter().copied().filter(|i| *i < start).collect(), params, slots: self.vars.len(), body: h });
@@ -49,6 +51,11 @@ impl Checker {
     pub fn fn_value(&mut self, id: usize, span: Span) -> Res<R> {
         let targs = self.fn_args(id, vec![], &[], span)?;
         let (ps, r) = self.sig_of(id, &targs);
+        let fails = self.fails_of(id);
+        if !fails.is_empty() {
+            let n = self.ts.fns[id].decl.name.clone();
+            return err_help(span, format!("{n} は失敗するかもしれないので、まだ値にできません"), format!("|x| {n}(x) else {{ .. }} のように、中で受けます"));
+        }
         Ok(val(H::FnVal(self.call_id(id, targs, span)), Ty::Fn(Rc::new(ps), rc(r))))
     }
     /// 変数やフィールドに入っている関数を呼ぶ。

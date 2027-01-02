@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<2..=500000>, a: [u64; n] };
+    read { n: usize<2..=500000>, a: [u64; n] }?;
     let mut dp = Vec[0, a[0], a[1]];
     for &a[2..] |x| {
         let k = dp.len;

@@ -1,5 +1,5 @@
 fn main() {
-    read { s: [char] };
+    read { s: [char] }?;
     let mut an = 0u64;
     for s.rev() |c| {
         let d = c.to_digit() else { return };

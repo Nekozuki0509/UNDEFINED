@@ -157,7 +157,7 @@ impl Parser<'_> {
                     }
                     f.funcs.push(g);
                 }
-            } else if self.is("struct") || self.is("enum") {
+            } else if self.is("struct") || self.is("enum") || (self.is("error") && matches!(self.peek2(), T::Id(_))) {
                 let t = self.type_decl(attrs)?;
                 f.items.push((t.name.clone(), t.span, lo.to(self.prev())));
                 f.types.push(t);
@@ -272,11 +272,14 @@ impl Parser<'_> {
         Ok(Const { name, span, ty, val, attrs })
     }
     fn type_decl(&mut self, attrs: Attrs) -> Res<TypeDecl> {
-        let is_enum = self.is("enum");
+        let (is_enum, is_error) = (self.is("enum"), self.is("error"));
         self.bump();
         let name = self.name()?;
         let span = self.prev();
         let tps = self.tparams()?;
+        if is_error && !tps.is_empty() {
+            return err(span, "error に型の引数は付けられません");
+        }
         let parent = if !is_enum && self.eat(":") { Some(self.ty1()?) } else { None };
         let mut has = vec![];
         if self.eat("has") {
@@ -286,7 +289,7 @@ impl Parser<'_> {
             }
         }
         let m = self.members(if is_enum { Kind::Enum } else { Kind::Struct })?;
-        Ok(TypeDecl { name, span, is_enum, attrs, tps, parent, has, fields: m.fields, variants: m.variants, consts: m.consts, funcs: m.funcs })
+        Ok(TypeDecl { name, span, is_enum, is_error, attrs, tps, parent, has, fields: m.fields, variants: m.variants, consts: m.consts, funcs: m.funcs })
     }
     /// `<T has Ord, const n: usize>`。無ければ空
     fn tparams(&mut self) -> Res<Vec<TParam>> {
@@ -637,7 +640,15 @@ impl Parser<'_> {
                 p.want(":")?;
                 Ok((n, m, s, p.read_ty()?))
             })?;
-            let b = if self.eat("else") { Some(self.block()?) } else { None };
+            let b = if self.eat("?") {
+                OnFail::Pass(self.prev())
+            } else if !self.eat("else") {
+                OnFail::Nothing
+            } else if self.is("|") {
+                OnFail::Bind(self.capture()?, self.block()?)
+            } else {
+                OnFail::Else(self.block()?)
+            };
             self.want(";")?;
             return Ok(S::Read(v, b));
         }
@@ -739,6 +750,9 @@ impl Parser<'_> {
         }
         let t = self.ty1()?;
         if let TyK::Name(n, _) = &t.k {
+            if self.is("(") && (n == "Ok" || n == "Err") {
+                return Ok(P::Con(None, n.clone(), self.pat_args()?));
+            }
             if self.is("(") {
                 return err_help(t.span, format!("{n} が enum のどの値かわかりません"), format!(".{n}(..) か、型の名前::{n}(..) と書きます"));
             }
@@ -820,9 +834,33 @@ impl Parser<'_> {
         loop {
             if self.is("match") {
                 e = self.match_(e)?;
-            } else if self.is("else") && !matches!(e.k, E::If(..) | E::Cond(..)) && !matches!(self.peek2(), T::P("=>" | "|")) {
+            } else if self.is("else") && !matches!(e.k, E::If(..) | E::Cond(..)) && !matches!(self.peek2(), T::P("=>")) {
                 // `else =>` と `else |x| =>` は、次の腕の始まり
+                let save = self.i;
                 self.bump();
+                if self.is("|") {
+                    let p = self.capture()?;
+                    if self.is("=>") {
+                        self.i = save;
+                        return Ok(e);
+                    }
+                    let body = self.braced()?;
+                    let (at, span) = (body.span, e.span.to(body.span));
+                    e = Expr { k: E::ElseMatch(Box::new(e), vec![Arm { pat: None, guard: None, bind: Some(p), body, span: at }]), span };
+                    continue;
+                }
+                if self.eat("match") {
+                    self.want("{")?;
+                    let arms = self.match_arms()?;
+                    let span = e.span.to(self.prev());
+                    e = Expr { k: E::ElseMatch(Box::new(e), arms), span };
+                    // 残りを伝える ?
+                    if self.eat("?") {
+                        let span = e.span.to(self.prev());
+                        e = Expr { k: E::Try(Box::new(e)), span };
+                    }
+                    continue;
+                }
                 let b = self.block()?;
                 let span = e.span.to(b.span);
                 e = Expr { k: E::Else(Box::new(e), b), span };
@@ -835,6 +873,17 @@ impl Parser<'_> {
     fn match_(&mut self, subj: Expr) -> Res<Expr> {
         self.want("match")?;
         self.want("{")?;
+        let arms = self.match_arms()?;
+        let span = subj.span.to(self.prev());
+        Ok(Expr { k: E::Match(Box::new(subj), arms), span })
+    }
+    /// 中身を持つ `{ .. }` を、式として読む
+    fn braced(&mut self) -> Res<Expr> {
+        let b = self.block()?;
+        let span = b.span;
+        Ok(Expr { k: E::Block(b), span })
+    }
+    fn match_arms(&mut self) -> Res<Vec<Arm>> {
         let arms = self.arms(|p| {
             let lo = p.span();
             if p.eat("else") {
@@ -848,9 +897,7 @@ impl Parser<'_> {
             let guard = if p.eat("if") { Some(p.expr()?) } else { None };
             Ok((Some(pat), guard, None, lo))
         })?;
-        let arms = arms.into_iter().map(|((pat, guard, bind, lo), body)| Arm { pat, guard, bind, span: lo.to(body.span), body }).collect();
-        let span = subj.span.to(self.prev());
-        Ok(Expr { k: E::Match(Box::new(subj), arms), span })
+        Ok(arms.into_iter().map(|((pat, guard, bind, lo), body)| Arm { pat, guard, bind, span: lo.to(body.span), body }).collect())
     }
     /// `頭 => 式,` の並び。`{ .. }` で終わる腕は `,` を省ける
     fn arms<H>(&mut self, mut head: impl FnMut(&mut Self) -> Res<H>) -> Res<Vec<(H, Expr)>> {
@@ -1008,6 +1055,8 @@ impl Parser<'_> {
                 // `(self.f)(x)`、`make(3)(4)`
                 self.bump();
                 E::CallV(Box::new(e), self.list(")", Self::expr)?)
+            } else if self.eat("?") {
+                E::Try(Box::new(e))
             } else {
                 return Ok(e);
             };
@@ -1148,6 +1197,7 @@ impl Parser<'_> {
                 }
                 "loop" => E::Loop(self.block()?, label),
                 "return" => E::Return(self.value()?),
+                "fail" if matches!(self.peek(), T::Id(_)) => E::Fail(Box::new(self.expr()?)),
                 "unreachable" => {
                     self.want("(")?;
                     self.want(")")?;
@@ -1197,7 +1247,9 @@ impl Parser<'_> {
                             }
                         }
                         let ts = self.ty_args();
-                        if self.eat("(") { E::Call(String::new(), x, ts, self.args()?) } else { E::Var(x) }
+                        if (x == "Ok" || x == "Err") && self.eat("(") {
+                            E::Dot(x, self.list(")", Self::expr)?)
+                        } else if self.eat("(") { E::Call(String::new(), x, ts, self.args()?) } else { E::Var(x) }
                     }
                 }
             },
@@ -1309,7 +1361,10 @@ impl Parser<'_> {
         let e = if !self.eat("else") {
             None
         } else if self.is("|") {
-            return err(self.span(), "else |e| は、エラーを扱う段階4で使えるようになります");
+            let Some(p) = p else { return err_help(self.span(), "else |e| を使うときは、if f() |x| のように、うまくいったときの値も受けます", "失敗だけを受けるなら、f() else |e| { .. } と書きます") };
+            let (q, b) = (self.capture()?, self.block()?);
+            let (at, span) = (t.span, lo.to(self.prev()));
+            return Ok(Expr { k: on_err(c, p, Expr { k: E::Block(t), span: at }, q, b), span });
         } else if self.is("if") {
             let lo = self.span();
             self.bump();
@@ -1323,11 +1378,21 @@ impl Parser<'_> {
     }
 }
 
+/// 失敗したかどうかで分ける。`match { Ok(p) => a, Err(q) => b }` と同じ
+fn on_err(e: Expr, p: Pat, a: Expr, q: Pat, b: Block) -> E {
+    let arm = |n: &str, p: Pat, body: Expr| {
+        let span = p.span;
+        Arm { pat: Some(Pat { k: P::Con(None, n.into(), PArgs::Tup(vec![p])), span }), guard: None, bind: None, body, span }
+    };
+    let span = b.span;
+    E::Match(Box::new(e), vec![arm("Ok", p, a), arm("Err", q, Expr { k: E::Block(b), span })])
+}
+
 /// `}` で終わるので、文の後の `;` を省けるもの
 fn ends_with_block(e: &Expr) -> bool {
     matches!(
         e.k,
-        E::If(..) | E::Cond(..) | E::Match(..) | E::While(..) | E::For(..) | E::Loop(..) | E::Block(_) | E::Else(..)
+        E::If(..) | E::Cond(..) | E::Match(..) | E::While(..) | E::For(..) | E::Loop(..) | E::Block(_) | E::Else(..) | E::ElseMatch(..)
     )
 }
 

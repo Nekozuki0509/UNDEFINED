@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=200000>, m: usize<0..=200000>, e: [(usize<0..n>, usize<0..n>); m] };
+    read { n: usize<1..=200000>, m: usize<0..=200000>, e: [(usize<0..n>, usize<0..n>); m] }?;
     let mut g = [Vec::new<usize>(); n];
     let mut deg = [0usize; n];
     for e |(a, b)| { g[a].push(b); deg[b] += 1; }

@@ -46,6 +46,18 @@ pub enum H {
     /// 中で失敗したら、代わりを使う
     /// 最後は `else { .. }` の位置。コンパイラが作ったものなら空
     Else(Box<H>, Box<H>, Span),
+    /// 中で起きたエラーを、この関数の外へ伝える (`?`)
+    Pass(Box<H>),
+    /// エラーの値を作って、この関数を抜ける (`fail`)
+    Fail(Box<H>, Span),
+    /// 中で失敗したら、`message` を持つエラーにする。番号は `Program::objs`
+    OrErr(Box<H>, usize, Span),
+    /// エラーが起きたら、腕で受ける。どの腕にも合わなければ、そのまま外へ
+    Sift(Box<H>, Vec<(Option<PatH>, Option<H>, H)>, Errs, Span),
+    /// 関数に渡すもの。ここで計算が失敗しても、呼び出しに付けた `else` では受けない
+    Arg(Box<H>),
+    /// うまくいけば `Ok`、エラーが起きれば `Err` の値にする
+    Catch(Box<H>, Catch),
     /// 人が書いた条件。いつも同じ結果になるなら警告する
     Cond(Box<H>, Span),
     Tup(Vec<H>),
@@ -103,6 +115,22 @@ pub enum H {
     Assert(Box<H>, Span),
     /// 変数の番号、型、読み方
     ReadVar(usize, ReadTy, Span),
+}
+
+#[derive(Debug)]
+pub struct Catch {
+    /// `Ok` と `Err` の作り方
+    pub ok: usize,
+    pub err: usize,
+    pub errs: Errs,
+}
+/// 受けるエラー
+#[derive(Debug)]
+pub struct Errs {
+    /// エラーの種類が2つ以上なら、種類ごとの、値の番号と union の包み
+    pub cases: Vec<(usize, usize)>,
+    /// 全体の型
+    pub ty: TyId,
 }
 
 /// 変数から始まる場所。`a[i].0` なら `a` に `[i]` と `.0` が続く。
@@ -252,6 +280,8 @@ pub struct FuncH {
     /// 人が書いた変数の、宣言した位置と、`mut` かどうか
     pub at: Vec<Option<(Span, bool)>>,
     pub ret: Ty,
+    /// エラーで抜けることがあるか
+    pub fails: bool,
     /// 本体の初めにある、引数の条件を調べる所の数
     pub pre: usize,
 }
@@ -299,6 +329,8 @@ pub struct Program {
     /// `Nums` は、型の引数として渡す数の入った変数
     pub calls: Vec<(usize, Nums)>,
     pub objs: Vec<Option<(Rc<Con>, Nums)>>,
+    /// `TyId` から、型そのもの
+    pub tys: Vec<Ty>,
     pub lambdas: Vec<Lambda>,
     /// 型ごとの、メソッドの番号から関数の番号。`Nums` は、値の中に持っている数のうちどれを渡すか
     pub vts: Vec<HashMap<usize, (usize, Nums)>>,
@@ -311,6 +343,8 @@ pub struct Program {
     pub written: Vec<Written>,
     /// 値を捨てている文
     pub dropped: Vec<Span>,
+    /// 失敗しないのに付いている `?`
+    pub tries: Vec<Span>,
     pub sups: Vec<Suppress>,
     pub items: Vec<Item>,
     /// `@file allow(panic)` の位置
@@ -343,7 +377,7 @@ impl H {
                 f(z);
             }
             H::BitNot(a, _) | H::Not(a) | H::Neg(a) | H::Fit(a, ..) | H::Reinterpret(a, ..) | H::ToF(a) | H::ToInt(a, _) | H::Some(a) => f(a),
-            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) => f(a),
+            H::Unwrap(a, _) | H::Case(a, ..) | H::Down(a, ..) | H::Bind(_, a) | H::Is(a, _) | H::Break(_, a) | H::Return(a) | H::Assert(a, _) | H::Cond(a, _) | H::Pass(a) | H::Fail(a, _) | H::OrErr(a, ..) | H::Catch(a, _) | H::Arg(a) => f(a),
             H::InRange(a, l, h, ..) => [a, l, h].into_iter().for_each(|h| f(h)),
             H::HasLen(a, v, _) | H::CallV(a, v, _) => {
                 f(a);
@@ -376,7 +410,7 @@ impl H {
                 p.kids(f);
             }
             H::If(a, t, e) | H::While(a, t, e, _) | H::IfBind(a, _, _, t, e) | H::WhileBind(a, _, _, t, e, _) => [a, t, e].into_iter().for_each(|h| f(h)),
-            H::Match(s, arms, _) => {
+            H::Match(s, arms, _) | H::Sift(s, arms, ..) => {
                 f(s);
                 for (_, g, h) in arms {
                     g.iter().for_each(&mut *f);
@@ -395,7 +429,7 @@ impl H {
         match self {
             H::Hof(_, _, p, ..) | H::SortKey(_, p, _) | H::Bind(p, _) | H::Is(_, p) | H::IfBind(_, _, p, ..) | H::WhileBind(_, _, p, ..) | H::For(_, p, ..) => vec![p],
             H::Fold(_, _, p, q, ..) => vec![p, q],
-            H::Match(_, arms, _) => arms.iter().filter_map(|a| a.0.as_ref()).collect(),
+            H::Match(_, arms, _) | H::Sift(_, arms, ..) => arms.iter().filter_map(|a| a.0.as_ref()).collect(),
             _ => vec![],
         }
     }

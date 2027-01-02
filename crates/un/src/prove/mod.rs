@@ -361,6 +361,8 @@ struct Cx<'a> {
     live: bool,
     /// 引数について、どの呼び出しでも成り立つことを使わないか
     alone: bool,
+    /// `else` で受ける式の中なら、その外での `report`
+    seal: Option<bool>,
     /// 書いていないことにする `assert`
     skip: &'a HashSet<Span>,
     /// 警告のために調べているなら、その結果
@@ -412,6 +414,7 @@ impl<'a> Cx<'a> {
             report: false,
             live: true,
             alone: false,
+            seal: None,
             skip,
             marks: None,
             inside: 0,

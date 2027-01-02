@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, t: usize, p: [(i64<-1000000000..=1000000000>, i64<-1000000000..=1000000000>); n] };
+    read { n: usize, t: usize, p: [(i64<-1000000000..=1000000000>, i64<-1000000000..=1000000000>); n] }?;
     let mut an = i64::MAX;
     for &p |(lx, _)| { for &p |(rx, _)| { for &p |(_, ly)| { for &p |(_, ry)| {
         if count(&p, lx, rx, ly, ry) >= t { an = min(an, (rx - lx) * (ry - ly)); }

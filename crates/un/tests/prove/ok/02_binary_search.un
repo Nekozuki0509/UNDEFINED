@@ -8,7 +8,7 @@ fn lower(a: &[u64], x: u64) -> usize {
     l
 }
 fn main() {
-    read { n: usize<1..=200000>, a: [u64<0..=1000000000>; n], x: u64<0..=1000000000> };
+    read { n: usize<1..=200000>, a: [u64<0..=1000000000>; n], x: u64<0..=1000000000> }?;
     let i = lower(&a, x);
     if i < n { print(a[i]); }
 }

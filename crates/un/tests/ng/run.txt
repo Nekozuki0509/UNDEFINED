@@ -10,7 +10,7 @@ let a: [[u8; 2]; 2] = [[1, 2], [3]];  //! 長さ 2 の配列のはずですが�
 let mut a = [1, 2]; a = [1];  //! 長さ 2 の配列のはずですが、1 個
 let mut a = Vec[1, 2]; let r = &mut a[1]; a.clear(); print(r);  //! 長さは 0、添字は 1
 assert 1 + 1 == 3;  //! assert が成り立ちません
-read { n: u8 };  //! 入力が足りません
+read { n: u8 }?;  //! 入力が足りません
 let x = i128::MAX; print(x * 2);  //! 128ビットを超えました
 let v = Vec[1]; for v |x| { } print(v);  //! もう別の所へ移動しています
 let o = Some(Vec[1]); if o |v| { } print(o);  //! もう別の所へ移動しています
@@ -32,3 +32,5 @@ struct M<const n: usize> { d: [u8; n] } fn main() { let m = M<2> { d: [1, 2, 3] 
 let mut m = Map["a": 1]; m["b"] = 2;  //! キー b がありません
 let mut m = Map["a": 1]; m["b"] += 2;  //! キー b がありません
 fn f(a: String, b: String = a) { } fn main() { f("x"); }  //! もう別の所へ移動しています
+error A { n: u8 } fn f() -> u8 { fail A { n: 3 } } fn main() { f()?; }  //! main が失敗しました: A { n: 3 }
+"x".parse<u8>()?;  //! main が失敗しました: "x" を u8 として読めません

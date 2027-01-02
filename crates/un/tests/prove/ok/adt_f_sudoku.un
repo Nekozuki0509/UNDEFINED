@@ -1,5 +1,5 @@
 fn main() {
-    read { a: [[u8<1..=9>; 9]; 9] };
+    read { a: [[u8<1..=9>; 9]; 9] }?;
     let mut column = [Vec::new<u8>(); 9];
     let mut row = [Vec::new<u8>(); 9];
     let mut nine = [[Vec::new<u8>(); 3]; 3];
