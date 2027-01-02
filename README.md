@@ -51,7 +51,7 @@ cargo test --release
 
 `main` から `?` や `fail` で抜けると、エラーを表示して終わります。自分で書いた所だけなので、上には数えていません。
 
-**警告 (13種類)**
+**警告 (18種類)**
 
 | 名前 | 出るとき |
 |---|---|
@@ -62,7 +62,7 @@ cargo test --release
 | `always` | 条件が、いつも真か、いつも偽 |
 | `dead_code` | `return` や `break` の後など、来ない文 |
 | `endless` | 必ず自分を呼び続ける関数 |
-| `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` |
+| `needless` | 要らない `else` / 要らない `assert` / 要らない `?` / 要らない `allow(panic)` / 要らない `@suppress` / 効き目の無い `@file critical` `@file minor`、`@try` とその腕、`@with` |
 
 関数だけを見ると要りそうでも、今の呼び出し方なら要らない条件・`else`・`assert` にも、「今の呼び出し方では」と付けて知らせます。
 その関数が `pub` か `sub` なら、外から別の呼び方をされるかもしれないので、「弱い警告」にします。trait などに合わせた使わない引数も、同じ分け方です。
