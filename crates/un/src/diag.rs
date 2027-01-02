@@ -20,16 +20,18 @@ pub struct Error {
     pub help: Option<String>,
     /// エラーが通ってきた `?` の位置。起きた所に近いものが先
     pub via: Vec<Span>,
+    /// 失敗の元になった所と、その前に付ける説明
+    pub why: Option<(String, Span)>,
 }
 
 pub type Res<T> = Result<T, Box<Error>>;
 
 pub fn err<T>(span: Span, msg: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: None, via: vec![], why: None }))
 }
 
 pub fn err_help<T>(span: Span, msg: impl Into<String>, help: impl Into<String>) -> Res<T> {
-    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![] }))
+    Err(Box::new(Error { span, msg: msg.into(), help: Some(help.into()), via: vec![], why: None }))
 }
 
 /// 通ってきた所を並べる数の上限
@@ -54,6 +56,14 @@ impl Error {
         );
         if let Some(h) = &self.help {
             out += &format!("\n{pad} = {h}");
+        }
+        if let Some((text, s)) = &self.why {
+            let at = src.floor_char_boundary(s.lo as usize);
+            let to = src.floor_char_boundary((s.hi as usize).max(at));
+            let code = src[at..to].lines().next().unwrap_or("");
+            let short: String = code.chars().take(40).collect();
+            let more = if short.len() < to - at { " .." } else { "" };
+            out += &format!("\n{pad} = 失敗の元は、{}行目の {text}{short}{more} です", src[..at].matches('\n').count() + 1);
         }
         if !self.via.is_empty() {
             out += "\n通ってきた所:";

@@ -35,6 +35,8 @@ pub enum TyK {
 pub enum Fails {
     /// `fails _`
     Any,
+    /// `fails !`
+    Never,
     /// `fails NotFound | Timeout`
     Of(Box<TyExpr>),
 }

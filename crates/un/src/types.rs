@@ -1,6 +1,7 @@
 //! 型と、型の推論(単一化)。
 
-use std::collections::BTreeSet;
+use crate::diag::Span;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,21 +65,46 @@ pub enum Ty {
 
 pub type Args = Rc<Vec<Ty>>;
 
-/// 関数を呼んだときに起きうるエラーの、型の番号。空なら失敗しない
-pub type Fx = Rc<BTreeSet<usize>>;
+/// 関数を呼んだときに起きうるエラー。中は error の型の番号か、下の特別な番号。
+/// 型が同じかを比べるときは見ない。使えるかどうかは `Infer::flow` が調べる
+#[derive(Clone, Debug, Default)]
+pub struct Fx(pub Rc<BTreeSet<usize>>);
+
+impl PartialEq for Fx {
+    fn eq(&self, _: &Fx) -> bool {
+        true
+    }
+}
+impl Eq for Fx {}
+impl std::hash::Hash for Fx {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl Fx {
+    pub fn new(s: impl IntoIterator<Item = usize>) -> Fx {
+        Fx(Rc::new(s.into_iter().collect()))
+    }
+}
 /// `fails _`。どのエラーかわからない
 pub const ANY: usize = usize::MAX;
-/// 宣言の中で、k 番目の引数に渡された関数のエラー。呼ぶ所で、渡したもののエラーに変わる
+/// `fails _` と書いた k 番目の引数に渡された関数のエラー。呼ぶ所で、渡したもののエラーに変わる
 pub fn of_arg(k: usize) -> usize {
     ANY - 1 - k
 }
-/// `of_arg` の逆
-pub fn arg_of(i: usize) -> Option<usize> {
-    (i < ANY && i > ANY / 2).then(|| ANY - 1 - i)
+/// `fails` を書いていない関数の型。そこに入る関数のエラーを集める。番号は、ソースの位置から決まる
+pub fn slot(s: Span) -> usize {
+    (1 << 62) + ((s.lo as usize) << 31) + s.hi as usize
 }
-/// `a` で失敗する関数を、`w` で失敗する関数として使えるか
-pub fn within(a: &BTreeSet<usize>, w: &BTreeSet<usize>) -> bool {
-    w.contains(&ANY) || a.is_subset(w)
+pub fn is_slot(i: usize) -> bool {
+    (1 << 62..ANY / 2).contains(&i)
+}
+/// `slot` の逆
+pub fn slot_span(i: usize) -> Span {
+    let i = i - (1 << 62);
+    Span { lo: (i >> 31) as u32, hi: (i & ((1 << 31) - 1)) as u32 }
+}
+/// どのエラーかわからないもの
+pub fn is_open(i: usize) -> bool {
+    i > ANY / 2
 }
 
 impl Ty {
@@ -116,13 +142,6 @@ impl Ty {
             Ty::Never
         });
         hit
-    }
-    /// 関数のエラーを消したもの。動くものが同じかを比べるときに使う
-    pub fn plain(&self) -> Ty {
-        match self {
-            Ty::Fn(a, r, _) => Ty::Fn(Rc::new(a.iter().map(Ty::plain).collect()), rc(r.plain()), Fx::default()),
-            t => t.map(&mut Ty::plain),
-        }
     }
     /// 入れ子の深さ。
     pub fn depth(&self) -> usize {
@@ -191,6 +210,10 @@ pub fn str_ref() -> Ty {
 #[derive(Clone, Default)]
 pub struct Infer {
     t: Vec<Option<Ty>>,
+    /// 位置ごとの、そこに入る関数のエラー。前に読んだときの分から始めて、増えるだけ
+    pub slots: Rc<HashMap<usize, BTreeSet<usize>>>,
+    /// 関数の型が出てきたか。出てこなければ、`flow` を調べる手間を省く
+    pub fns: bool,
     /// 型と trait の名前、そのまま複製できる型か
     pub names: Vec<String>,
     pub traits: Vec<String>,
@@ -233,7 +256,8 @@ impl Infer {
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
         let (a, b) = (self.get(a), self.get(b));
         match (&a, &b) {
-            _ if a == b => true,
+            _ if !self.fns && a == b => true,
+            (Ty::Var(i), Ty::Var(j)) | (Ty::IVar(i), Ty::IVar(j)) if i == j => true,
             (Ty::Var(i), t) | (t, Ty::Var(i)) => {
                 if self.occurs(*i, t) {
                     return false;
@@ -248,7 +272,7 @@ impl Infer {
             (Ty::Never, _) | (_, Ty::Never) => true,
             (Ty::Tup(x), Ty::Tup(y)) => self.unify_all(x, y),
             (Ty::Adt(i, x), Ty::Adt(j, y)) | (Ty::Dyn(i, x), Ty::Dyn(j, y)) => i == j && self.unify_all(x, y),
-            (Ty::Fn(x, r, e), Ty::Fn(y, s, f)) => e == f && self.unify_all(x, y) && self.unify(r, s),
+            (Ty::Fn(x, r, e), Ty::Fn(y, s, f)) => self.unify_all(x, y) && self.unify(r, s) && self.flow(e, f) && self.flow(f, e),
             (Ty::Map(x, r), Ty::Map(y, s)) => self.unify(x, y) && self.unify(r, s),
             (Ty::Arr(x), Ty::Arr(y))
             | (Ty::Vec(x), Ty::Vec(y))
@@ -260,8 +284,36 @@ impl Infer {
             | (Ty::Mut(x), Ty::Mut(y))
             | (Ty::Range(x), Ty::Range(y))
             | (Ty::Pad(x), Ty::Pad(y)) => self.unify(x, y),
-            _ => false,
+            _ => a == b,
         }
+    }
+    /// `got` で失敗する関数を、`want` の所へ入れる。`want` に `fails` を書いていなければ、その分を足す
+    fn flow(&mut self, got: &Fx, want: &Fx) -> bool {
+        if want.0.contains(&ANY) {
+            return true;
+        }
+        let Some(s) = want.0.iter().find(|i| is_slot(**i)) else {
+            return self.resolve(&got.0).is_subset(&want.0);
+        };
+        // 引数の関数のエラーは、その関数の外ではどれかわからない
+        let new: BTreeSet<usize> = got.0.iter().map(|i| if is_open(*i) { ANY } else { *i }).filter(|i| i != s).collect();
+        if self.slots.get(s).is_none_or(|old| !new.is_subset(old)) {
+            Rc::make_mut(&mut self.slots).entry(*s).or_default().extend(new);
+        }
+        true
+    }
+    /// 集めた分を、エラーの種類に直す
+    pub fn resolve(&self, s: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut todo: Vec<usize> = s.iter().copied().collect();
+        let (mut seen, mut out) = (BTreeSet::new(), BTreeSet::new());
+        while let Some(i) = todo.pop() {
+            if !is_slot(i) {
+                out.insert(i);
+            } else if seen.insert(i) {
+                todo.extend(self.slots.get(&i).into_iter().flatten());
+            }
+        }
+        out
     }
     pub fn unify_all(&mut self, x: &[Ty], y: &[Ty]) -> bool {
         x.len() == y.len() && x.iter().zip(y).all(|(x, y)| self.unify(x, y))
@@ -289,6 +341,7 @@ impl Infer {
     }
     /// ` fails NotFound`。失敗しないなら空
     fn show_fails(&self, e: &Fx) -> String {
+        let e = self.resolve(&e.0);
         let v: Vec<&str> = e.iter().filter_map(|i| self.names.get(*i)).map(|s| s.trim()).collect();
         match (&v[..], e.len()) {
             (_, 0) => String::new(),
@@ -298,11 +351,17 @@ impl Infer {
         }
     }
     /// 持ち主として渡すか、借りるだけなら、失敗の少ない関数を、失敗の多い関数として使える。その分だけ `want` に合わせる
-    pub fn relax(&self, got: &Ty, want: &Ty) -> Ty {
+    pub fn relax(&mut self, got: &Ty, want: &Ty) -> Ty {
+        if !self.fns {
+            return got.clone();
+        }
         let (g, w) = (self.get(got), self.get(want));
-        let go = |a: &Rc<Ty>, b: &Rc<Ty>| rc(self.relax(a, b));
+        let mut go = |a: &Rc<Ty>, b: &Rc<Ty>| rc(self.relax(a, b));
         match (&g, &w) {
-            (Ty::Fn(p, r, e), Ty::Fn(_, s, f)) if within(e, f) => Ty::Fn(p.clone(), go(r, s), f.clone()),
+            (Ty::Fn(p, r, e), Ty::Fn(_, s, f)) => {
+                let r = go(r, s);
+                Ty::Fn(p.clone(), r, if self.flow(e, f) { f.clone() } else { e.clone() })
+            }
             (Ty::Tup(x), Ty::Tup(y)) if x.len() == y.len() => Ty::Tup(x.iter().zip(y).map(|(x, y)| self.relax(x, y)).collect()),
             (Ty::Arr(x), Ty::Arr(y)) => Ty::Arr(go(x, y)),
             (Ty::Vec(x), Ty::Vec(y)) => Ty::Vec(go(x, y)),

@@ -30,6 +30,7 @@ struct Snap {
     can: (bool, bool),
     outer: usize,
     pending: usize,
+    late: usize,
     now: BTreeSet<usize>,
     tries: usize,
 }
@@ -52,6 +53,7 @@ impl Checker {
             can: (self.can_return, self.can_fail),
             outer: self.outer,
             pending: self.pending.len(),
+            late: self.late.len(),
             now: self.now.clone(),
             tries: self.tries.len(),
         };
@@ -70,6 +72,7 @@ impl Checker {
         (self.vars, self.scopes, self.uninit, self.caps, self.rts) = (s.vars, s.scopes, s.uninit, s.caps, s.rts);
         (self.tps, self.targs) = s.env;
         self.pending.truncate(s.pending);
+        self.late.truncate(s.late);
         self.tries.truncate(s.tries);
         self.now = s.now;
         (self.ret, self.outer) = (s.ret, s.outer);

@@ -285,7 +285,7 @@ const VIA: usize = 1000;
 const CAUGHT: usize = 4;
 
 fn fail<X>(span: Span, msg: String) -> Result<X, Ctl> {
-    Err(Ctl::Fail(Box::new(Error { span, msg, help: None, via: vec![] })))
+    Err(Ctl::Fail(Box::new(Error { span, msg, help: None, via: vec![], why: None })))
 }
 
 pub struct Vm<'a> {
@@ -317,7 +317,7 @@ pub fn run<'a>(p: &'a Program, input: &'a str, out: &'a mut dyn Write, stack: us
                 Value::Obj(c, v) if ["InputError", "ParseError"].contains(&c.name.trim()) => v[0].to_string(),
                 v => v.to_string(),
             };
-            Err(Box::new(Error { span: e.at, msg: format!("main が失敗しました: {text}"), help: None, via: e.via }))
+            Err(Box::new(Error { span: e.at, msg: format!("main が失敗しました: {text}"), help: None, via: e.via, why: None }))
         }
         Err(_) => unreachable!("ループの外の break"),
     }
@@ -378,7 +378,7 @@ impl Vm<'_> {
     fn call(&mut self, f: usize, args: Vec<Value>, span: Span) -> R {
         let fun = &self.p.funcs[f];
         if self.top.abs_diff(here()) > self.limit {
-            return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None, via: vec![] })));
+            return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None, via: vec![], why: None })));
         }
         let old = std::mem::replace(&mut self.base, self.stack.len());
         debug_assert_eq!(args.len(), fun.params);
@@ -406,7 +406,7 @@ impl Vm<'_> {
             Fun::Lambda(k, caps) => (*k, caps),
         };
         if self.top.abs_diff(here()) > self.limit {
-            return Err(Ctl::Panic(Box::new(Error { span, msg: "関数の呼び出しが深すぎます".into(), help: None, via: vec![] })));
+            return Err(Ctl::Panic(Box::new(Error { span, msg: "関数の呼び出しが深すぎます".into(), help: None, via: vec![], why: None })));
         }
         let l = &self.p.lambdas[k];
         let old = std::mem::replace(&mut self.base, self.stack.len());
@@ -1108,7 +1108,7 @@ impl Vm<'_> {
                     return wrong(*span);
                 } else {
                     let msg = if matches!(**c, H::Const(_)) { "来ないはずの unreachable() に来ました" } else { "assert が成り立ちません" };
-                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None, via: vec![] })));
+                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None, via: vec![], why: None })));
                 }
                 Value::unit()
             }
@@ -1434,7 +1434,7 @@ fn flat(v: Value) -> Value {
     }
 }
 fn no_key<X>(k: &Value, span: Span) -> Result<X, Ctl> {
-    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()), via: vec![] })))
+    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()), via: vec![], why: None })))
 }
 /// 参照の先の、さらに中の1つへの参照
 fn kid(r: &(usize, Vec<usize>), i: usize) -> Value {
@@ -1451,7 +1451,7 @@ fn lost<X>(i: usize, len: Option<usize>, span: Span) -> Result<X, Ctl> {
 }
 /// 警告に書いたことと、実際の動きが違う
 fn wrong<X>(span: Span) -> Result<X, Ctl> {
-    Err(Ctl::Panic(Box::new(Error { span, msg: "警告が間違っています".into(), help: None, via: vec![] })))
+    Err(Ctl::Panic(Box::new(Error { span, msg: "警告が間違っています".into(), help: None, via: vec![], why: None })))
 }
 fn moved<X>(span: Span) -> Result<X, Ctl> {
     Err(Ctl::Panic(Box::new(Error {
@@ -1459,6 +1459,7 @@ fn moved<X>(span: Span) -> Result<X, Ctl> {
         msg: "この変数は、もう別の所へ移動しています".into(),
         help: Some("移動させたくないときは、& で借りるか .clone() で複製します".into()),
         via: vec![],
+        why: None,
     })))
 }
 fn out_of_range<X>(i: usize, n: usize, span: Span) -> Result<X, Ctl> {

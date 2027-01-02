@@ -37,7 +37,8 @@ impl Checker {
             }
             Ok((params, c.to(body, &wr)?))
         });
-        let fx = Rc::new(std::mem::replace(&mut self.now, now));
+        let now = std::mem::replace(&mut self.now, now);
+        let fx = self.made_here(now, span);
         let (params, h) = r?;
         let used = std::mem::replace(&mut self.caps, caps);
         (self.loops, self.can_return, self.ret, self.uninit) = (loops, can_return, ret, uninit);
@@ -55,10 +56,11 @@ impl Checker {
         let targs = self.fn_args(id, vec![], &[], span)?;
         let (ps, r) = self.sig_of(id, &targs);
         // 関数を受け取る関数を値にすると、どれが渡されるかは、もうわからない
-        let any = |s: &BTreeSet<usize>| s.iter().map(|i| arg_of(*i).map_or(*i, |_| ANY)).collect::<BTreeSet<_>>();
-        let ps = ps.into_iter().map(|t| if let Ty::Fn(p, r, e) = t { Ty::Fn(p, r, Rc::new(any(&e))) } else { t }).collect();
+        let any = |s: &BTreeSet<usize>| s.iter().map(|i| if is_open(*i) { ANY } else { *i }).collect::<BTreeSet<_>>();
+        let ps = ps.into_iter().map(|t| if let Ty::Fn(p, r, e) = t { Ty::Fn(p, r, Fx::new(any(&e.0))) } else { t }).collect();
         let fx = any(&self.fails_of(id));
-        Ok(val(H::FnVal(self.call_id(id, targs, span)), Ty::Fn(Rc::new(ps), rc(r), Rc::new(fx))))
+        let fx = self.made_here(fx, span);
+        Ok(val(H::FnVal(self.call_id(id, targs, span)), Ty::Fn(Rc::new(ps), rc(r), fx)))
     }
     /// 変数やフィールドに入っている関数を呼ぶ。
     pub fn call_value(&mut self, f: &Expr, args: &[Expr], span: Span) -> Res<R> {
@@ -68,7 +70,7 @@ impl Checker {
             Ty::Fn(ps, r, e) => {
                 let hs = self.args(&ps, args, "この関数", span)?;
                 let name = if let E::Var(n) | E::Member(_, n) = &f.k { n.trim() } else { "この関数" };
-                self.raise((*e).clone(), name, span);
+                self.raise((*e.0).clone(), name, span);
                 Ok(val(H::CallV(b(h), hs, span), (*r).clone()))
             }
             Ty::Var(_) => err_help(f.span, "どんな関数かわかりません", "|f: fn(u64) -> u64| のように型を書きます"),

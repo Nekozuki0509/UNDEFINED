@@ -144,6 +144,8 @@ impl Checker {
         let prelude = crate::parse::parse(PRELUDE).expect("PRELUDE");
         let mine: Vec<&str> = f.traits.iter().map(|t| t.name.as_str()).collect();
         let mut traits: Vec<TraitDecl> = prelude.traits.into_iter().filter(|t| !mine.contains(&t.name.as_str())).collect();
+        // 演算子などが呼ぶ関数は、失敗できない
+        traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = true);
         self.ts.prelude = traits.len();
         traits.extend(f.traits.iter().cloned());
 
@@ -413,17 +415,18 @@ impl Checker {
     }
     pub fn sig(&mut self, g: &Func, self_ty: &Option<Ty>) -> Res<(Vec<Ty>, Ty)> {
         let old = std::mem::replace(&mut self.self_ty, self_ty.clone());
+        let shut = std::mem::replace(&mut self.shut, g.attrs.open);
         let mut ps = g.params.iter().map(|p| self.ty(&p.2)).collect::<Res<Vec<_>>>()?;
         for (k, t) in ps.iter_mut().enumerate() {
             // 引数で受け取った関数のエラーは、呼ぶ所でわかる
             if let Ty::Fn(.., e) = t
-                && e.contains(&ANY)
+                && e.0.contains(&ANY)
             {
-                *e = Rc::new(BTreeSet::from([of_arg(k)]));
+                *e = Fx::new([of_arg(k)]);
             }
         }
         let r = g.ret.as_ref().map_or(Ok(unit()), |t| self.ty(t))?;
-        self.self_ty = old;
+        (self.self_ty, self.shut) = (old, shut);
         if let (true, Some(t)) = (has_mut(&r), &g.ret) {
             return err(t.span, "&mut を返すのは、借用の検査ができる段階5からです");
         }
@@ -473,7 +476,7 @@ impl Checker {
             (a.fields, a.vt, a.statics, a.consts, a.traits) = (fields, vt, statics, consts, traits);
         }
         // フィールドと値
-        let fields = self.fields(&t.fields, i)?;
+        let fields = self.fields(&t.fields, i, false)?;
         for (f, d) in fields.into_iter().zip(&t.fields) {
             if self.ts.adts[i].fields.iter().any(|g| g.name == f.name) {
                 return err(d.span, format!("{} は2回定義されています", f.name));
@@ -487,7 +490,7 @@ impl Checker {
             if self.ts.adts[i].variants.iter().any(|w| w.name == v.name) {
                 return err(v.span, format!("{} は2回定義されています", v.name));
             }
-            let fields = self.fields(&v.fields, i)?;
+            let fields = self.fields(&v.fields, i, t.attrs.open)?;
             let con = self.con_id();
             self.ts.adts[i].variants.push(VariantT { name: v.name.clone(), con, named: v.named, fields });
         }
@@ -591,10 +594,14 @@ impl Checker {
         }
         Ok(())
     }
-    fn fields(&mut self, v: &[Field], owner: usize) -> Res<Vec<FieldT>> {
+    /// `open` は、`pub` の enum の値か
+    fn fields(&mut self, v: &[Field], owner: usize, open: bool) -> Res<Vec<FieldT>> {
         v.iter()
             .map(|f| {
-                let ty = self.ty(&f.ty)?;
+                self.shut = open || f.attrs.open;
+                let ty = self.ty(&f.ty);
+                self.shut = false;
+                let ty = ty?;
                 if has_mut(&ty) {
                     return err(f.ty.span, "&mut をフィールドに入れるのは、借用の検査ができる段階5からです");
                 }
@@ -703,6 +710,14 @@ impl Checker {
             let msg = format!("{} の型が、元と違います", mine.name);
             return err_help(mine.span, msg, format!("元は {}、こちらは {}", show(self, &want), show(self, &self.sigs[id])));
         }
+        if want.0.iter().chain([&want.1]).any(|t| t.any(&|t| matches!(t, Ty::Fn(..)))) {
+            // 渡される関数は、元の型を通して来ることもあるので、同じものとして集める
+            if mine.params.iter().map(|p| &p.2).chain(&mine.ret).any(has_fails) {
+                self.over.push((id, want));
+            } else {
+                self.sigs[id] = want;
+            }
+        }
         Ok(())
     }
     /// `Self` を `me` と読み替えたときの、引数と戻り値の型。
@@ -793,6 +808,15 @@ fn conversion(f: &File, a: &TypeDecl, z: &TypeDecl, span: Span, implicit: bool) 
 
 pub fn is_method(g: &Func) -> bool {
     g.params.first().is_some_and(|p| p.0 == "self")
+}
+/// 関数の型に `fails` を書いているか
+fn has_fails(t: &TyExpr) -> bool {
+    match &t.k {
+        TyK::Name(_, v) | TyK::Tup(v) | TyK::Union(v) => v.iter().any(has_fails),
+        TyK::Fn(v, r, e) => e.is_some() || v.iter().any(has_fails) || has_fails(r),
+        TyK::Arr(t, _) | TyK::Ref(t, _) | TyK::Minus(t, _) | TyK::Dyn(t) => has_fails(t),
+        TyK::Ranged(..) | TyK::Num(_) => false,
+    }
 }
 /// `self` 以外の所で `Self` を使うか。
 pub fn mentions_self(g: &Func) -> bool {

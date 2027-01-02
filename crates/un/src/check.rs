@@ -28,7 +28,7 @@ use pick::Cand;
 /// 関数がどのエラーで失敗するかは、読んでみないとわからない。わかったものを使って、増えなくなるまで読み直す
 pub fn check(f: &File, lint: bool) -> Res<Program> {
     let f = &fail::with_prelude(f);
-    let mut known: fail::Known = vec![];
+    let mut known = fail::Known::default();
     loop {
         let (r, more) = check_once(f, lint, &mut known);
         if !more {
@@ -42,10 +42,11 @@ fn check_once(f: &File, lint: bool, known: &mut fail::Known) -> (Res<Program>, b
         Ok(c) => c,
         Err(e) => return (Err(e), false),
     };
-    c.fails = std::mem::take(known);
+    (c.fails, c.inf.slots, c.made) = (std::mem::take(&mut known.fails), known.slots.clone(), std::mem::take(&mut known.made));
     let r = c.program(f);
-    let more = c.learn();
-    *known = std::mem::take(&mut c.fails);
+    let size = |k: &Rc<HashMap<usize, BTreeSet<usize>>>| k.values().map(BTreeSet::len).sum::<usize>();
+    let more = c.learn() | (size(&c.inf.slots) > size(&known.slots));
+    *known = fail::Known { fails: std::mem::take(&mut c.fails), slots: c.inf.slots.clone(), made: std::mem::take(&mut c.made) };
     (r, more)
 }
 impl Checker {
@@ -99,11 +100,18 @@ impl Checker {
             pending: vec![],
             can_fail: true,
             passed: vec![],
+            shut: false,
+            over: vec![],
+            impls: HashMap::new(),
+            made: HashMap::new(),
+            cause: None,
             last_fx: None,
             wide: HashMap::new(),
             throwing: HashSet::new(),
             tries: vec![],
             first_error: None,
+            late: vec![],
+            soft: false,
         })
     }
     fn program(&mut self, f: &File) -> Res<Program> {
@@ -126,6 +134,7 @@ impl Checker {
         }
         c.infer_args = true;
         let main = c.check_all()?;
+        c.check_over()?;
         let (mut ints, mut copy) = (vec![], vec![]);
         for (t, _) in &c.tys {
             copy.push(c.inf.copy(t).unwrap_or(false));
@@ -202,9 +211,9 @@ struct Checker {
     /// `@file allow(panic)` の位置
     allow_at: Option<Span>,
     /// 関数ごとの、前に読んだときにわかったエラー
-    fails: fail::Known,
+    fails: Vec<BTreeSet<usize>>,
     /// 今回わかったエラー
-    found: fail::Known,
+    found: Vec<BTreeSet<usize>>,
     /// 呼んだ関数
     asked: BTreeSet<usize>,
     /// 今読んでいる関数のエラー
@@ -217,6 +226,16 @@ struct Checker {
     can_fail: bool,
     /// 今読んだ呼び出しに渡した関数の、引数の番号とエラー
     passed: Vec<(usize, BTreeSet<usize>)>,
+    /// 外から見える宣言を読んでいるか。`fails` を書いていない関数の型は、失敗しないものだけを受け取る
+    shut: bool,
+    /// 上書きで `fails` を書いたもの。元の型の代わりに使えるかを、最後に調べる
+    over: Vec<(usize, (Vec<Ty>, Ty))>,
+    /// trait や親の関数ごとの、合わせて書いた関数
+    impls: HashMap<usize, Vec<usize>>,
+    /// `slot` のうち、関数を作った所と、その関数のエラー
+    made: HashMap<usize, BTreeSet<usize>>,
+    /// 次に `raise` するエラーを起こす実装
+    cause: Option<usize>,
     /// 最後に、関数の型に合わせた値のエラー
     last_fx: Option<Fx>,
     /// `T` のまま読んだときのエラー。実際の型で読み直すときも、同じだけ起きることにする
@@ -227,6 +246,10 @@ struct Checker {
     tries: Vec<(Span, bool)>,
     /// 最初に見つけた間違い。ほかの関数のエラーの種類も知りたいので、最後まで読んでから返す
     first_error: Option<Box<crate::diag::Error>>,
+    /// エラーの種類がまだ揃っていないだけかもしれない間違い。読み直しても残れば、知らせる
+    late: Vec<Box<crate::diag::Error>>,
+    /// 次に読む腕は、起きたエラーを受けるものか
+    soft: bool,
 }
 
 #[derive(Clone)]
@@ -382,8 +405,13 @@ impl Checker {
             TyK::Fn(ps, r, e) => {
                 let ps = ps.iter().map(|t| self.ty(t)).collect::<Res<_>>()?;
                 let r = rc(self.ty(r)?);
-                let e = e.as_ref().map_or(Ok(BTreeSet::new()), |e| self.fails_ty(e))?;
-                Ty::Fn(Rc::new(ps), r, Rc::new(e))
+                self.inf.fns = true;
+                let e = match e {
+                    Some(e) => self.fails_ty(e)?,
+                    None if self.shut => BTreeSet::new(),
+                    None => BTreeSet::from([slot(span)]),
+                };
+                Ty::Fn(Rc::new(ps), r, Fx::new(e))
             }
             TyK::Dyn(t) => self.dyn_ty(t)?,
             TyK::Union(v) => self.union_ty(v, span)?,
@@ -505,7 +533,7 @@ impl Checker {
             return match r {
                 R::Pl { p, ty, .. } => {
                     // &T を持つ変数は、中身の型 ty で見えている
-                    if self.view(&ty, inner) || self.view(&self.inf.relax(&ty, inner), inner) { Ok(H::Read(p)) } else { self.mismatch(span, &want, &ty) }
+                    if self.view_ref(&ty, inner) { Ok(H::Read(p)) } else { self.mismatch(span, &want, &ty) }
                 }
                 r => {
                     let (h, t) = self.value(r, span)?;
@@ -513,7 +541,7 @@ impl Checker {
                         Ty::Ref(t) | Ty::Mut(t) => (*t).clone(),
                         t => t,
                     };
-                    if self.view(&t2, inner) || self.view(&self.inf.relax(&t2, inner), inner) { Ok(h) } else { self.mismatch(span, &want, &t) }
+                    if self.view_ref(&t2, inner) { Ok(h) } else { self.mismatch(span, &want, &t) }
                 }
             };
         }
@@ -605,7 +633,8 @@ impl Checker {
                 t => t.map(&mut |t| bare(c, t)),
             }
         }
-        if self.inf.unify(got, want) || self.inf.unify(&self.inf.relax(got, want), want) {
+        let got = &self.inf.relax(got, want);
+        if self.inf.unify(got, want) {
             return true;
         }
         let (g, w) = (bare(&self.inf, got), bare(&self.inf, want));
@@ -615,6 +644,11 @@ impl Checker {
     fn view_mut(&mut self, got: &Ty, want: &Ty) -> bool {
         let (g, w) = (self.inf.get(got), self.inf.get(want));
         !(matches!(w, Ty::Adt(..)) && self.sub(&g, &w)) && matches!(g, Ty::Ref(_)) == matches!(w, Ty::Ref(_)) && self.view(&g, &w)
+    }
+    /// 借りるだけなら、失敗の少ない関数を、失敗の多い関数として見てよい
+    fn view_ref(&mut self, got: &Ty, want: &Ty) -> bool {
+        let got = self.inf.relax(got, want);
+        self.view(&got, want)
     }
     /// `&got` を `&want` として見られるか。
     fn view(&mut self, got: &Ty, want: &Ty) -> bool {
@@ -1341,10 +1375,18 @@ impl Checker {
         let before = self.uninit.clone();
         // 型の引数ごとに読み直すときは、その型では来ない腕もある
         let known = self.reading.1 || self.targs.is_empty();
+        let soft = std::mem::take(&mut self.soft);
+        let dead = |c: &mut Self, a: &Arm| {
+            let r = err(a.span, "この腕には来ません。前の腕で全部受けています");
+            if soft { c.later(r) } else { r }
+        };
+        let mut used = vec![];
         for a in arms {
             if total || (known && !seen.is_empty() && self.missing(t, &seen).is_none()) {
-                return err(a.span, "この腕には来ません。前の腕で全部受けています");
+                dead(self, a)?;
+                continue;
             }
+            used.push(a);
             let n = self.vars.len();
             let row = self.scoped(|c| {
                 let p = match (&a.pat, &a.bind) {
@@ -1365,10 +1407,10 @@ impl Checker {
             }
             out.push(row);
         }
-        for (k, a) in arms.iter().enumerate().filter(|_| known) {
-            let old: Vec<Vec<&PatH>> = (out[..k].iter().zip(arms)).filter(|x| x.1.pat.is_some() && x.0.1.is_none()).filter_map(|x| Some(vec![x.0.0.as_ref()?])).collect();
+        for (k, a) in used.iter().enumerate().filter(|_| known) {
+            let old: Vec<Vec<&PatH>> = (out[..k].iter().zip(&used)).filter(|x| x.1.pat.is_some() && x.0.1.is_none()).filter_map(|x| Some(vec![x.0.0.as_ref()?])).collect();
             if a.pat.is_some() && out[k].0.as_ref().is_some_and(|p| !useful::useful(&old, &[p])) {
-                return err(a.span, "この腕には来ません。前の腕で全部受けています");
+                dead(self, a)?;
             }
         }
         if let (false, Some(span)) = (total, whole)
@@ -1380,7 +1422,11 @@ impl Checker {
 
     fn match_(&mut self, s: &Expr, arms: &[Arm], span: Span, want: Option<Ty>) -> Res<R> {
         // 場所なら、移動が要るかどうかは腕を見てから決める。値なら、中身をそのままもらえる
-        let (place, temp, t, via) = match self.subject(s, arms)? {
+        let (r, kept, soft) = self.subject(s, arms)?;
+        // 起きないエラーの腕は、読まない
+        let arms = kept.as_deref().unwrap_or(arms);
+        let whole = (soft != Some(false)).then_some(span);
+        let (place, temp, t, via) = match r {
             R::Pl { p, ty, via, mutable, name } => (Some((p, mutable, name)), None, ty, via),
             r => {
                 let (h, t) = self.value(r, s.span)?;
@@ -1393,7 +1439,8 @@ impl Checker {
         };
         let (mut ty, mut all) = (want, vec![]);
         let before = self.uninit.clone();
-        let (out, moves) = self.rows(arms, &t, via, &mut ty, &mut all, Some(span))?;
+        self.soft = soft.is_some();
+        let (out, moves) = self.rows(arms, &t, via, &mut ty, &mut all, whole)?;
         let subj = match (place, temp) {
             (Some((p, mutable, name)), _) if moves && via == Via::Own => self.raw(R::Pl { p, ty: t, via, mutable, name }, s.span)?.0,
             (Some((p, ..)), _) if via == Via::Mut => H::RefMut(p),

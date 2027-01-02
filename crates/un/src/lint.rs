@@ -30,7 +30,7 @@ impl Warning {
 
 pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     let mut out: Vec<Warning> = vec![];
-    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, weak: false, error: Error { span, msg, help: Some(help.into()), via: vec![] } });
+    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, weak: false, error: Error { span, msg, help: Some(help.into()), via: vec![], why: None } });
     let whole = Span { lo: 0, hi: src.len() as u32 };
     let text = |s: Span| &src[s.lo as usize..s.hi as usize];
 
@@ -122,7 +122,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
             let by = (0..p.sups.len()).find(|j| *j != k && p.sups[*j].name == "needless" && inside(s.span, p.sups[*j].range));
             match by {
                 Some(j) => hit[j] = true,
-                None => out.push(Warning { name: "needless", weak: false, error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()), via: vec![] } }),
+                None => out.push(Warning { name: "needless", weak: false, error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()), via: vec![], why: None } }),
             }
         }
     }

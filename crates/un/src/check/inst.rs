@@ -77,7 +77,7 @@ impl Checker {
             let r = self.func(fid, args, false);
             self.ins.funcs[iid] = self.keep(fid, r);
         }
-        if let Some(e) = self.first_error.take() {
+        if let Some(e) = self.first_error.take().or_else(|| self.late.drain(..).next()) {
             return Err(e);
         }
         let Some(main) = self.funcs.get("main").map(|v| v[0]) else { return err(Span::default(), "main 関数がありません") };
@@ -146,7 +146,6 @@ impl Checker {
             names: self.vars.iter().map(|v| v.name.clone()).collect(),
             at: self.vars.iter().map(|v| v.at.map(|s| (s, v.mutable))).collect(),
             ret: self.inf.full(&r),
-            fails: !self.now.is_empty(),
             pre: pre.len() - 1,
             body: H::Block(pre),
         })

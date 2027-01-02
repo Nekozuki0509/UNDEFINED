@@ -167,7 +167,9 @@ impl Parser<'_> {
                 let tps = self.tparams()?;
                 let m = self.members(Kind::Trait)?;
                 f.items.push((name.clone(), span, lo.to(self.prev())));
-                f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs: m.funcs });
+                let mut funcs = m.funcs;
+                funcs.iter_mut().for_each(|g| g.attrs.open |= attrs.open);
+                f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs });
             } else if self.eat("impl") {
                 let tps = self.tparams()?;
                 let tr = self.trait_ref()?;
@@ -241,7 +243,7 @@ impl Parser<'_> {
                 _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@suppress です"),
             }
         }
-        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さにだけ使う
+        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さと、fails を推論するかに使う
         let sees = |p: &Self| matches!(p.peek2(), T::Id(_));
         if self.eat("pub") || (self.is("sub") && sees(self) && self.eat("sub")) {
             a.open = true;
@@ -533,6 +535,9 @@ impl Parser<'_> {
         }
         if self.eat("_") {
             return Ok(Some(Fails::Any));
+        }
+        if self.eat("!") {
+            return Ok(Some(Fails::Never));
         }
         let t = if self.eat("(") {
             let t = self.ty()?;
@@ -1333,23 +1338,21 @@ impl Parser<'_> {
 
     fn array(&mut self, name: String) -> Res<E> {
         let np = std::mem::replace(&mut self.no_pipe, false);
-        let r = if self.is("|") {
-            self.bump();
-            let x = self.name()?;
-            self.want("|")?;
-            let e = self.expr()?;
-            self.want(";")?;
-            let n = self.expr()?;
-            self.want("]")?;
-            E::FillFn(x, Box::new(e), Box::new(n))
-        } else if self.eat("]") {
+        let r = if self.eat("]") {
             E::List(name, vec![])
         } else {
             let e = self.expr()?;
             if self.eat(";") {
                 let n = self.expr()?;
                 self.want("]")?;
-                E::Fill(Box::new(e), Box::new(n))
+                // `[|i| i * 2; 5]` は、添字から要素を作る。`,` で並べたものは、関数の並び
+                match e.k {
+                    E::Closure(ps, body, false) if ps.len() == 1 && ps[0].1.is_none() && matches!(ps[0].0.k, P::Bind(_, false) | P::Wild) => {
+                        let x = if let P::Bind(x, _) = &ps[0].0.k { x.clone() } else { "_".into() };
+                        E::FillFn(x, body, Box::new(n))
+                    }
+                    _ => E::Fill(Box::new(e), Box::new(n)),
+                }
             } else {
                 let mut v = vec![e];
                 if !self.is("]") {

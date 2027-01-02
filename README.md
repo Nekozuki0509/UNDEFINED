@@ -20,7 +20,7 @@ cargo test --release
 - 引数の型で関数を呼び分ける (`fn send { (..) { } (..) { } }`)、既定値、名前つき (`tls: true`)、可変長 (`xs: ...T`)
 - 型の変換 (`impl From<A> for B`、`.into()`、`@from(A)`、`@into(B)`、`@implicit`)
 - エラー (`error NotFound { id: u64 }`、`fail`、`f()?`、`else { .. }`、`else |e| { .. }`、`else match { .. }`、`match { Ok(..) => .., Err(..) => .. }`)。関数がどのエラーで失敗するかは推論する
-- 失敗する関数を値として渡す (`fn(T) -> U fails E`、どのエラーでもよければ `fails _`)。`xs.map(|x| load(x)?)?`、`xs.map(load)?`。trait の関数には `fails E` を書く
+- 失敗する関数を値として渡す。`xs.map(|x| load(x)?)?`、`xs.map(load)?`。関数の型や trait に `fails` を書かなければ、入りうる関数や今ある実装のエラーを全部集める。上限を決めるなら `fails E`、`fails _`、`fails !`。`pub` と `sub` は、書かなければ失敗しない
 - エラーが `main` から抜けたら、通ってきた `?` の行も表示する
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 

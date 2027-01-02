@@ -120,7 +120,7 @@ impl Checker {
         Ok(if named.len() == 1 { named.pop().unwrap().1 } else { Ty::Union(Rc::new(named.into_iter().map(|x| x.1).collect())) })
     }
     /// `c` は `p` か、その子孫か
-    fn is_child(&self, c: usize, p: usize) -> bool {
+    pub fn is_child(&self, c: usize, p: usize) -> bool {
         let mut c = Some(c);
         while let Some(i) = c {
             if i == p {
@@ -540,6 +540,7 @@ impl Checker {
         let h = match target {
             Target::Virt(s, f) if self.ts.fns[f].own == 0 => {
                 let e = self.fails_virt(s, f, t);
+                self.cause = self.culprit(f, t, s);
                 self.raise(e, name, span);
                 H::Virt(s, hs, span)
             }

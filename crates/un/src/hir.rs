@@ -280,8 +280,6 @@ pub struct FuncH {
     /// 人が書いた変数の、宣言した位置と、`mut` かどうか
     pub at: Vec<Option<(Span, bool)>>,
     pub ret: Ty,
-    /// エラーで抜けることがあるか
-    pub fails: bool,
     /// 本体の初めにある、引数の条件を調べる所の数
     pub pre: usize,
 }
