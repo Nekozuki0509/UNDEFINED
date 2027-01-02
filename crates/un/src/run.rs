@@ -580,10 +580,22 @@ impl Vm<'_> {
                 Value::Some(v) => (*v).clone(),
                 _ => return fail(*span, "値がありません (None)".into()),
             },
-            H::Else(a, e) => match self.eval(a) {
-                Err(Ctl::Fail(_)) => self.eval(e)?,
+            H::Else(a, e, span) => match self.eval(a) {
+                Err(Ctl::Fail(_)) => {
+                    if self.p.claims.get(span) == Some(&None) {
+                        return wrong(*span);
+                    }
+                    self.eval(e)?
+                }
                 r => r?,
             },
+            H::Cond(a, span) => {
+                let v = self.eval(a)?;
+                if matches!(self.p.claims.get(span), Some(Some(x)) if *x != v.bool()) {
+                    return wrong(*span);
+                }
+                v
+            }
             H::Tup(v) => Value::Tup(Rc::new(v.iter().map(|h| self.eval(h)).collect::<Result<_, _>>()?)),
             H::Virt(sel, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
@@ -648,7 +660,9 @@ impl Vm<'_> {
                 if let (Root::Slot(i, _), true) = (&p.root, p.proj.is_empty()) {
                     let at = self.base + i;
                     if !matches!(self.stack[at], Value::Ref(_)) {
-                        self.stack[at] = v;
+                        // 「一度も使われない」と警告した値なら、使えないものにしておく
+                        let dead = matches!(p.root, Root::Slot(_, s) if self.p.claims.get(&s) == Some(&None));
+                        self.stack[at] = if dead { Value::Moved } else { v };
                         return Ok(Value::unit());
                     }
                 }
@@ -972,8 +986,15 @@ impl Vm<'_> {
                 Value::unit()
             }
             H::Assert(c, span) => {
-                if !self.eval(c)?.bool() {
-                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: "assert が成り立ちません".into(), help: None })));
+                if self.eval(c)?.bool() {
+                    if self.p.claims.get(span) == Some(&None) {
+                        return wrong(*span);
+                    }
+                } else if self.p.claims.get(span) == Some(&Some(true)) {
+                    return wrong(*span);
+                } else {
+                    let msg = if matches!(**c, H::Const(_)) { "来ないはずの unreachable() に来ました" } else { "assert が成り立ちません" };
+                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None })));
                 }
                 Value::unit()
             }
@@ -1304,6 +1325,10 @@ fn lost<X>(i: usize, len: Option<usize>, span: Span) -> Result<X, Ctl> {
         Some(n) => out_of_range(i, n, span),
         None => fail(span, "参照の先の値が、別のものに変わっています".into()),
     }
+}
+/// 警告に書いたことと、実際の動きが違う
+fn wrong<X>(span: Span) -> Result<X, Ctl> {
+    Err(Ctl::Panic(Box::new(Error { span, msg: "警告が間違っています".into(), help: None })))
 }
 fn moved<X>(span: Span) -> Result<X, Ctl> {
     Err(Ctl::Panic(Box::new(Error {

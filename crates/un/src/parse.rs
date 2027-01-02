@@ -8,7 +8,7 @@ use crate::diag::{Res, Span, err, err_help};
 use crate::lex::{Piece, T, Tok, lex, lex_range};
 
 pub fn parse(src: &str) -> Res<File> {
-    Parser { src, t: lex(src)?, i: 0, no_pipe: false }.file()
+    Parser { src, t: lex(src)?, i: 0, no_pipe: false, sups: vec![] }.file()
 }
 
 struct Parser<'a> {
@@ -17,10 +17,11 @@ struct Parser<'a> {
     i: usize,
     /// `if c |x|` の `c` を読んでいる間は true。`|` をビット演算として読まない
     no_pipe: bool,
+    sups: Vec<Suppress>,
 }
 
 const KEYWORDS: &[&str] = &[
-    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "read", "assert", "true", "false",
+    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "read", "assert", "unreachable", "true", "false",
     "as", "is", "const", "static", "struct", "enum", "trait", "use", "pub", "impl",
 ];
 
@@ -118,6 +119,7 @@ impl Parser<'_> {
     fn file(&mut self) -> Res<File> {
         let mut f = File::default();
         while *self.peek() != T::Eof {
+            let (mark, lo) = (self.sups.len(), self.span());
             if self.is("@") && matches!(self.peek2(), T::Id(x) if x == "file") {
                 self.bump();
                 self.bump();
@@ -135,7 +137,12 @@ impl Parser<'_> {
                         };
                         self.want(")")?;
                     }
-                    _ => return err(self.prev(), "@file の後は allow(..) か prove_steps(..) です"),
+                    "suppress" => {
+                        self.suppress()?;
+                        let all = Span { lo: 0, hi: self.src.len() as u32 };
+                        self.sups[mark..].iter_mut().for_each(|s| s.range = all);
+                    }
+                    _ => return err(self.prev(), "@file の後は allow(..) か suppress(..) か prove_steps(..) です"),
                 }
                 self.want(";")?;
                 continue;
@@ -151,12 +158,15 @@ impl Parser<'_> {
                     f.funcs.push(g);
                 }
             } else if self.is("struct") || self.is("enum") {
-                f.types.push(self.type_decl(attrs)?);
+                let t = self.type_decl(attrs)?;
+                f.items.push((t.name.clone(), t.span, lo.to(self.prev())));
+                f.types.push(t);
             } else if self.eat("trait") {
                 let name = self.name()?;
                 let span = self.prev();
                 let tps = self.tparams()?;
                 let m = self.members(Kind::Trait)?;
+                f.items.push((name.clone(), span, lo.to(self.prev())));
                 f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs: m.funcs });
             } else if self.eat("impl") {
                 let tps = self.tparams()?;
@@ -171,7 +181,9 @@ impl Parser<'_> {
                 let m = self.members(Kind::Impl)?;
                 f.impls.push(Impl { tps, tr, implicit: attrs.implicit, target, consts: m.consts, funcs: m.funcs });
             } else if self.is("const") {
-                f.consts.push(self.const_(attrs)?);
+                let c = self.const_(attrs)?;
+                f.items.push((c.name.clone(), c.span, lo.to(self.prev())));
+                f.consts.push(c);
             } else if self.is("union") {
                 self.bump();
                 let name = self.name()?;
@@ -179,12 +191,35 @@ impl Parser<'_> {
                 self.want("=")?;
                 let t = self.ty()?;
                 self.want(";")?;
+                f.items.push((name.clone(), span, lo.to(self.prev())));
                 f.unions.push((name, span, t));
             } else {
                 return err(self.span(), format!("fn や struct などの宣言が来るはずですが、{} があります", self.show()));
             }
+            self.close(mark);
         }
+        f.sups = std::mem::take(&mut self.sups);
         Ok(f)
+    }
+    /// `@suppress` の後ろの `(unused, always)`。範囲の終わりは、付けた相手を読み終えてから `close` で決める
+    fn suppress(&mut self) -> Res<()> {
+        let lo = self.prev();
+        self.want("(")?;
+        let v = self.list(")", |p| Ok((p.name()?, p.prev())))?;
+        if v.is_empty() {
+            return err_help(lo, "消す警告の名前がありません", format!("書けるのは {} です", crate::lint::NAMES.join("、")));
+        }
+        for (name, span) in v {
+            if !crate::lint::NAMES.contains(&name.as_str()) {
+                return err_help(span, format!("{name} という警告はありません"), format!("書けるのは {} です", crate::lint::NAMES.join("、")));
+            }
+            self.sups.push(Suppress { name, span, range: Span { lo: lo.lo, hi: 0 } });
+        }
+        Ok(())
+    }
+    fn close(&mut self, mark: usize) {
+        let hi = self.prev().hi;
+        self.sups[mark..].iter_mut().filter(|s| s.range.hi == 0).for_each(|s| s.range.hi = hi);
     }
 
     /// `@sealed pub` のような、宣言の前に並ぶもの。2つ目は `mut` が付いていたか
@@ -197,17 +232,19 @@ impl Parser<'_> {
                 "final" => a.final_ = true,
                 "override" => a.override_ = true,
                 "implicit" => a.implicit = true,
+                "suppress" => self.suppress()?,
                 "from" | "into" => {
                     self.want("(")?;
                     let v = self.list(")", |p| Ok((p.name()?, p.prev())))?;
                     if n == "from" { a.from.extend(v) } else { a.into.extend(v) }
                 }
-                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit です"),
+                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@suppress です"),
             }
         }
-        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない
+        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さにだけ使う
         let sees = |p: &Self| matches!(p.peek2(), T::Id(_));
         if self.eat("pub") || (self.is("sub") && sees(self) && self.eat("sub")) {
+            a.open = true;
         } else if self.is("pri") && sees(self) {
             self.bump();
             a.pri = true;
@@ -331,7 +368,9 @@ impl Parser<'_> {
     fn members(&mut self, kind: Kind) -> Res<Members> {
         self.want("{")?;
         let mut m = Members::default();
+        let mark = self.sups.len();
         while !self.eat("}") {
+            self.close(mark);
             let (attrs, _) = self.attrs()?;
             self.convert_attrs(&attrs, matches!(kind, Kind::Struct) && !self.is("fn") && !self.is("const"), false)?;
             if self.is("fn") {
@@ -396,9 +435,10 @@ impl Parser<'_> {
         let mut tps = self.tparams()?;
         self.want("(")?;
         let (mut first, mut many) = (true, false);
-        let mut defs = vec![];
+        let (mut defs, mut at) = (vec![], vec![]);
         let params = self.list(")", |p| {
             let s = p.span();
+            at.push(s);
             let me = |p: &Self, k| TyExpr { k, span: s.to(p.prev()) };
             let first = std::mem::replace(&mut first, false);
             if many {
@@ -416,6 +456,7 @@ impl Parser<'_> {
                 return Ok(("self".into(), m, me(p, TyK::Name("Self".into(), vec![]))));
             }
             let n = p.name()?;
+            *at.last_mut().unwrap() = s.to(p.prev());
             p.want(":")?;
             if p.eat("...") {
                 many = true;
@@ -448,7 +489,7 @@ impl Parser<'_> {
         } else {
             Some(self.block()?)
         };
-        Ok(Func { name, span, tps, params, defs, many, alt, ret, body, attrs })
+        Ok(Func { name, span, tps, params, at, defs, many, alt, ret, body, attrs })
     }
     /// 呼び出しの引数。`tls: true` と `...list` も書ける
     fn args(&mut self) -> Res<Vec<Expr>> {
@@ -547,9 +588,18 @@ impl Parser<'_> {
             if *self.peek() == T::Eof {
                 return err(lo, "{ が閉じていません");
             }
+            let mark = self.sups.len();
+            while self.is("@") {
+                self.bump();
+                if !self.eat("suppress") {
+                    return err_help(self.span(), "文に付けられるのは @suppress だけです", "@suppress(unused) のように、警告の名前を書きます");
+                }
+                self.suppress()?;
+            }
             let s = self.span();
             let k = self.stmt()?;
             let span = s.to(self.prev());
+            self.close(mark);
             match k {
                 S::Expr(e) => {
                     if self.eat(";") {
@@ -1023,11 +1073,12 @@ impl Parser<'_> {
                     v.push(match p {
                         Piece::Lit(s) => StrPart::Lit(s),
                         Piece::Code(r) => {
-                            let mut p = Parser { src: self.src, t: lex_range(self.src, r)?, i: 0, no_pipe: false };
+                            let mut p = Parser { src: self.src, t: lex_range(self.src, r)?, i: 0, no_pipe: false, sups: vec![] };
                             let e = p.expr()?;
                             if *p.peek() != T::Eof {
                                 return err(p.span(), "{ } の中に書けるのは、式1つだけです");
                             }
+                            self.sups.extend(p.sups);
                             StrPart::Expr(e)
                         }
                     });
@@ -1097,6 +1148,11 @@ impl Parser<'_> {
                 }
                 "loop" => E::Loop(self.block()?, label),
                 "return" => E::Return(self.value()?),
+                "unreachable" => {
+                    self.want("(")?;
+                    self.want(")")?;
+                    E::Unreachable
+                }
                 "break" => {
                     let l = match (self.peek().clone(), self.peek2()) {
                         (T::Id(x), T::P(";" | "}")) if x != "true" && x != "false" && self.src[..lo.lo as usize].contains(&format!("{x}:")) => {

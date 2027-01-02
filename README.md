@@ -35,7 +35,7 @@ cargo test --release
 | | 無くす予定 |
 |---|---|
 | `else` の無い `read` に、合わない入力が来た | 段階4 |
-| `assert` が成り立たない | 残す |
+| `assert` が成り立たない、`unreachable()` に来た | 残す |
 | 移動した変数を使った | 段階5 |
 | `&mut` の参照の先が、別のものに変わった | 段階5 |
 | 再帰が深すぎる | 残る |
@@ -43,7 +43,30 @@ cargo test --release
 
 `@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。
 
-**警告 (1種類)**: 一度も呼ばれない関数 (中を調べていないため)
+**警告 (12種類)**
+
+| 名前 | 出るとき |
+|---|---|
+| `unused` | 使っていない変数・引数 / 呼ばれない関数 / 使っていない `struct` `enum` `union` `trait` `const` |
+| `unused_result` | 計算や関数の結果を捨てている |
+| `unused_assign` | 入れた値が、一度も読まれない |
+| `unused_mut` | 書き換えない変数に `mut` が付いている |
+| `always` | 条件が、いつも真か、いつも偽 |
+| `endless` | 必ず自分を呼び続ける関数 |
+| `needless` | 要らない `else` / 要らない `assert` / 要らない `allow(panic)` / 要らない `@suppress` |
+
+関数だけを見ると要りそうでも、今の呼び出し方なら要らない条件・`else`・`assert` にも、「今の呼び出し方では」と付けて知らせます。
+その関数が `pub` か `sub` なら、外から別の呼び方をされるかもしれないので、「弱い警告」にします。trait などに合わせた使わない引数も、同じ分け方です。
+
+わざとなら、`@suppress(名前)` を、宣言か文の前に付けます。ファイル全体なら `@file suppress(名前);` です。
+定数に付けた `@suppress(always)` は、その定数を使った条件に効きます。変数・引数・関数は、名前を `_` で始めても `unused` が消えます。
+
+```
+@suppress(always)
+const DEBUG: bool = false;
+```
+
+`match` の来ない腕と、必ず失敗する `assert` は、警告ではなくエラーです。
 
 ## 中の流れ
 
@@ -58,6 +81,8 @@ cargo test --release
 | `check/pick.rs` | 呼ぶ関数を選び、引数を並べる。`From` の変換 |
 | `check/inst.rs` | 型の引数ごとに、関数と型を作る |
 | `check/func.rs` | 関数の値、`Map`、`Set` |
+| `check/useful.rs` | `match` の来ない腕を見つける |
+| `lint.rs` | 警告を集め、`@suppress` で消したものを除く |
 | `run.rs` | その木をたどって実行する |
 | `prove/` | 添字の範囲外・桁あふれ・ゼロ除算などが起きないことを、関数をまたいで示す。`solve.rs` が自作の証明器 |
 | `diag.rs` | エラーの表示 |

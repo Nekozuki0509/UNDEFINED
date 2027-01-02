@@ -79,13 +79,26 @@ impl<'a> Cx<'a> {
                 self.check(st, Kind::Some, *span, c);
                 x
             }
-            H::Else(a, e) => {
+            H::Cond(a, span) => {
+                let f = self.cond(st, a);
+                self.mark(st, Mark::True(*span), &f);
+                self.mark(st, Mark::False(*span), &f.not());
+                V::Bool(f)
+            }
+            H::Else(a, e, span) => {
                 // a の途中で失敗すると、そこまでの書き換えは残る
                 let m = self.mods_of(h, &[&**a]);
                 let (mut ok, mut bad) = (st.clone(), st.clone());
-                let old = std::mem::replace(&mut self.report, false);
+                let look = self.report && self.marks.is_some();
+                let (old, sites) = (std::mem::replace(&mut self.report, look), look.then(|| std::mem::take(&mut self.sites)));
                 let v = self.eval(&mut ok, a);
                 self.report = old;
+                if let Some(sites) = sites {
+                    // 中に失敗する所が1つも無ければ、else は要らない
+                    let now = std::mem::replace(&mut self.sites, sites);
+                    let fine = now.values().all(|s| s.ok) && !reads(a);
+                    self.mark(st, Mark::Else(*span), if fine { &F::True } else { &F::False });
+                }
                 self.havoc(&mut bad, &m);
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
@@ -493,9 +506,18 @@ impl<'a> Cx<'a> {
                 }
                 self.method(st, *m, a, *span)
             }
-            H::Assert(c, _) => {
+            H::Assert(c, span) => {
+                // `unreachable()`
+                if let H::Const(Value::Bool(false)) = **c {
+                    st.assume(F::False);
+                    return unit_v();
+                }
                 let c = self.cond(st, c);
-                st.assume(c);
+                self.mark(st, Mark::Fail(*span), &c.not());
+                self.mark(st, Mark::Hold(*span), &c);
+                if !self.skip.contains(span) {
+                    st.assume(c);
+                }
                 unit_v()
             }
             H::ReadVar(i, t, _) => {
@@ -1498,6 +1520,12 @@ fn blur_sh(s: &Sh, t: &Ty) -> Sh {
         (Sh::Tup(v), Ty::Tup(t)) => Sh::Tup(v.iter().zip(t).map(|(s, t)| blur_sh(s, t)).collect()),
         (_, t) => Sh::Any(t.clone()),
     }
+}
+/// 入力を読むか。入力は、いつでも合わないことがある
+fn reads(h: &H) -> bool {
+    let mut hit = matches!(h, H::ReadVar(..));
+    h.kids(&mut |h| hit = hit || reads(h));
+    hit
 }
 fn constant(v: &Value) -> V {
     match v {

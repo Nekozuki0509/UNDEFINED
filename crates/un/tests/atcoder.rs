@@ -1,6 +1,9 @@
 //! AtCoder の問題を、公式の入力例で答え合わせする。
 //! 入力例は cargo-compete が保存した形 (`*.yml`) のまま使う。
 
+#[path = "common/audit.rs"]
+#[allow(dead_code)]
+mod audit;
 mod common;
 
 /// `in: |` と `out: |` の続きを取り出す。
@@ -36,8 +39,13 @@ fn samples() {
         let cs = cases(&std::fs::read_to_string(f.with_extension("yml")).unwrap());
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         assert!(!cs.is_empty(), "{name} に入力例がありません");
+        match un::compile(&src) {
+            Ok(w) => bad.extend(w.iter().map(|w| w.render(&name, &src))),
+            Err(e) => bad.push(e[0].render(&name, &src)),
+        }
         for (i, (input, want)) in cs.iter().enumerate() {
             n += 1;
+            bad.extend(audit::lint(&src, input));
             let (got, e) = common::run(&src, input);
             if name == "abc404-a" {
                 // 答えが何通りもある問題。S に無い小文字なら、どれでも正しい

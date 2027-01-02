@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, s: [char], t: [char] };
+    read { _n: usize, s: [char], t: [char] };
     let mut an = 0;
     for (s, t) |a, b| { if a != b { an += 1; } }
     print(an);

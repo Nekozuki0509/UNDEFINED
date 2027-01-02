@@ -135,6 +135,8 @@ pub enum E {
     Break(Option<String>, Option<Box<Expr>>),
     Continue(Option<String>),
     Return(Option<Box<Expr>>),
+    /// `unreachable()`
+    Unreachable,
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +213,8 @@ pub struct Func {
     pub tps: Vec<TParam>,
     /// 名前、`mut` かどうか、型
     pub params: Vec<(String, bool, TyExpr)>,
+    /// 引数ごとの、名前の位置
+    pub at: Vec<Span>,
     /// 引数ごとの既定値。並びは `params` と同じ
     pub defs: Vec<Option<Expr>>,
     /// 最後の引数が `xs: ...T` か。型は `Vec<T>` にしてある
@@ -241,6 +245,8 @@ pub struct Attrs {
     pub final_: bool,
     pub override_: bool,
     pub pri: bool,
+    /// `pub` か `sub`。パッケージの外からも呼べる
+    pub open: bool,
     pub implicit: bool,
     /// `@from(Account)` と `@into(Theirs)`。フィールドに付けたときは、相手のフィールドの名前
     pub from: Vec<(String, Span)>,
@@ -316,8 +322,20 @@ pub struct Impl {
     pub funcs: Vec<Func>,
 }
 
+/// `@suppress(unused)`。名前と、その位置と、効く範囲
+#[derive(Clone, Debug)]
+pub struct Suppress {
+    pub name: String,
+    pub span: Span,
+    pub range: Span,
+}
+/// 使われているかを調べる、型や定数。名前、その位置、全体の範囲
+pub type Item = (String, Span, Span);
+
 #[derive(Clone, Debug, Default)]
 pub struct File {
+    pub sups: Vec<Suppress>,
+    pub items: Vec<Item>,
     /// `@file allow(..)` で許可したもの
     pub allow: Vec<(String, Span)>,
     /// `@file prove_steps(10000)`

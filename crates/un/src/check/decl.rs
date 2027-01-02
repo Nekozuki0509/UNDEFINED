@@ -749,6 +749,7 @@ fn conversion(f: &File, a: &TypeDecl, z: &TypeDecl, span: Span, implicit: bool) 
         span,
         tps: vec![],
         params: vec![(" from".into(), false, name(&a.name))],
+        at: vec![span],
         defs: vec![None],
         many: false,
         alt: None,
