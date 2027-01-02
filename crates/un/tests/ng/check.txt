@@ -19,7 +19,6 @@ for 0..3 |Some(x)| { }  //! 必ず当てはまるパターンだけ
 match 3 { 1 => 2, else => 3 };  //! match の対象がありません
 let s = "あい"; print(s[0]);  //! [ ] は使えません
 let x = if true { 1 } else { "a" };  //! 必要ですが、&str です
-return; print(1);  //! この文には来ません
 break;  //! ループの外では使えません
 read { n: usize } else { print(1); };  //! この先へ進めません
 read { n: usize }?; n += 1;  //! n は書き換えられません
@@ -38,7 +37,6 @@ read { n: u8 }?; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ま�
 read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
 enum E { A, B(u8) } fn main() { let e = E::A; print(e match { .B(_) => 1, .B(3) => 2, .A => 3 }); }  //! この腕には来ません
 assert(false);  //! この assert は、必ず失敗します
-let x = unreachable(); print(x);  //! この文には来ません
 error A { } fn f() -> u8 { fail A { } } fn main() { f(); }  //! f は失敗するかもしれません (A)
 error A { } fn f() -> u8 { fail A { } } fn main() { print([1, 2].map(|x| f()?)); }  //! map は失敗するかもしれません (A)
 error A { } fn f() -> u8 { fail A { } } fn main() { let g = f; print(g()); }  //! g は失敗するかもしれません (A)
@@ -116,3 +114,4 @@ struct S { k: u8<0..3> } fn main() { let mut s = S { k: 1 }; let S { k, .. } = &
 struct S { t: (u8<0..3>, u8) } fn main() { let mut v = Vec[S { t: (1, 2) }]; for &mut v |S { t: (a, _), .. }| { a = 9; } }  //! 範囲を書いたフィールドは、&mut で借りられません
 struct A { } struct B { } fn main() { let v = [A { }, B { }]; }  //! A が必要ですが、B です
 fn main() { let s = Set[1; 3]; }  //! Set は、[値; 個数] の形では作れません
+return; print(1 + "a");  //! 数が必要ですが

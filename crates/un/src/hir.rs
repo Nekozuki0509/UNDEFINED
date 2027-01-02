@@ -384,6 +384,8 @@ pub struct Program {
     pub written: Vec<Written>,
     /// 値を捨てている文
     pub dropped: Vec<Span>,
+    /// 来ない文のまとまり
+    pub dead: Vec<Span>,
     /// 失敗しないのに付いている `?`
     pub tries: Vec<Span>,
     /// 効き目の無い `@file critical(..)` や `@try` などと、その理由

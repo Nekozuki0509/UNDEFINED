@@ -92,6 +92,7 @@ impl Checker {
             fixed: vec![],
             lint,
             dropped: vec![],
+            dead: vec![],
             allow_at,
             fails: vec![],
             found: vec![],
@@ -167,7 +168,7 @@ impl Checker {
             })
             .collect();
         let steps = f.steps.unwrap_or(crate::prove::STEPS);
-        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), marks: c.useless_marks(), throwing: std::mem::take(&mut c.throwing), lambdas: i.lambdas })
+        Ok(Program { allow_panic: allow_at.is_some(), allow_at, dropped, dead: std::mem::take(&mut c.dead), sups: f.sups.clone(), items: f.items.clone(), claims: HashMap::new(), written, steps, adts, funcs, main, ints, copy, vts: i.vts, calls: i.calls, objs: i.objs, tys, tries: c.useless_tries(), marks: c.useless_marks(), throwing: std::mem::take(&mut c.throwing), lambdas: i.lambdas })
     }
 }
 
@@ -218,6 +219,8 @@ struct Checker {
     lint: bool,
     /// 値を捨てている文
     dropped: Vec<Span>,
+    /// 来ない文のまとまり
+    dead: Vec<Span>,
     /// `@file allow(panic)` の位置
     allow_at: Option<Span>,
     /// 関数ごとの、前に読んだときにわかったエラー
@@ -289,6 +292,7 @@ struct Var {
     errs: Option<Rc<BTreeSet<usize>>>,
 }
 
+#[derive(Clone)]
 struct Loop {
     label: Option<String>,
     /// `break 値` の型。値を返せないループなら `None`
@@ -2202,20 +2206,39 @@ impl Checker {
     }
 
     // ---- 文 ----
+    /// 来ない文。型は調べるが、動かさない。ここから抜けることも、失敗することも無いものとする
+    fn unreachable(&mut self, v: &[Stmt], last: Option<&Expr>) -> Res<()> {
+        let spans = || v.iter().map(|s| s.span).chain(last.map(|e| e.span));
+        let (lo, hi) = (spans().map(|s| s.lo).min().unwrap(), spans().map(|s| s.hi).max().unwrap());
+        self.dead.push(Span { lo, hi });
+        let keep = (self.loops.clone(), self.now.clone(), self.uninit.clone());
+        for s in v {
+            self.stmt(s)?;
+        }
+        if let Some(e) = last {
+            self.val(e, None)?;
+        }
+        (self.loops, self.now, self.uninit) = keep;
+        Ok(())
+    }
     fn block(&mut self, bl: &Block, want: Option<&Ty>) -> Res<(H, Ty)> {
         self.scoped(|c| {
             let mut out = vec![];
             let mut never = false;
-            for s in &bl.stmts {
+            for (i, s) in bl.stmts.iter().enumerate() {
                 if never {
-                    return err(s.span, "この文には来ません");
+                    c.unreachable(&bl.stmts[i..], bl.last.as_deref())?;
+                    return Ok((H::Block(out), Ty::Never));
                 }
                 let (h, t) = c.stmt(s)?;
                 out.push(h);
                 never = c.inf.get(&t) == Ty::Never;
             }
             let t = match &bl.last {
-                Some(e) if never => return err(e.span, "この式には来ません"),
+                Some(e) if never => {
+                    c.unreachable(&[], Some(e))?;
+                    Ty::Never
+                }
                 Some(e) => {
                     // `()` がほしい所の最後の式は、値を捨てる文と同じ扱いにする
                     let unit_want = want.is_some_and(|w| is_unit(&c.inf.get(w)));
@@ -2305,6 +2328,10 @@ impl Checker {
                     None => self.val(e, None)?,
                 };
                 if self.inf.get(&ty) == Ty::Never {
+                    // この先の、来ない所でも名前は使える
+                    if let P::Bind(x, m) = &p.k {
+                        self.declare(x, Ty::Never, *m, p.span);
+                    }
                     return Ok((h, Ty::Never));
                 }
                 let p = self.pat(p, &ty, false)?;
