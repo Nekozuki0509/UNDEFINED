@@ -16,6 +16,8 @@ pub struct Known {
     pub fails: Vec<BTreeSet<usize>>,
     pub slots: Rc<HashMap<usize, BTreeSet<usize>>>,
     pub made: HashMap<usize, BTreeSet<usize>>,
+    /// どこかで、大事なものとして投げたエラー
+    pub raised: BTreeSet<usize>,
 }
 
 /// まだ誰も受けていないエラーの、場所と、関数の名前と、trait や親の関数なら、失敗する実装の1つ
@@ -39,6 +41,14 @@ pub fn with_prelude(f: &File) -> File {
     types.append(&mut f.types);
     f.types = types;
     f
+}
+
+/// 大事なエラーを、受ける所の外まで運ぶ
+pub fn warm(h: H, hot: &[usize]) -> H {
+    if hot.is_empty() { h } else { H::Hot(b(h), hot.to_vec()) }
+}
+pub fn cool(h: H, hot: &[usize]) -> H {
+    if hot.is_empty() { h } else { H::Cool(b(h)) }
 }
 
 impl Checker {
@@ -116,7 +126,7 @@ impl Checker {
     /// 今読んでいる関数のエラーのうち、`w` に無いもの
     fn beyond(&self, w: &BTreeSet<usize>) -> BTreeSet<usize> {
         let w = self.inf.resolve(w);
-        if w.contains(&ANY) { BTreeSet::new() } else { self.inf.resolve(&self.now).difference(&w).copied().collect() }
+        self.inf.resolve(&self.now).into_iter().filter(|i| !covers(&w, *i)).collect()
     }
     /// 外から見えず、`fails` も書いていない関数。実装がどれも見えているので、合わせる側に制限は要らない
     fn free(&self, id: usize) -> bool {
@@ -177,16 +187,20 @@ impl Checker {
     }
     /// `fails` の後に書いた型。親を書けば、その子も入る
     pub fn fails_ty(&mut self, e: &Fails) -> Res<BTreeSet<usize>> {
-        let t = match e {
-            Fails::Any => return Ok(BTreeSet::from([ANY])),
-            Fails::Never => return Ok(BTreeSet::new()),
-            Fails::Of(t) => t,
-        };
-        let ty = self.ty(t)?;
-        let mut out = BTreeSet::new();
-        for t2 in if let Ty::Union(v) = &ty { v.to_vec() } else { vec![ty] } {
+        let mut out: BTreeSet<usize> = e.any.then_some(ANY).into_iter().collect();
+        let mut all = vec![];
+        for (mark, t) in &e.of {
+            let ty = self.ty(t)?;
+            let v = if let Ty::Union(v) = &ty { v.to_vec() } else { vec![ty] };
+            all.extend(v.into_iter().map(|t2| (*mark, t, t2)));
+        }
+        for (mark, t, t2) in all {
             match t2 {
-                Ty::Adt(i, _) if self.ts.adts[i].is_error => self.kinds_of(i, &mut out),
+                Ty::Adt(i, _) if self.ts.adts[i].is_error => {
+                    let mut kinds = BTreeSet::new();
+                    self.kinds_of(i, &mut kinds);
+                    out.extend(kinds.into_iter().map(|k| self.level(k, mark)));
+                }
                 t2 => return err_help(t.span, format!("fails の後には、error を書きます。{} は違います", self.show(&t2)), "どのエラーでもよいなら fails _ と書きます"),
             }
         }
@@ -255,6 +269,8 @@ impl Checker {
         let passed = std::mem::take(&mut self.passed);
         let mut out = BTreeSet::new();
         for i in s {
+            // 最初からあるエラーは、ここで大事かどうかが決まる
+            let i = if i == PARSE || i == INPUT { self.level(i, None) } else { i };
             // 関数の外では、渡した関数のエラーに変わる。自分の引数の関数を呼んだのなら、そのまま
             match passed.iter().find(|p| p.0 == i) {
                 Some(p) => out.extend(&p.1),
@@ -268,22 +284,26 @@ impl Checker {
             out.extend(w);
         }
         let of = self.cause.take();
-        if !self.inf.resolve(&out).is_empty() {
+        let all = self.inf.resolve(&out);
+        self.seen.extend(all.iter().map(|i| kind(*i)));
+        if !all.is_empty() {
             self.throwing.insert(span);
             self.pending.push((span, name.into(), out, of));
         }
     }
     fn names(&self, s: &BTreeSet<usize>) -> String {
         let s = self.inf.resolve(s);
-        let mut v: Vec<String> = s.iter().filter_map(|i| self.ts.adts.get(*i)).map(|a| a.name.trim().to_string()).collect();
-        if s.len() > v.len() {
+        // 両方ありうるなら、大事なほうだけを見せる
+        let mut v: Vec<String> = s.iter().filter(|i| !s.contains(&i.wrapping_add(CRIT))).filter_map(|i| Some(format!("{}{}", if is_crit(*i) { "@critical " } else { "" }, self.ts.adts.get(kind(*i))?.name.trim()))).collect();
+        if s.iter().any(|i| is_open(*i)) {
             v.push("_".into());
         }
         v.join(" | ")
     }
     /// どのエラーかわからないものがあれば、全部の種類にする
     fn every(&self, s: &BTreeSet<usize>) -> BTreeSet<usize> {
-        let (n, s) = (self.ts.adts.len(), self.inf.resolve(s));
+        let n = self.ts.adts.len();
+        let s: BTreeSet<usize> = self.inf.resolve(s).into_iter().map(kind).collect();
         let known = s.iter().copied().filter(|i| *i < n);
         if s.iter().all(|i| *i < n) {
             return known.collect();
@@ -295,7 +315,13 @@ impl Checker {
         let first = self.pending.drain(mark..).next();
         match first {
             Some((span, name, s, of)) => {
-                let r = err_help(span, format!("{name} は失敗するかもしれません ({})", self.names(&s)), "呼び出し元へ伝えるなら ? を付け、ここで受けるなら else { .. } を書きます");
+                // 大事なものは、名前を書くまで受けたことにならない
+                let hot = self.inf.resolve(&s).into_iter().find(|i| is_crit(*i)).map(|i| self.ts.adts[kind(i)].name.trim().to_string());
+                let help = match hot {
+                    Some(n) => format!("{n} は @critical なので、else match {{ {n} e => .. }} のように名前を書いて受けるか、? で呼び出し元へ伝えます"),
+                    None => "呼び出し元へ伝えるなら ? を付け、ここで受けるなら else { .. } を書きます".into(),
+                };
+                let r = err_help(span, format!("{name} は失敗するかもしれません ({})", self.names(&s)), help);
                 r.map_err(|mut e| {
                     e.why = self.why(&s, of);
                     e
@@ -424,7 +450,9 @@ impl Checker {
             return Ok((self.expr(s, None)?, None, None));
         }
         let (r, all) = self.catching(s)?;
-        if all.is_empty() {
+        let named = self.named_arms(arms, true)?;
+        let (all, hot) = self.part(all, &named);
+        if all.is_empty() && hot.is_empty() {
             let (R::Val { ty, .. } | R::Pl { ty, .. }) = &r;
             let t = self.unref(ty);
             if matches!(t, Ty::Adt(i, _) if self.ts.adts[i].is_enum) {
@@ -435,8 +463,138 @@ impl Checker {
         let (h, t) = self.value(r, s.span)?;
         let all = all.into_iter().flat_map(|p| p.2).collect::<BTreeSet<_>>();
         let arms = self.alive(arms, &all)?;
+        self.soft = Some(Rc::new(self.inf.resolve(&all)));
         let (some, all) = if all.is_empty() { (false, BTreeSet::from([PARSE])) } else { (true, all) };
-        Ok((self.caught(h, t, all, s.span), arms, Some(some)))
+        let R::Val { h, ty, .. } = self.caught(warm(h, &hot), t, all, s.span) else { unreachable!() };
+        Ok((val(cool(h, &hot), ty), arms, Some(some)))
+    }
+    /// この種類のエラーは、ふだん大事か。近い親に書いたものが先
+    pub fn level(&self, i: usize, mark: Option<bool>) -> usize {
+        let crit = mark.unwrap_or_else(|| {
+            let (mut at, mut left) = (Some(i), self.ts.error_parent.len());
+            while let Some(k) = at.filter(|_| left > 0) {
+                if let Some(c) = self.ts.crits.get(&k) {
+                    return *c;
+                }
+                (at, left) = (self.ts.error_parent[k], left - 1);
+            }
+            false
+        });
+        if crit { i + CRIT } else { i }
+    }
+    /// `fail a`。投げ直したものは、印が無ければ、受けたときの扱いを引き継ぐ
+    pub fn throw(&mut self, a: &Expr, h: &H, many: &[usize], mark: Option<bool>) -> Option<bool> {
+        let made = matches!(h, H::Obj(..));
+        let from = if let E::Var(n) = &a.k { self.lookup(n).and_then(|i| self.vars[i].errs.clone()) } else { None };
+        for i in many {
+            let mut kinds = BTreeSet::new();
+            if made {
+                kinds.insert(*i);
+            } else {
+                self.kinds_of(*i, &mut kinds);
+            }
+            for k in kinds {
+                // 受けた中に無い種類は、ここには来ない
+                if from.as_ref().is_some_and(|f| !f.contains(&k) && !f.contains(&(k + CRIT)) && !f.iter().any(|i| is_open(*i))) {
+                    continue;
+                }
+                let had: Vec<usize> = from.iter().flat_map(|f| [k, k + CRIT].into_iter().filter(|i| f.contains(i))).collect();
+                self.seen.insert(k);
+                if mark.is_some() || made || had.is_empty() {
+                    self.now.insert(self.level(k, mark));
+                    // どこから来たかわからない値は、大事かもしれない
+                    if mark.is_none() && !made && self.raised.contains(&k) {
+                        self.now.insert(k + CRIT);
+                    }
+                } else {
+                    self.now.extend(had);
+                }
+            }
+        }
+        self.raised.extend(self.now.iter().filter(|i| is_crit(**i)).map(|i| kind(*i)));
+        mark.or_else(|| made.then(|| is_crit(self.level(many[0], None))))
+    }
+    pub fn holds_error(&self, t: &Ty) -> bool {
+        match self.unref(t) {
+            Ty::Adt(i, _) => self.ts.adts[i].is_error,
+            Ty::Union(v) => v.iter().all(|t| self.holds_error(t)),
+            _ => false,
+        }
+    }
+    /// 受けてよいものと、名前を書いていない大事なものに分ける。大事なものは、受けないで残す。2つ目は、その error の値の番号
+    pub fn part(&mut self, pend: Vec<Pending>, named: &BTreeSet<usize>) -> (Vec<Pending>, Vec<usize>) {
+        let hot: BTreeSet<usize> = pend.iter().flat_map(|p| self.inf.resolve(&p.2)).filter(|i| is_crit(*i) && !named.contains(&kind(*i))).map(kind).collect();
+        if hot.is_empty() {
+            return (pend, vec![]);
+        }
+        let mut out = vec![];
+        for (at, name, s, of) in pend {
+            let (x, y): (BTreeSet<usize>, BTreeSet<usize>) = self.inf.resolve(&s).into_iter().partition(|i| hot.contains(&kind(*i)));
+            if !x.is_empty() {
+                self.pending.push((at, name.clone(), x, of));
+            }
+            if !y.is_empty() {
+                out.push((at, name, y, of));
+            }
+        }
+        (out, hot.iter().map(|i| self.ts.adts[*i].con).collect())
+    }
+    /// 全部を受ける `else { .. }` の対象。大事なものが残れば、間違い
+    pub fn catch_all(&mut self, e: &Expr) -> Res<R> {
+        let (r, pend) = self.catching(e)?;
+        let mark = self.pending.len();
+        self.part(pend, &BTreeSet::new());
+        self.settle(mark)?;
+        Ok(r)
+    }
+    /// 腕に名前を書いてあるエラー。親の名前は、親も大事なときだけ数える。`result` なら、`Err(..)` の中を見る
+    fn named_arms(&mut self, arms: &[Arm], result: bool) -> Res<BTreeSet<usize>> {
+        let mut out = BTreeSet::new();
+        for p in arms.iter().filter_map(|a| a.pat.as_ref()) {
+            match &p.k {
+                P::Con(None, n, PArgs::Tup(v)) if result && n == "Err" && v.len() == 1 => out.extend(self.named_exact(&v[0])?),
+                _ if !result => out.extend(self.named_exact(p)?),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+    fn named_exact(&mut self, p: &Pat) -> Res<BTreeSet<usize>> {
+        let mut out = BTreeSet::new();
+        match &p.k {
+            P::Or(v) => {
+                for p in v {
+                    out.extend(self.named_exact(p)?);
+                }
+            }
+            P::Ty(t, _) => {
+                let t = self.ty(t)?;
+                let v = if let Ty::Union(v) = &t { v.to_vec() } else { vec![t] };
+                out.extend(v.iter().filter_map(|t| if let Ty::Adt(i, _) = t { Some(*i) } else { None }));
+            }
+            P::Con(Some(n), ..) | P::Con(None, n, _) => {
+                if let Some(Named::Adt(i)) = self.ts.names.get(n) {
+                    out.insert(*i);
+                }
+            }
+            _ => {}
+        }
+        // 親も大事なら、その名前を書いた人は、大事だとわかっている
+        for i in out.clone() {
+            if is_crit(self.level(i, None)) {
+                self.kinds_of(i, &mut out);
+            }
+        }
+        Ok(out)
+    }
+    /// 一度も起きないエラーを書いた `@file critical(..)` など
+    pub fn useless_marks(&self) -> Vec<Span> {
+        let hit = |i: usize| {
+            let mut kinds = BTreeSet::new();
+            self.kinds_of(i, &mut kinds);
+            !kinds.is_disjoint(&self.seen)
+        };
+        self.marks.iter().filter(|m| !hit(m.0)).map(|m| m.1).collect()
     }
     /// 今わかっているエラーだけを見ると間違いだが、読み直すと変わるかもしれないもの
     pub fn later(&mut self, r: Res<()>) -> Res<()> {
@@ -508,7 +666,7 @@ impl Checker {
             }
         };
         let ty = self.id(&e, span);
-        (e, Errs { cases, ty })
+        (e, Errs { cases, ty, any: false })
     }
     /// `a else match { .. }` と `a else |e| { .. }`。受けきれなかった種類は、外側が受ける
     pub fn else_match(&mut self, a: &Expr, arms: &[Arm], span: Span, want: Option<&Ty>) -> Res<R> {
@@ -517,17 +675,24 @@ impl Checker {
             Some(w) => (self.coerce(r, w, a.span)?, w.clone()),
             None => self.value(r, a.span)?,
         };
-        let all: BTreeSet<usize> = pend.iter().flat_map(|p| self.inf.resolve(&p.2)).collect();
+        let named = self.named_arms(arms, false)?;
+        let (pend, hot) = self.part(pend, &named);
+        let from: BTreeSet<usize> = pend.iter().flat_map(|p| self.inf.resolve(&p.2)).collect();
+        let all: BTreeSet<usize> = from.iter().map(|i| kind(*i)).collect();
         if all.is_empty() {
+            if !hot.is_empty() {
+                return Ok(val(h, t));
+            }
             self.later(err_help(a.span, "失敗することが無いので、エラーは受けられません", "Option や添字の失敗を受けるなら、|e| や match を付けずに else { .. } と書きます"))?;
             return Ok(val(h, t));
         }
         let kept = self.alive(arms, &all)?;
         let arms = kept.as_deref().unwrap_or(arms);
-        let (e, errs) = self.errs(&all, span);
+        let (e, mut errs) = self.errs(&all, span);
+        errs.any = arms.first().is_some_and(|a| a.pat.as_ref().is_none_or(|p| matches!(p.k, P::Bind(..) | P::Wild)));
         let before = self.uninit.clone();
         let mut ends = vec![before.clone()];
-        self.soft = true;
+        self.soft = Some(Rc::new(from));
         let (rows, _) = self.rows(arms, &e, Via::Own, &mut Some(t.clone()), &mut ends, None)?;
         self.merge_all(ends, before);
         let pats: Vec<&Pat> = arms.iter().filter(|a| a.guard.is_none()).filter_map(|a| a.pat.as_ref()).collect();
@@ -537,12 +702,12 @@ impl Checker {
         let done = |s: &mut Self, i: usize| whole || i < n && s.missing(&Ty::Adt(i, Rc::default()), &pats).is_none();
         let rest: BTreeSet<usize> = all.iter().copied().filter(|i| !done(self, *i)).collect();
         for (at, name, s, of) in pend {
-            let s: BTreeSet<usize> = self.inf.resolve(&s).intersection(&rest).copied().collect();
+            let s: BTreeSet<usize> = self.inf.resolve(&s).into_iter().filter(|i| rest.contains(&kind(*i))).collect();
             if !s.is_empty() {
                 self.pending.push((at, name, s, of));
             }
         }
-        Ok(val(H::Sift(b(h), rows, errs, span), t))
+        Ok(val(cool(H::Sift(b(warm(h, &hot)), rows, errs, span), &hot), t))
     }
     /// `h` の結果か、`all` のどれかのエラーかを、`Result` の値にする。
     fn caught(&mut self, h: H, t: Ty, all: BTreeSet<usize>, span: Span) -> R {
@@ -560,10 +725,16 @@ impl Checker {
         match on {
             OnFail::Pass(s) => {
                 self.leaves(*s, "?")?;
-                self.now.insert(INPUT);
+                self.seen.insert(INPUT);
+                self.now.insert(self.level(INPUT, None));
                 Ok((H::Pass(b(h), *s), unit()))
             }
             OnFail::Bind(p, body) => {
+                self.raise(BTreeSet::from([INPUT]), "read", span);
+                let (pend, mark) = (self.pending.pop().into_iter().collect(), self.pending.len());
+                let named = self.named_exact(p)?;
+                self.part(pend, &named);
+                self.settle(mark)?;
                 let R::Val { h, .. } = self.caught(h, unit(), BTreeSet::from([INPUT]), span) else { unreachable!() };
                 let (q, eh) = self.scoped(|c| {
                     let q = c.pat(p, &Ty::Adt(INPUT, Rc::default()), false)?;

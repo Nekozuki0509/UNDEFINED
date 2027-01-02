@@ -137,18 +137,26 @@ impl Parser<'_> {
                         };
                         self.want(")")?;
                     }
+                    m @ ("critical" | "minor") => {
+                        let crit = m == "critical";
+                        self.want("(")?;
+                        f.marks.extend(self.list(")", |p| Ok((crit, p.name()?, p.prev())))?);
+                    }
                     "suppress" => {
                         self.suppress()?;
                         let all = Span { lo: 0, hi: self.src.len() as u32 };
                         self.sups[mark..].iter_mut().for_each(|s| s.range = all);
                     }
-                    _ => return err(self.prev(), "@file の後は allow(..) か suppress(..) か prove_steps(..) です"),
+                    _ => return err(self.prev(), "@file の後は allow(..)、critical(..)、minor(..)、suppress(..)、prove_steps(..) のどれかです"),
                 }
                 self.want(";")?;
                 continue;
             }
             let (attrs, _) = self.attrs()?;
             let (st, im) = (self.is("struct"), self.is("impl"));
+            if attrs.critical && !self.is("error") {
+                return err_help(self.span(), "@critical を付けられるのは error だけです", "投げる所で変えるなら、fail @critical .. と書きます");
+            }
             self.convert_attrs(&attrs, st, im || (st && !(attrs.from.is_empty() && attrs.into.is_empty())))?;
             if self.is("fn") {
                 for g in self.funcs(attrs)? {
@@ -234,13 +242,14 @@ impl Parser<'_> {
                 "final" => a.final_ = true,
                 "override" => a.override_ = true,
                 "implicit" => a.implicit = true,
+                "critical" => a.critical = true,
                 "suppress" => self.suppress()?,
                 "from" | "into" => {
                     self.want("(")?;
                     let v = self.list(")", |p| Ok((p.name()?, p.prev())))?;
                     if n == "from" { a.from.extend(v) } else { a.into.extend(v) }
                 }
-                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@suppress です"),
+                _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@critical、@suppress です"),
             }
         }
         // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さと、fails を推論するかに使う
@@ -533,22 +542,37 @@ impl Parser<'_> {
         if !self.eat("fails") {
             return Ok(None);
         }
-        if self.eat("_") {
-            return Ok(Some(Fails::Any));
-        }
+        let mut f = Fails { any: false, of: vec![] };
         if self.eat("!") {
-            return Ok(Some(Fails::Never));
+            return Ok(Some(f));
         }
-        let t = if self.eat("(") {
-            let t = self.ty()?;
+        let many = self.eat("(");
+        loop {
+            if self.eat("_") {
+                f.any = true;
+            } else {
+                let mark = self.mark()?;
+                f.of.push((mark, self.ty1()?));
+            }
+            if (one && !many) || !self.eat("|") {
+                break;
+            }
+        }
+        if many {
             self.want(")")?;
-            t
-        } else if one {
-            self.ty1()?
-        } else {
-            self.ty()?
-        };
-        Ok(Some(Fails::Of(Box::new(t))))
+        }
+        Ok(Some(f))
+    }
+    /// `@critical` か `@minor`
+    fn mark(&mut self) -> Res<Option<bool>> {
+        if !self.eat("@") {
+            return Ok(None);
+        }
+        match self.name()?.as_str() {
+            "critical" => Ok(Some(true)),
+            "minor" => Ok(Some(false)),
+            n => err(self.prev(), format!("ここに書けるのは @critical か @minor です。@{n} は書けません")),
+        }
     }
     /// `|` を含まない型。パターンと `as` では、`|` が別の意味になるため
     fn ty1(&mut self) -> Res<TyExpr> {
@@ -857,7 +881,11 @@ impl Parser<'_> {
     fn expr(&mut self) -> Res<Expr> {
         let mut e = self.range()?;
         loop {
-            if self.is("match") {
+            if matches!(e.k, E::Else(..) | E::ElseMatch(..) | E::Match(..)) && self.eat("?") {
+                // 受けなかった残りを伝える ?
+                let span = e.span.to(self.prev());
+                e = Expr { k: E::Try(Box::new(e)), span };
+            } else if self.is("match") {
                 e = self.match_(e)?;
             } else if self.is("else") && !matches!(e.k, E::If(..) | E::Cond(..)) && !matches!(self.peek2(), T::P("=>")) {
                 // `else =>` と `else |x| =>` は、次の腕の始まり
@@ -879,11 +907,6 @@ impl Parser<'_> {
                     let arms = self.match_arms()?;
                     let span = e.span.to(self.prev());
                     e = Expr { k: E::ElseMatch(Box::new(e), arms), span };
-                    // 残りを伝える ?
-                    if self.eat("?") {
-                        let span = e.span.to(self.prev());
-                        e = Expr { k: E::Try(Box::new(e)), span };
-                    }
                     continue;
                 }
                 let b = self.block()?;
@@ -1222,7 +1245,10 @@ impl Parser<'_> {
                 }
                 "loop" => E::Loop(self.block()?, label),
                 "return" => E::Return(self.value()?),
-                "fail" if matches!(self.peek(), T::Id(_)) => E::Fail(Box::new(self.expr()?)),
+                "fail" if matches!(self.peek(), T::Id(_)) || self.is("@") => {
+                    let mark = self.mark()?;
+                    E::Fail(Box::new(self.expr()?), mark)
+                }
                 "unreachable" => {
                     self.want("(")?;
                     self.want(")")?;

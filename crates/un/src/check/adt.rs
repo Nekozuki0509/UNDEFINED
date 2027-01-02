@@ -362,7 +362,7 @@ impl Checker {
     }
     fn temp(&mut self, ty: Ty, span: Span) -> usize {
         self.id(&ty, span);
-        self.vars.push(Var { name: String::new(), ty, mutable: true, at: None });
+        self.vars.push(Var { name: String::new(), ty, mutable: true, at: None, errs: None });
         self.vars.len() - 1
     }
     fn sees(&self, f: &FieldT) -> bool {
@@ -735,8 +735,8 @@ impl Checker {
         if let Ty::Union(ms) = t {
             only()?;
             // 親の名前なら、その子を全部受ける
-            let kids: Vec<Ty> = ms.iter().filter(|m| self.under(m, &w)).cloned().collect();
-            if !kids.is_empty() {
+            let kids: Vec<Ty> = ms.iter().filter(|m| **m == w || self.under(m, &w)).cloned().collect();
+            if kids.len() > 1 || (kids.len() == 1 && kids[0] != w) {
                 let q = self.pat_via(inner, &w, refutable, via)?;
                 return Ok(PatH::Obj(kids.iter().map(|m| self.case(m)).collect(), vec![(0, q)]));
             }

@@ -102,6 +102,19 @@ pub fn slot_span(i: usize) -> Span {
     let i = i - (1 << 62);
     Span { lo: (i >> 31) as u32, hi: (i & ((1 << 31) - 1)) as u32 }
 }
+/// 名前を書かないと受けられないエラーの番号は、型の番号にこれを足したもの
+pub const CRIT: usize = 1 << 40;
+pub fn is_crit(i: usize) -> bool {
+    (CRIT..2 * CRIT).contains(&i)
+}
+/// 大事かどうかを除いた、型の番号
+pub fn kind(i: usize) -> usize {
+    if is_crit(i) { i - CRIT } else { i }
+}
+/// `w` と書いた所で、`i` が起きてもよいか。大事なものは、`_` には入らない
+pub fn covers(w: &BTreeSet<usize>, i: usize) -> bool {
+    w.contains(&i) || (!is_crit(i) && (w.contains(&ANY) || w.contains(&i.wrapping_add(CRIT))))
+}
 /// どのエラーかわからないもの
 pub fn is_open(i: usize) -> bool {
     i > ANY / 2
@@ -289,11 +302,8 @@ impl Infer {
     }
     /// `got` で失敗する関数を、`want` の所へ入れる。`want` に `fails` を書いていなければ、その分を足す
     fn flow(&mut self, got: &Fx, want: &Fx) -> bool {
-        if want.0.contains(&ANY) {
-            return true;
-        }
         let Some(s) = want.0.iter().find(|i| is_slot(**i)) else {
-            return self.resolve(&got.0).is_subset(&want.0);
+            return self.resolve(&got.0).iter().all(|i| covers(&want.0, *i));
         };
         // 引数の関数のエラーは、その関数の外ではどれかわからない
         let new: BTreeSet<usize> = got.0.iter().map(|i| if is_open(*i) { ANY } else { *i }).filter(|i| i != s).collect();
@@ -342,11 +352,14 @@ impl Infer {
     /// ` fails NotFound`。失敗しないなら空
     fn show_fails(&self, e: &Fx) -> String {
         let e = self.resolve(&e.0);
-        let v: Vec<&str> = e.iter().filter_map(|i| self.names.get(*i)).map(|s| s.trim()).collect();
-        match (&v[..], e.len()) {
-            (_, 0) => String::new(),
-            (v, n) if v.len() < n => " fails _".into(),
-            ([x], _) => format!(" fails {x}"),
+        let v: Vec<String> = e.iter().filter_map(|i| Some(format!("{}{}", if is_crit(*i) { "@critical " } else { "" }, self.names.get(kind(*i))?.trim()))).collect();
+        let mut v = v;
+        if e.iter().any(|i| is_open(*i)) {
+            v.push("_".into());
+        }
+        match &v[..] {
+            [] => String::new(),
+            [x] => format!(" fails {x}"),
             _ => format!(" fails ({})", v.join(" | ")),
         }
     }

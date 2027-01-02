@@ -92,3 +92,6 @@ print([1u64, 2].map(|x| x +| 1) else { Vec[] });  //! [needless]: 中で失敗�
 error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print([1u8, 5].map(f) else { Vec[] }, [1u8].map(|x| f(x)?) else { Vec[] }); }  //!
 error A { } fn g(f: fn(u8) -> u8 fails _) -> u8 { f(1) else { 0 } } fn main() { print(g(|x| if x > 3 { fail A { } } else { x })); }  //!
 print([1u8].map(|x| x?));  //! [needless]: 失敗することが無いので、この ? は要りません
+@file critical(A); error A { } fn main() { print(1); let _ = A { }; }  //! [needless]: このエラーは一度も起きないので、この指定は要りません
+@critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail @minor A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 1 }); }  //!
+@file minor(A); @critical error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(5) else { 0 }, f(1) else { 0 }); }  //!

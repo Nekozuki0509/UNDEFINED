@@ -31,14 +31,12 @@ pub enum TyK {
 }
 
 /// 型の後ろに書く、失敗するときのエラー
+/// `fails _ | DataLoss` なら、`any` が true で、`of` に DataLoss。`fails !` なら、どちらも無い
 #[derive(Clone, Debug)]
-pub enum Fails {
-    /// `fails _`
-    Any,
-    /// `fails !`
-    Never,
-    /// `fails NotFound | Timeout`
-    Of(Box<TyExpr>),
+pub struct Fails {
+    pub any: bool,
+    /// `@critical` か `@minor` が付いていれば、大事かどうか
+    pub of: Vec<(Option<bool>, TyExpr)>,
 }
 
 #[derive(Clone, Debug)]
@@ -151,7 +149,8 @@ pub enum E {
     /// `f()?`
     Try(Box<Expr>),
     /// `fail NoUser { id }`
-    Fail(Box<Expr>),
+    /// 後ろは、`@critical` か `@minor` を付けたときの、大事かどうか
+    Fail(Box<Expr>, Option<bool>),
     /// `unreachable()`
     Unreachable,
 }
@@ -266,6 +265,8 @@ pub struct Attrs {
     /// `pub` か `sub`。パッケージの外からも呼べる
     pub open: bool,
     pub implicit: bool,
+    /// 名前を書かないと受けられない error
+    pub critical: bool,
     /// `@from(Account)` と `@into(Theirs)`。フィールドに付けたときは、相手のフィールドの名前
     pub from: Vec<(String, Span)>,
     pub into: Vec<(String, Span)>,
@@ -370,6 +371,8 @@ pub struct File {
     pub items: Vec<Item>,
     /// `@file allow(..)` で許可したもの
     pub allow: Vec<(String, Span)>,
+    /// `@file critical(NetError)` なら true、`@file minor(..)` なら false
+    pub marks: Vec<(bool, String, Span)>,
     /// `@file prove_steps(10000)`
     pub steps: Option<usize>,
     pub funcs: Vec<Func>,
