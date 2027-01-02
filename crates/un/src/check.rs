@@ -103,6 +103,8 @@ impl Checker {
             asked: BTreeSet::new(),
             now: BTreeSet::new(),
             direct: false,
+            open_call: None,
+            negs: vec![],
             pending: vec![],
             can_fail: true,
             passed: vec![],
@@ -159,6 +161,13 @@ impl Checker {
                 }
                 _ => None,
             });
+        }
+        for (t, n, span) in &c.negs {
+            if let Some((r, name)) = &ints[*t]
+                && *n < r.lo
+            {
+                return err_help(*span, format!("{n} は {name} に収まりません"), format!("この数の型は、使う所から {name} に決まりました。違うなら {n}i64 のように型を付けます"));
+            }
         }
         let written = c.written();
         let (i, dropped) = (std::mem::take(&mut c.ins), std::mem::take(&mut c.dropped));
@@ -242,6 +251,10 @@ struct Checker {
     now: BTreeSet<usize>,
     /// 次に読む式が呼び出しなら、そのエラーは `?` が受ける
     direct: bool,
+    /// 最後に読んだ、失敗するかもしれない関数の値の呼び出し
+    open_call: Option<Span>,
+    /// 型を後で決めた負の数。符号の無い型になったら、そこで知らせる
+    negs: Vec<(TyId, i128, Span)>,
     /// まだ誰も受けていないエラーと、その場所と、関数の名前
     pending: Vec<fail::Pending>,
     /// `?` と `fail` を使えるか。定数や既定値の中では false
@@ -665,6 +678,11 @@ impl Checker {
         self.tys.push((t.clone(), span));
         self.tys.len() - 1
     }
+    fn negative(&mut self, h: &H, id: TyId, span: Span) {
+        if let H::Const(Value::Int(n @ ..0)) = h {
+            self.negs.push((id, *n, span));
+        }
+    }
     fn show(&self, t: &Ty) -> String {
         self.inf.show(t)
     }
@@ -734,6 +752,7 @@ impl Checker {
             return err_help(span, "型の違う整数の計算なので、結果の型を書いてください", "let x: i64 = .. のように書きます");
         }
         let id = self.id(&t, span);
+        self.negative(&h, id, span);
         Ok((H::Fit(b(h), id, span), t))
     }
 
@@ -1221,7 +1240,8 @@ impl Checker {
                     Err(r) => r,
                 };
                 let (h, t) = self.num(r, a.span)?;
-                R::Val { h: H::Neg(b(h)), ty: t, wild: true, lit: false }
+                let wild = t != Ty::F64;
+                R::Val { h: H::Neg(b(h)), ty: t, wild, lit: false }
             }
             E::Not(a) => {
                 let r = self.expr(a, want.as_ref())?;
@@ -1240,7 +1260,11 @@ impl Checker {
                     t => return err(a.span, format!("! は bool か整数に使います。これは {} です", self.show(&t))),
                 }
             }
-            E::Ref(a, false) => match self.expr(a, None)? {
+            E::Ref(a, false) => match self.expr(a, want.as_ref().and_then(|w| match (w, &a.k) {
+                // `&["a", "b"]` の中身も、求められた型に合わせる
+                (Ty::Ref(t), E::List(..) | E::Fill(..) | E::FillFn(..) | E::MapLit(..) | E::Tup(_)) => Some(if let Ty::Slice(e) = self.inf.get(t) { Ty::Arr(e) } else { (**t).clone() }),
+                _ => None,
+            }).as_ref())? {
                 R::Pl { p, ty, .. } => {
                     if let (E::Index(_, i), true) = (&a.k, self.elem(&ty).is_some())
                         && matches!(i.k, E::Range(..)) {
@@ -1524,7 +1548,9 @@ impl Checker {
                 if t == Ty::F64 || t == Ty::Math {
                     return err(span, "範囲の両端は、同じ整数の型にします");
                 }
-                val(H::Range(b(l), h, *incl), Ty::Range(rc(t)))
+                let id = self.id(&t, span);
+                self.negative(&l, id, lo.span);
+                val(H::Range(b(l), h, *incl, id, span), Ty::Range(rc(t)))
             }
             E::Break(l, v) => {
                 let i = self.find_loop(l.as_deref(), span)?;
@@ -2474,7 +2500,14 @@ impl Checker {
                     return err(span, format!("{} は足せません", self.show(&el)));
                 }
                 let wild = ty != Ty::F64;
-                return Ok(R::Val { h: H::Method(Sum, vec![H::Read(p)], span), ty, wild, lit: false });
+                let mut v = vec![H::Read(p)];
+                // 小さい型なら、和の大きさを見積もれるように、1つずつの範囲を渡す
+                if let Ty::Int(i) = &ty
+                    && i.bits <= 32 {
+                        let (lo, hi) = i.range();
+                        v.extend([lo, hi].map(|n| H::Const(Value::Int(n))));
+                    }
+                return Ok(R::Val { h: H::Method(Sum, v, span), ty, wild, lit: false });
             }
             "get" => {
                 argc(1)?;

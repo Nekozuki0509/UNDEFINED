@@ -1,0 +1,63 @@
+fn annotate(minefield: &[String]) -> Vec<String> {
+    let g = minefield.map(|s| s.chars());
+    let mut out = Vec[];
+    for g.enumerate() |y, row| {
+        let mut line = "".to_string();
+        for row.enumerate() |x, c| {
+            if c == '*' { line.push('*'); continue; }
+            let mut n = 0;
+            for g.skip(y -| 1).take(if y == 0 { 2 } else { 3 }) |r| {
+                n += r.skip(x -| 1).take(if x == 0 { 2 } else { 3 }).filter(|c| c == '*').len;
+            }
+            line = line ++ if n == 0 { " ".to_string() } else { "{n}" };
+        }
+        out.push(line);
+    }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no rows
+    print(annotate(&[]));
+    //> []
+    // no columns
+    print(annotate(&[""]));
+    //> []
+    // no mines
+    print(annotate(&["   ", "   ", "   "]));
+    //> [   ,    ,    ]
+    // minefield with only mines
+    print(annotate(&["***", "***", "***"]));
+    //> [***, ***, ***]
+    // mine surrounded by spaces
+    print(annotate(&["   ", " * ", "   "]));
+    //> [111, 1*1, 111]
+    // space surrounded by mines
+    print(annotate(&["***", "* *", "***"]));
+    //> [***, *8*, ***]
+    // horizontal line
+    print(annotate(&[" * * "]));
+    //> [1*2*1]
+    // horizontal line, mines at edges
+    print(annotate(&["*   *"]));
+    //> [*1 1*]
+    // vertical line
+    print(annotate(&[" ", "*", " ", "*", " "]));
+    //> [1, *, 2, *, 1]
+    // vertical line, mines at edges
+    print(annotate(&["*", " ", " ", " ", "*"]));
+    //> [*, 1,  , 1, *]
+}
+fn cases_1() {
+    // cross
+    print(annotate(&["  *  ", "  *  ", "*****", "  *  ", "  *  "]));
+    //> [ 2*2 , 25*52, *****, 25*52,  2*2 ]
+    // large minefield
+    print(annotate(&[" *  * ", "  *   ", "    * ", "   * *", " *  * ", "      "]));
+    //> [1*22*1, 12*322,  123*2, 112*4*, 1*22*2, 111111]
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

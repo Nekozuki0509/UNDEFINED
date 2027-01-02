@@ -1,0 +1,72 @@
+fn rectangles(strings: &[String]) -> u64 {
+    let g = strings.map(|s| s.chars());
+    let side = |c: char| c == '-' || c == '+';
+    let up = |c: char| c == '|' || c == '+';
+    let mut count = 0;
+    for 0..g.len |y0| {
+        for y0 + 1..g.len |y1| {
+            let wide = min(g[y0].len, g[y1].len);
+            for 0..wide |x0| {
+                if g[y0][x0] != '+' || g[y1][x0] != '+' { continue; }
+                if !(y0..y1).all(|y| g[y].get(x0).map(up) == Some(true)) { continue; }
+                for x0 + 1..wide |x1| {
+                    if !side(g[y0][x1]) || !side(g[y1][x1]) { break; }
+                    if g[y0][x1] == '+' && g[y1][x1] == '+' && (y0..y1).all(|y| g[y].get(x1).map(up) == Some(true)) { count += 1; }
+                }
+            }
+        }
+    }
+    count
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no rows
+    print(rectangles(&[]));
+    //> 0
+    // no columns
+    print(rectangles(&[""]));
+    //> 0
+    // no rectangles
+    print(rectangles(&[" "]));
+    //> 0
+    // one rectangle
+    print(rectangles(&["+-+", "| |", "+-+"]));
+    //> 1
+    // two rectangles without shared parts
+    print(rectangles(&["  +-+", "  | |", "+-+-+", "| |  ", "+-+  "]));
+    //> 2
+    // five rectangles with shared parts
+    print(rectangles(&["  +-+", "  | |", "+-+-+", "| | |", "+-+-+"]));
+    //> 5
+    // rectangle of height 1 is counted
+    print(rectangles(&["+--+", "+--+"]));
+    //> 1
+    // rectangle of width 1 is counted
+    print(rectangles(&["++", "||", "++"]));
+    //> 1
+    // 1x1 square is counted
+    print(rectangles(&["++", "++"]));
+    //> 1
+    // only complete rectangles are counted
+    print(rectangles(&["  +-+", "    |", "+-+-+", "| | -", "+-+-+"]));
+    //> 1
+}
+fn cases_1() {
+    // rectangles can be of different sizes
+    print(rectangles(&["+------+----+", "|      |    |", "+---+--+    |", "|   |       |", "+---+-------+"]));
+    //> 3
+    // corner is required for a rectangle to be complete
+    print(rectangles(&["+------+----+", "|      |    |", "+------+    |", "|   |       |", "+---+-------+"]));
+    //> 2
+    // large input with many rectangles
+    print(rectangles(&["+---+--+----+", "|   +--+----+", "+---+--+    |", "|   +--+----+", "+---+--+--+-+", "+---+--+--+-+", "+------+  | |", "          +-+"]));
+    //> 60
+    // rectangles must have four sides
+    print(rectangles(&["+-+ +-+", "| | | |", "+-+-+-+", "  | |  ", "+-+-+-+", "| | | |", "+-+ +-+"]));
+    //> 5
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

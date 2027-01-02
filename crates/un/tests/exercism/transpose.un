@@ -1,0 +1,55 @@
+fn transpose(lines: &[String]) -> Vec<String> {
+    let rows = lines.map(|l| l.chars());
+    let wide = rows.map(|r| r.len).max() else { 0 };
+    (0..wide).map(|x| {
+        // この列を持つ最後の行まで。途中で足りない所は空白
+        let last = rows.enumerate().filter(|(_, r)| r.len > x).map(|(i, _)| i).max() else { 0 };
+        rows.take(last +| 1).map(|r| r.get(x) else { ' ' }).join("")
+    })
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty string
+    print(transpose(&[]));
+    //> []
+    // two characters in a row
+    print(transpose(&["A1"]));
+    //> [A, 1]
+    // two characters in a column
+    print(transpose(&["A", "1"]));
+    //> [A1]
+    // simple
+    print(transpose(&["ABC", "123"]));
+    //> [A1, B2, C3]
+    // single line
+    print(transpose(&["Single line."]));
+    //> [S, i, n, g, l, e,  , l, i, n, e, .]
+    // first line longer than second line
+    print(transpose(&["The fourth line.", "The fifth line."]));
+    //> [TT, hh, ee,   , ff, oi, uf, rt, th, h ,  l, li, in, ne, e., .]
+    // second line longer than first line
+    print(transpose(&["The first line.", "The second line."]));
+    //> [TT, hh, ee,   , fs, ie, rc, so, tn,  d, l , il, ni, en, .e,  .]
+    // mixed line length
+    print(transpose(&["The longest line.", "A long line.", "A longer line.", "A line."]));
+    //> [TAAA, h   , elll,  ooi, lnnn, ogge, n e., glr, ei , snl, tei,  .n, l e, i ., n, e, .]
+    // square
+    print(transpose(&["HEART", "EMBER", "ABUSE", "RESIN", "TREND"]));
+    //> [HEART, EMBER, ABUSE, RESIN, TREND]
+    // rectangle
+    print(transpose(&["FRACTURE", "OUTLINED", "BLOOMING", "SEPTETTE"]));
+    //> [FOBS, RULE, ATOP, CLOT, TIME, UNIT, RENT, EDGE]
+}
+fn cases_1() {
+    // triangle
+    print(transpose(&["T", "EE", "AAA", "SSSS", "EEEEE", "RRRRRR"]));
+    //> [TEASER,  EASER,   ASER,    SER,     ER,      R]
+    // jagged triangle
+    print(transpose(&["11", "2", "3333", "444", "555555", "66666"]));
+    //> [123456, 1 3456,   3456,   3 56,     56,     5]
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

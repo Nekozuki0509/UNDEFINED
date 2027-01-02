@@ -38,7 +38,7 @@ cargo test --release
 - エラーが `main` から抜けるか、途中で止まったら、通ってきた関数と行 (該当する部分に波線) と、別のエラーに変わる前のエラーも表示する
 - 関数を値として扱う (`|x| x + n`、`fn(u64) -> u64`)、`Map`、`Set`
 
-書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder)、
+書き方の例は [`crates/un/tests/ok`](crates/un/tests/ok)、問題を解いた例は [`crates/un/tests/atcoder`](crates/un/tests/atcoder) と [`crates/un/tests/exercism`](crates/un/tests/exercism)、
 エラーの例は [`crates/un/tests/ng`](crates/un/tests/ng) にあります。
 
 ## 実行時エラーと警告
@@ -112,7 +112,7 @@ const DEBUG: bool = false;
 
 ## 進み具合
 
-**今ここ: 4-7「外の一覧やテスト集と比べて、抜けを埋める」**
+**今ここ: 4-8「関数や型を書き換える印を、自分で作る」**
 
 | 段階 | できるようになること | 状態 |
 |---|---|---|
@@ -149,11 +149,11 @@ const DEBUG: bool = false;
   - [x] 組み込みの型に trait を足す: `impl Hello for u8 { .. }` ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
   - [x] `if x |v|`、`?`、`else` を、自作の型でも使う ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
   - [x] `print` `min` `max` を、ふつうの関数と同じように扱う: 値として渡す、自分で書き直す ([#34](https://github.com/Nekozuki0509/Liquet/pull/34))
-- [ ] **4-7 外の一覧やテスト集と比べて、抜けを埋める** ← 今ここ
+- [x] **4-7 外の一覧やテスト集と比べて、抜けを埋める**
   - [x] PLDB の機能一覧 174 項目を、ある・まだ・入れないに分ける: [docs/features.md](docs/features.md) ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
   - [x] 文字列や並びの関数、`0o17` `1e3` `/* */`、表示の桁数、コマンドの引数 ([#35](https://github.com/Nekozuki0509/Liquet/pull/35))
-  - [ ] Exercism の共通問題を書いて、答えを自動で比べる
-- [ ] **4-8 関数や型を書き換える印を、自分で作る**
+  - [x] Exercism の共通問題を62問書いて、983件の答えを自動で比べる ([#36](https://github.com/Nekozuki0509/Liquet/pull/36))
+- [ ] **4-8 関数や型を書き換える印を、自分で作る** ← 今ここ
   - [ ] コンパイル中に型を調べる: フィールドの名前と型、付いている trait
   - [ ] `struct` などを受け取って、メソッドを足す: `@json struct User { .. }`
   - [ ] 関数を受け取って、前後に処理を足す: `@timer fn work() { .. }`

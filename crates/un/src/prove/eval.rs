@@ -143,12 +143,25 @@ impl<'a> Cx<'a> {
                 };
                 self.call(st, h, &fs, v)
             }
-            H::Range(a, z, incl) => {
+            H::Range(a, z, incl, t, span) => {
                 let a = self.int(st, a);
                 let z = z.as_ref().map(|z| {
                     let z = self.int(st, z);
                     self.plus(&z, *incl as i128)
                 });
+                let r = self.range(*t);
+                let (lo, hi) = (r.lo.max(-BIG), r.hi.min(BIG));
+                let mut ok = vec![self.le(&Lin::n(lo), &a)];
+                if let Some(z) = &z {
+                    // とても遠い終わりには届かないので、初めが小さければ、終わりは型を超えていてもよい
+                    let (fits, near) = (self.le(z, &Lin::n(hi + 1)), self.le(&a, &Lin::n(hi - MAX_STEPS)));
+                    ok.push(F::or(vec![fits, near]));
+                }
+                let (mut f, empty) = (F::and(ok), z.as_ref().map_or(F::False, |z| self.le(z, &a)));
+                if f != F::True {
+                    f = F::or(vec![f, empty]);
+                }
+                self.check(st, Kind::Over, *span, f);
                 V::Range(a, z, false)
             }
             H::MutMethod(m, p, v, span) => {
@@ -1188,6 +1201,10 @@ impl<'a> Cx<'a> {
                 let g = F::and(vec![if self.nonneg(&z) { F::True } else { self.le(&Lin::n(0), &z) }, self.le(&z, &Lin::n(SHIFT))]);
                 self.check(st, Kind::Over, span, g);
                 let p = self.pow2(&z);
+                if z.constant().is_none() && let (_, Some(k @ 0..=99)) = self.at.estimate(&z, &st.known.list()) {
+                    let f = self.le(&p, &Lin::n(1 << k));
+                    st.assume(f);
+                }
                 let r = self.mul(&a, &p);
                 if whole && a.constant() != Some(1) {
                     let g = self.fits(st, &r, -BIG, BIG);
@@ -1232,6 +1249,11 @@ impl<'a> Cx<'a> {
                 let (f, g) = (self.le(z, &zero), self.lt(r, z));
                 st.assume(low);
                 st.assume(F::or(vec![f, g]));
+                if !pz {
+                    let (f, g) = (self.le(&zero, z), self.add(r, z, 1));
+                    let g = self.lt(&g, &zero);
+                    st.assume(F::or(vec![f, g]));
+                }
                 if pa {
                     let f = self.le(r, a);
                     st.assume(f);
@@ -1249,6 +1271,13 @@ impl<'a> Cx<'a> {
                         st.assume(f);
                     }
                 }
+            }
+            Op::Div => {
+                // 割る数が正なら、商は a と 0 の間
+                let (f, neg, up) = (self.le(z, &zero), self.lt(a, &zero), self.le(r, a));
+                let (down, high) = (self.le(a, r), self.lt(r, &zero));
+                st.assume(F::or(vec![f.clone(), neg.clone(), F::and(vec![low, up])]));
+                st.assume(F::or(vec![f, neg.not(), F::and(vec![down, high])]));
             }
             _ => {}
         }
@@ -1529,15 +1558,41 @@ impl<'a> Cx<'a> {
                 let c = self.le(&Lin::n(1), &n);
                 self.some(st, c, &sh)
             }
-            (M::Sum, V::Arr(_, sh)) => match &*sh {
+            (M::Sum, V::Arr(n, sh)) => match &*sh {
                 Sh::Any(Ty::F64) => V::Any(Ty::F64),
                 Sh::Any(Ty::Int(t)) | Sh::Int { ty: t, .. } => {
                     let plus = !t.signed || matches!(&*sh, Sh::Int { facts, .. } if facts.iter().any(|(up, l)| !up && l.constant().is_some_and(|c| c >= 0)));
-                    if t.bits > 64 {
+                    // 1つずつの範囲がわかれば、個数から上と下を決められる
+                    let of = |k: usize| if let Some(V::Int(l)) = a.get(k) { l.constant() } else { None };
+                    let (mut lo, mut hi) = (of(0), of(1));
+                    if let Sh::Int { facts, .. } = &*sh {
+                        for (up, l) in facts {
+                            match l.constant() {
+                                Some(c) if *up => hi = Some(hi.map_or(c, |h| h.min(c))),
+                                Some(c) => lo = Some(lo.map_or(c, |l| l.max(c))),
+                                None => {}
+                            }
+                        }
+                    }
+                    let small = |x: Option<i128>| x.filter(|x| x.abs() <= 1 << 33);
+                    let (lo, hi) = (small(lo), small(hi));
+                    if t.bits > 64 && (lo.is_none() || hi.is_none()) {
                         let f = self.flag();
                         self.check(st, Kind::Over, span, f);
                     }
-                    V::Int(Lin::atom(self.at.free(plus.then_some(0), None)))
+                    let s = Lin::atom(self.at.free(plus.then_some(0), None));
+                    // 全部メモリにあるものを足すので、2^48 個より多くはない
+                    for n in [&n, &Lin::n(1 << 48)] {
+                        if let Some(l) = lo.and_then(|k| n.scale(k)) {
+                            let f = self.le(&l, &s);
+                            st.assume(f);
+                        }
+                        if let Some(h) = hi.and_then(|k| n.scale(k)) {
+                            let f = self.le(&s, &h);
+                            st.assume(f);
+                        }
+                    }
+                    V::Int(s)
                 }
                 _ => UNKNOWN,
             },

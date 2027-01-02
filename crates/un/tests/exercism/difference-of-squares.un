@@ -1,0 +1,37 @@
+fn square_of_sum(number: u32) -> u64 { let n: u64 = number; let s = n * (n + 1) / 2; s * s }
+fn sum_of_squares(number: u32) -> u127 { let n: u127 = number; n * (n + 1) * (2 * n + 1) / 6 }
+fn difference_of_squares(number: u32) -> u127 { square_of_sum(number) -| sum_of_squares(number) }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // square of sum 1
+    print(square_of_sum(1));
+    //> 1
+    // square of sum 5
+    print(square_of_sum(5));
+    //> 225
+    // square of sum 100
+    print(square_of_sum(100));
+    //> 25502500
+    // sum of squares 1
+    print(sum_of_squares(1));
+    //> 1
+    // sum of squares 5
+    print(sum_of_squares(5));
+    //> 55
+    // sum of squares 100
+    print(sum_of_squares(100));
+    //> 338350
+    // difference of squares 1
+    print(difference_of_squares(1));
+    //> 0
+    // difference of squares 5
+    print(difference_of_squares(5));
+    //> 170
+    // difference of squares 100
+    print(difference_of_squares(100));
+    //> 25164150
+}
+fn main() {
+    cases_0();
+}

@@ -1,0 +1,39 @@
+/// i 文字目が、どの段に来るか
+fn order(len: usize, rails: usize) -> Vec<usize> {
+    let period = max(rails *| 2 -| 2, 1);
+    let rail = |i: usize| min(i % period, period - i % period);
+    (0..len).map(|i| i).sorted_by(|a, b| rail(a).cmp(&rail(b)))
+}
+fn encode(msg: &str, rails: usize) -> String {
+    let cs = msg.chars();
+    order(cs.len, rails).filter_map(|i| cs.get(i)).join("")
+}
+fn decode(msg: &str, rails: usize) -> String {
+    let cs = msg.chars();
+    order(cs.len, rails).zip(&cs).sorted().map(|(_, c)| c).join("")
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // encode with two rails
+    print(encode("XOXOXOXOXOXOXOXOXO", 2));
+    //> XXXXXXXXXOOOOOOOOO
+    // encode with three rails
+    print(encode("WEAREDISCOVEREDFLEEATONCE", 3));
+    //> WECRLTEERDSOEEFEAOCAIVDEN
+    // encode with ending in the middle
+    print(encode("EXERCISES", 4));
+    //> ESXIEECSR
+    // decode with three rails
+    print(decode("TEITELHDVLSNHDTISEIIEA", 3));
+    //> THEDEVILISINTHEDETAILS
+    // decode with five rails
+    print(decode("EIEXMSMESAORIWSCE", 5));
+    //> EXERCISMISAWESOME
+    // decode with six rails
+    print(decode("133714114238148966225439541018335470986172518171757571896261", 6));
+    //> 112358132134558914423337761098715972584418167651094617711286
+}
+fn main() {
+    cases_0();
+}

@@ -1,0 +1,61 @@
+error Bad { }
+
+fn create(row: i64, column: i64) -> u8 {
+    if row < 0 || row > 7 || column < 0 || column > 7 { fail Bad { }; }
+    0
+}
+fn can_attack(a: (i64, i64), b: (i64, i64)) -> bool {
+    let (y, x) = ((a.0 -| b.0).abs(), (a.1 -| b.1).abs());
+    y == 0 || x == 0 || y == x
+}
+// case create: create(queen['position']['row'], queen['position']['column'])
+// case canAttack: can_attack(list(white_queen['position'].values()), list(black_queen['position'].values()))
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // queen with a valid position
+    if create(2, 2) |x| { print(x); } else { print("error"); }
+    //> 0
+    // queen must have positive row
+    if create(-2, 2) |x| { print(x); } else { print("error"); }
+    //> error
+    // queen must have row on board
+    if create(8, 4) |x| { print(x); } else { print("error"); }
+    //> error
+    // queen must have positive column
+    if create(2, -2) |x| { print(x); } else { print("error"); }
+    //> error
+    // queen must have column on board
+    if create(4, 8) |x| { print(x); } else { print("error"); }
+    //> error
+    // cannot attack
+    print(can_attack((2, 4), (6, 6)));
+    //> false
+    // can attack on same row
+    print(can_attack((2, 4), (2, 6)));
+    //> true
+    // can attack on same column
+    print(can_attack((4, 5), (2, 5)));
+    //> true
+    // can attack on first diagonal
+    print(can_attack((2, 2), (0, 4)));
+    //> true
+    // can attack on second diagonal
+    print(can_attack((2, 2), (3, 1)));
+    //> true
+}
+fn cases_1() {
+    // can attack on third diagonal
+    print(can_attack((2, 2), (1, 1)));
+    //> true
+    // can attack on fourth diagonal
+    print(can_attack((1, 7), (0, 6)));
+    //> true
+    // cannot attack if falling diagonals are only the same when reflected across the longest falling diagonal
+    print(can_attack((4, 1), (2, 5)));
+    //> false
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

@@ -1,0 +1,67 @@
+error Bad { }
+
+fn classify(number: i64) -> String {
+    if number <= 0 { fail Bad { }; }
+    let mut sum: i64 = if number == 1 { 0 } else { 1 };
+    let mut i = 2;
+    while i *| i <= number {
+        if number % i == 0 {
+            sum = sum +| i;
+            if number / i != i { sum = sum +| number / i; }
+        }
+        i += 1;
+    }
+    sum.cmp(&number) match { .Less => "deficient", .Equal => "perfect", .Greater => "abundant" }
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // Smallest perfect number is classified correctly
+    if classify(6) |x| { print(x); } else { print("error"); }
+    //> perfect
+    // Medium perfect number is classified correctly
+    if classify(28) |x| { print(x); } else { print("error"); }
+    //> perfect
+    // Large perfect number is classified correctly
+    if classify(33550336) |x| { print(x); } else { print("error"); }
+    //> perfect
+    // Smallest abundant number is classified correctly
+    if classify(12) |x| { print(x); } else { print("error"); }
+    //> abundant
+    // Medium abundant number is classified correctly
+    if classify(30) |x| { print(x); } else { print("error"); }
+    //> abundant
+    // Large abundant number is classified correctly
+    if classify(33550335) |x| { print(x); } else { print("error"); }
+    //> abundant
+    // Perfect square abundant number is classified correctly
+    if classify(196) |x| { print(x); } else { print("error"); }
+    //> abundant
+    // Smallest prime deficient number is classified correctly
+    if classify(2) |x| { print(x); } else { print("error"); }
+    //> deficient
+    // Smallest non-prime deficient number is classified correctly
+    if classify(4) |x| { print(x); } else { print("error"); }
+    //> deficient
+    // Medium deficient number is classified correctly
+    if classify(32) |x| { print(x); } else { print("error"); }
+    //> deficient
+}
+fn cases_1() {
+    // Large deficient number is classified correctly
+    if classify(33550337) |x| { print(x); } else { print("error"); }
+    //> deficient
+    // Edge case (no factors other than itself) is classified correctly
+    if classify(1) |x| { print(x); } else { print("error"); }
+    //> deficient
+    // Zero is rejected (as it is not a positive integer)
+    if classify(0) |x| { print(x); } else { print("error"); }
+    //> error
+    // Negative integer is rejected (as it is not a positive integer)
+    if classify(-1) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

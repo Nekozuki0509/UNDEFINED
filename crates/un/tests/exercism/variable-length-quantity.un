@@ -1,0 +1,134 @@
+error Incomplete { }
+
+fn encode(integers: &[u32]) -> Vec<u8> {
+    integers.flat_map(|n| {
+        let mut out = Vec[(n & 127) as u8];
+        let mut n = n >> 7;
+        while n > 0 {
+            out.push((n & 127) as u8 | 128);
+            n >>= 7;
+        }
+        out.rev()
+    })
+}
+fn decode(integers: &[u8]) -> Vec<u32> {
+    let mut out = Vec[];
+    let mut n: u32 = 0;
+    let mut open = false;
+    for integers |x| {
+        n = n *% 128 +% (x & 127);
+        open = x & 128 != 0;
+        if !open { out.push(n); n = 0; }
+    }
+    if open { fail Incomplete { }; }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // zero
+    print(encode(&[0]));
+    //> [0]
+    // arbitrary single byte
+    print(encode(&[64]));
+    //> [64]
+    // asymmetric single byte
+    print(encode(&[83]));
+    //> [83]
+    // largest single byte
+    print(encode(&[127]));
+    //> [127]
+    // smallest double byte
+    print(encode(&[128]));
+    //> [129, 0]
+    // arbitrary double byte
+    print(encode(&[8192]));
+    //> [192, 0]
+    // asymmetric double byte
+    print(encode(&[173]));
+    //> [129, 45]
+    // largest double byte
+    print(encode(&[16383]));
+    //> [255, 127]
+    // smallest triple byte
+    print(encode(&[16384]));
+    //> [129, 128, 0]
+    // arbitrary triple byte
+    print(encode(&[1048576]));
+    //> [192, 128, 0]
+}
+fn cases_1() {
+    // asymmetric triple byte
+    print(encode(&[120220]));
+    //> [135, 171, 28]
+    // largest triple byte
+    print(encode(&[2097151]));
+    //> [255, 255, 127]
+    // smallest quadruple byte
+    print(encode(&[2097152]));
+    //> [129, 128, 128, 0]
+    // arbitrary quadruple byte
+    print(encode(&[134217728]));
+    //> [192, 128, 128, 0]
+    // asymmetric quadruple byte
+    print(encode(&[3503876]));
+    //> [129, 213, 238, 4]
+    // largest quadruple byte
+    print(encode(&[268435455]));
+    //> [255, 255, 255, 127]
+    // smallest quintuple byte
+    print(encode(&[268435456]));
+    //> [129, 128, 128, 128, 0]
+    // arbitrary quintuple byte
+    print(encode(&[4278190080]));
+    //> [143, 248, 128, 128, 0]
+    // asymmetric quintuple byte
+    print(encode(&[2254790917]));
+    //> [136, 179, 149, 194, 5]
+    // maximum 32-bit integer input
+    print(encode(&[4294967295]));
+    //> [143, 255, 255, 255, 127]
+}
+fn cases_2() {
+    // two single-byte values
+    print(encode(&[64, 127]));
+    //> [64, 127]
+    // two multi-byte values
+    print(encode(&[16384, 1193046]));
+    //> [129, 128, 0, 200, 232, 86]
+    // many multi-byte values
+    print(encode(&[8192, 1193046, 268435455, 0, 16383, 16384]));
+    //> [192, 0, 200, 232, 86, 255, 255, 255, 127, 0, 255, 127, 129, 128, 0]
+    // one byte
+    if decode(&[127]) |x| { print(x); } else { print("error"); }
+    //> [127]
+    // two bytes
+    if decode(&[192, 0]) |x| { print(x); } else { print("error"); }
+    //> [8192]
+    // three bytes
+    if decode(&[255, 255, 127]) |x| { print(x); } else { print("error"); }
+    //> [2097151]
+    // four bytes
+    if decode(&[129, 128, 128, 0]) |x| { print(x); } else { print("error"); }
+    //> [2097152]
+    // maximum 32-bit integer
+    if decode(&[143, 255, 255, 255, 127]) |x| { print(x); } else { print("error"); }
+    //> [4294967295]
+    // incomplete sequence causes error
+    if decode(&[255]) |x| { print(x); } else { print("error"); }
+    //> error
+    // incomplete sequence causes error, even if value is zero
+    if decode(&[128]) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn cases_3() {
+    // multiple values
+    if decode(&[192, 0, 200, 232, 86, 255, 255, 255, 127, 0, 255, 127, 129, 128, 0]) |x| { print(x); } else { print("error"); }
+    //> [8192, 1193046, 268435455, 0, 16383, 16384]
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+    cases_3();
+}

@@ -1,0 +1,38 @@
+fn tick(matrix: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    matrix.enumerate().map(|(y, r)| r.enumerate().map(|(x, me)| {
+        let mut n: u64 = 0;
+        for -1i64..=1 |dy| { for -1i64..=1 |dx| { if (dy, dx) != (0, 0) { if matrix.get(y + dy).and_then(|r| r.get(x + dx)) == Some(1) { n += 1; } } } }
+        if { n == 3 || (n == 2 && me == 1) => 1, else => 0 }
+    }))
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty matrix
+    print(tick(&[]));
+    //> []
+    // live cells with zero live neighbors die
+    print(tick(&[Vec[0, 0, 0], Vec[0, 1, 0], Vec[0, 0, 0]]));
+    //> [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    // live cells with only one live neighbor die
+    print(tick(&[Vec[0, 0, 0], Vec[0, 1, 0], Vec[0, 1, 0]]));
+    //> [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    // live cells with two live neighbors stay alive
+    print(tick(&[Vec[1, 0, 1], Vec[1, 0, 1], Vec[1, 0, 1]]));
+    //> [[0, 0, 0], [1, 0, 1], [0, 0, 0]]
+    // live cells with three live neighbors stay alive
+    print(tick(&[Vec[0, 1, 0], Vec[1, 0, 0], Vec[1, 1, 0]]));
+    //> [[0, 0, 0], [1, 0, 0], [1, 1, 0]]
+    // dead cells with three live neighbors become alive
+    print(tick(&[Vec[1, 1, 0], Vec[0, 0, 0], Vec[1, 0, 0]]));
+    //> [[0, 0, 0], [1, 1, 0], [0, 0, 0]]
+    // live cells with four or more neighbors die
+    print(tick(&[Vec[1, 1, 1], Vec[1, 1, 1], Vec[1, 1, 1]]));
+    //> [[1, 0, 1], [0, 0, 0], [1, 0, 1]]
+    // bigger matrix
+    print(tick(&[Vec[1, 1, 0, 1, 1, 0, 0, 0], Vec[1, 0, 1, 1, 0, 0, 0, 0], Vec[1, 1, 1, 0, 0, 1, 1, 1], Vec[0, 0, 0, 0, 0, 1, 1, 0], Vec[1, 0, 0, 0, 1, 1, 0, 0], Vec[1, 1, 0, 0, 0, 1, 1, 1], Vec[0, 0, 1, 0, 1, 0, 0, 1], Vec[1, 0, 0, 0, 0, 0, 1, 1]]));
+    //> [[1, 1, 0, 1, 1, 0, 0, 0], [0, 0, 0, 0, 0, 1, 1, 0], [1, 0, 1, 1, 1, 1, 0, 1], [1, 0, 0, 0, 0, 0, 0, 1], [1, 1, 0, 0, 1, 0, 0, 1], [1, 1, 0, 1, 0, 0, 0, 1], [1, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 1, 1]]
+}
+fn main() {
+    cases_0();
+}

@@ -1,0 +1,123 @@
+error Bad { }
+
+fn proteins(strand: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec[];
+    for strand.chars().chunks(3) |c| {
+        let name: String = c.join("") match {
+            "AUG" => "Methionine",
+            "UUU" | "UUC" => "Phenylalanine",
+            "UUA" | "UUG" => "Leucine",
+            "UCU" | "UCC" | "UCA" | "UCG" => "Serine",
+            "UAU" | "UAC" => "Tyrosine",
+            "UGU" | "UGC" => "Cysteine",
+            "UGG" => "Tryptophan",
+            "UAA" | "UAG" | "UGA" => break,
+            else => fail Bad { },
+        };
+        out.push(name);
+    }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // Empty RNA sequence results in no proteins
+    if proteins("") |x| { print(x); } else { print("error"); }
+    //> []
+    // Methionine RNA sequence
+    if proteins("AUG") |x| { print(x); } else { print("error"); }
+    //> [Methionine]
+    // Phenylalanine RNA sequence 1
+    if proteins("UUU") |x| { print(x); } else { print("error"); }
+    //> [Phenylalanine]
+    // Phenylalanine RNA sequence 2
+    if proteins("UUC") |x| { print(x); } else { print("error"); }
+    //> [Phenylalanine]
+    // Leucine RNA sequence 1
+    if proteins("UUA") |x| { print(x); } else { print("error"); }
+    //> [Leucine]
+    // Leucine RNA sequence 2
+    if proteins("UUG") |x| { print(x); } else { print("error"); }
+    //> [Leucine]
+    // Serine RNA sequence 1
+    if proteins("UCU") |x| { print(x); } else { print("error"); }
+    //> [Serine]
+    // Serine RNA sequence 2
+    if proteins("UCC") |x| { print(x); } else { print("error"); }
+    //> [Serine]
+    // Serine RNA sequence 3
+    if proteins("UCA") |x| { print(x); } else { print("error"); }
+    //> [Serine]
+    // Serine RNA sequence 4
+    if proteins("UCG") |x| { print(x); } else { print("error"); }
+    //> [Serine]
+}
+fn cases_1() {
+    // Tyrosine RNA sequence 1
+    if proteins("UAU") |x| { print(x); } else { print("error"); }
+    //> [Tyrosine]
+    // Tyrosine RNA sequence 2
+    if proteins("UAC") |x| { print(x); } else { print("error"); }
+    //> [Tyrosine]
+    // Cysteine RNA sequence 1
+    if proteins("UGU") |x| { print(x); } else { print("error"); }
+    //> [Cysteine]
+    // Cysteine RNA sequence 2
+    if proteins("UGC") |x| { print(x); } else { print("error"); }
+    //> [Cysteine]
+    // Tryptophan RNA sequence
+    if proteins("UGG") |x| { print(x); } else { print("error"); }
+    //> [Tryptophan]
+    // STOP codon RNA sequence 1
+    if proteins("UAA") |x| { print(x); } else { print("error"); }
+    //> []
+    // STOP codon RNA sequence 2
+    if proteins("UAG") |x| { print(x); } else { print("error"); }
+    //> []
+    // STOP codon RNA sequence 3
+    if proteins("UGA") |x| { print(x); } else { print("error"); }
+    //> []
+    // Sequence of two protein codons translates into proteins
+    if proteins("UUUUUU") |x| { print(x); } else { print("error"); }
+    //> [Phenylalanine, Phenylalanine]
+    // Sequence of two different protein codons translates into proteins
+    if proteins("UUAUUG") |x| { print(x); } else { print("error"); }
+    //> [Leucine, Leucine]
+}
+fn cases_2() {
+    // Translate RNA strand into correct protein list
+    if proteins("AUGUUUUGG") |x| { print(x); } else { print("error"); }
+    //> [Methionine, Phenylalanine, Tryptophan]
+    // Translation stops if STOP codon at beginning of sequence
+    if proteins("UAGUGG") |x| { print(x); } else { print("error"); }
+    //> []
+    // Translation stops if STOP codon at end of two-codon sequence
+    if proteins("UGGUAG") |x| { print(x); } else { print("error"); }
+    //> [Tryptophan]
+    // Translation stops if STOP codon at end of three-codon sequence
+    if proteins("AUGUUUUAA") |x| { print(x); } else { print("error"); }
+    //> [Methionine, Phenylalanine]
+    // Translation stops if STOP codon in middle of three-codon sequence
+    if proteins("UGGUAGUGG") |x| { print(x); } else { print("error"); }
+    //> [Tryptophan]
+    // Translation stops if STOP codon in middle of six-codon sequence
+    if proteins("UGGUGUUAUUAAUGGUUU") |x| { print(x); } else { print("error"); }
+    //> [Tryptophan, Cysteine, Tyrosine]
+    // Sequence of two non-STOP codons does not translate to a STOP codon
+    if proteins("AUGAUG") |x| { print(x); } else { print("error"); }
+    //> [Methionine, Methionine]
+    // Unknown nucleotides, not part of a codon, can't translate
+    if proteins("XYZ") |x| { print(x); } else { print("error"); }
+    //> error
+    // Incomplete RNA sequence can't translate
+    if proteins("AUGU") |x| { print(x); } else { print("error"); }
+    //> error
+    // Incomplete RNA sequence can translate if valid until a STOP codon
+    if proteins("UUCUUCUAAUGGU") |x| { print(x); } else { print("error"); }
+    //> [Phenylalanine, Phenylalanine]
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

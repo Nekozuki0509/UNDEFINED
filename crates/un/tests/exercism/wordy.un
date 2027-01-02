@@ -1,0 +1,116 @@
+error Unknown { }
+error Syntax { }
+
+fn answer(question: &str) -> i64 {
+    let body = question.strip_prefix("What is").and_then(|s| s.strip_suffix("?")) else { fail Unknown { } };
+    let ws = body.replace("multiplied by", "multiplied").replace("divided by", "divided").split_whitespace();
+    let mut total = num(ws.first() else { fail Syntax { } })?;
+    for &ws[1..].chunks(2) |p| {
+        let word = p.first() else { fail Syntax { } };
+        if word.parse<i64>() |_| { fail Syntax { }; } else { }
+        let op: fn(i64, i64) -> i64 = word match {
+            "plus" => |a, b| a +| b,
+            "minus" => |a, b| a -| b,
+            "multiplied" => |a, b| a *| b,
+            "divided" => |a, b| a / b else { fail Syntax { } },
+            _ => fail Unknown { },
+        };
+        total = op(total, num(p.get(1) else { fail Syntax { } })?)?;
+    }
+    total
+}
+fn num(s: &str) -> i64 { s.parse<i64>() else { fail Syntax { } } }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // just a number
+    if answer("What is 5?") |x| { print(x); } else { print("error"); }
+    //> 5
+    // just a zero
+    if answer("What is 0?") |x| { print(x); } else { print("error"); }
+    //> 0
+    // just a negative number
+    if answer("What is -123?") |x| { print(x); } else { print("error"); }
+    //> -123
+    // addition
+    if answer("What is 1 plus 1?") |x| { print(x); } else { print("error"); }
+    //> 2
+    // addition with a left hand zero
+    if answer("What is 0 plus 2?") |x| { print(x); } else { print("error"); }
+    //> 2
+    // addition with a right hand zero
+    if answer("What is 3 plus 0?") |x| { print(x); } else { print("error"); }
+    //> 3
+    // more addition
+    if answer("What is 53 plus 2?") |x| { print(x); } else { print("error"); }
+    //> 55
+    // addition with negative numbers
+    if answer("What is -1 plus -10?") |x| { print(x); } else { print("error"); }
+    //> -11
+    // large addition
+    if answer("What is 123 plus 45678?") |x| { print(x); } else { print("error"); }
+    //> 45801
+    // subtraction
+    if answer("What is 4 minus -12?") |x| { print(x); } else { print("error"); }
+    //> 16
+}
+fn cases_1() {
+    // multiplication
+    if answer("What is -3 multiplied by 25?") |x| { print(x); } else { print("error"); }
+    //> -75
+    // division
+    if answer("What is 33 divided by -3?") |x| { print(x); } else { print("error"); }
+    //> -11
+    // multiple additions
+    if answer("What is 1 plus 1 plus 1?") |x| { print(x); } else { print("error"); }
+    //> 3
+    // addition and subtraction
+    if answer("What is 1 plus 5 minus -2?") |x| { print(x); } else { print("error"); }
+    //> 8
+    // multiple subtraction
+    if answer("What is 20 minus 4 minus 13?") |x| { print(x); } else { print("error"); }
+    //> 3
+    // subtraction then addition
+    if answer("What is 17 minus 6 plus 3?") |x| { print(x); } else { print("error"); }
+    //> 14
+    // multiple multiplication
+    if answer("What is 2 multiplied by -2 multiplied by 3?") |x| { print(x); } else { print("error"); }
+    //> -12
+    // addition and multiplication
+    if answer("What is -3 plus 7 multiplied by -2?") |x| { print(x); } else { print("error"); }
+    //> -8
+    // multiple division
+    if answer("What is -12 divided by 2 divided by -3?") |x| { print(x); } else { print("error"); }
+    //> 2
+    // unknown operation
+    if answer("What is 52 cubed?") |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn cases_2() {
+    // Non math question
+    if answer("Who is the President of the United States?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject problem missing an operand
+    if answer("What is 1 plus?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject problem with no operands or operators
+    if answer("What is?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject two operations in a row
+    if answer("What is 1 plus plus 2?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject two numbers in a row
+    if answer("What is 1 plus 2 1?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject postfix notation
+    if answer("What is 1 2 plus?") |x| { print(x); } else { print("error"); }
+    //> error
+    // reject prefix notation
+    if answer("What is plus 1 2?") |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

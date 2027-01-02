@@ -1,0 +1,37 @@
+error Bad { }
+
+fn steps(number: i64) -> u64 {
+    if number <= 0 { fail Bad { }; }
+    let mut n = number;
+    let mut count = 0;
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { n *| 3 +| 1 };
+        count += 1;
+    }
+    count
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // zero steps for one
+    if steps(1) |x| { print(x); } else { print("error"); }
+    //> 0
+    // divide if even
+    if steps(16) |x| { print(x); } else { print("error"); }
+    //> 4
+    // even and odd steps
+    if steps(12) |x| { print(x); } else { print("error"); }
+    //> 9
+    // large number of even and odd steps
+    if steps(1000000) |x| { print(x); } else { print("error"); }
+    //> 152
+    // zero is an error
+    if steps(0) |x| { print(x); } else { print("error"); }
+    //> error
+    // negative value is an error
+    if steps(-15) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+}

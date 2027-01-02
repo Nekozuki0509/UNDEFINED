@@ -1,0 +1,50 @@
+error Bad { }
+
+fn square(square: i64) -> u64 {
+    if square < 1 || square > 64 { fail Bad { }; }
+    1u64 << (square - 1)
+}
+fn total() -> u64 { u64::MAX }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // grains on square 1
+    if square(1) |x| { print(x); } else { print("error"); }
+    //> 1
+    // grains on square 2
+    if square(2) |x| { print(x); } else { print("error"); }
+    //> 2
+    // grains on square 3
+    if square(3) |x| { print(x); } else { print("error"); }
+    //> 4
+    // grains on square 4
+    if square(4) |x| { print(x); } else { print("error"); }
+    //> 8
+    // grains on square 16
+    if square(16) |x| { print(x); } else { print("error"); }
+    //> 32768
+    // grains on square 32
+    if square(32) |x| { print(x); } else { print("error"); }
+    //> 2147483648
+    // grains on square 64
+    if square(64) |x| { print(x); } else { print("error"); }
+    //> 9223372036854775808
+    // square 0 is invalid
+    if square(0) |x| { print(x); } else { print("error"); }
+    //> error
+    // negative square is invalid
+    if square(-1) |x| { print(x); } else { print("error"); }
+    //> error
+    // square greater than 64 is invalid
+    if square(65) |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn cases_1() {
+    // returns the total number of grains on the board
+    print(total());
+    //> 18446744073709551615
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

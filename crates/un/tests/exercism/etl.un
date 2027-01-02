@@ -1,0 +1,26 @@
+fn transform(legacy: &Map<u64, Vec<String>>) -> Map<String, u64> {
+    let mut all: Vec<(String, u64)> = Vec[];
+    for legacy |k, v| { for v |c| { all.push((c.to_lowercase(), k)); } }
+    let mut out = Map::new();
+    for all.sorted() |k, v| { out.insert(k, v); }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // single letter
+    print(transform(&Map[1: Vec["A"]]));
+    //> {a: 1}
+    // single score with multiple letters
+    print(transform(&Map[1: Vec["A", "E", "I", "O", "U"]]));
+    //> {a: 1, e: 1, i: 1, o: 1, u: 1}
+    // multiple scores with multiple letters
+    print(transform(&Map[1: Vec["A", "E"], 2: Vec["D", "G"]]));
+    //> {a: 1, d: 2, e: 1, g: 2}
+    // multiple scores with differing numbers of letters
+    print(transform(&Map[1: Vec["A", "E", "I", "O", "U", "L", "N", "R", "S", "T"], 2: Vec["D", "G"], 3: Vec["B", "C", "M", "P"], 4: Vec["F", "H", "V", "W", "Y"], 5: Vec["K"], 8: Vec["J", "X"], 10: Vec["Q", "Z"]]));
+    //> {a: 1, b: 3, c: 3, d: 2, e: 1, f: 4, g: 2, h: 4, i: 1, j: 8, k: 5, l: 1, m: 3, n: 1, o: 1, p: 3, q: 10, r: 1, s: 1, t: 1, u: 1, v: 4, w: 4, x: 8, y: 4, z: 10}
+}
+fn main() {
+    cases_0();
+}

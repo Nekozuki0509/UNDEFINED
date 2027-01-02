@@ -6,7 +6,16 @@ mod common;
 
 #[test]
 fn ok() {
-    for f in common::files("ok", "un") {
+    examples_in("ok");
+}
+/// Exercism の共通問題。`// ----` の行から下は `tools/exercism.py` が作る
+#[test]
+fn exercism() {
+    examples_in("exercism");
+}
+/// 実行して、`//> ` に書いた出力と比べる
+fn examples_in(dir: &str) {
+    for f in common::files(dir, "un") {
         let src = std::fs::read_to_string(&f).unwrap();
         let pick = |mark: &str| src.lines().filter_map(|l| l.split_once(mark).map(|x| x.1)).collect::<Vec<_>>().join("\n");
         if let Err(e) = un::compile(&src) {
@@ -16,7 +25,7 @@ fn ok() {
         assert!(e.is_none(), "{}\n{}", f.display(), e.unwrap());
         // このファイルの説明に出てくる印は、行の先頭の `// ` で始まる
         let want = src.lines().filter(|l| !l.starts_with("// ")).filter_map(|l| l.split_once("//> ").map(|x| x.1)).collect::<Vec<_>>().join("\n");
-        assert_eq!(got.trim_end(), want, "{}", f.display());
+        assert_eq!(got.trim_end(), want.trim_end(), "{}", f.display());
         // 展開した後のソースを渡しても、同じように動く
         let x = un::expand::expand(&src).unwrap().text;
         assert!(un::compile(&x).is_ok() && common::run(&x, &pick("//< ")).0 == got, "{}", f.display());

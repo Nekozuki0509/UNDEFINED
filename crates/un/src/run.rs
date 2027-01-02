@@ -942,14 +942,6 @@ impl Vm<'_> {
                 }
                 self.call_value(&f, a, *span)?
             }
-            H::Range(a, z, incl) => {
-                let a = self.eval(a)?.int();
-                let z = match z {
-                    Some(z) => Some(self.eval(z)?.int().saturating_add(*incl as i128)),
-                    None => None,
-                };
-                Value::Range(a, z, false)
-            }
             H::MutMethod(m, p, v, span) => {
                 let mut a = Vec::with_capacity(v.len());
                 for h in v {
@@ -1075,10 +1067,28 @@ impl Vm<'_> {
             h => self.eval_rare(h)?,
         })
     }
+    /// 型に入らない数を、範囲から1つずつ取り出してしまわないように。とても遠い終わりには、どうせ届かない
+    #[inline(never)]
+    fn in_type(&self, a: i128, z: Option<i128>, t: TyId, span: Span) -> Result<(), Ctl> {
+        let (r, name) = self.p.ints[t].as_ref().expect("整数の型");
+        if z.is_none_or(|z| a < z) && (a < r.lo || (a > r.hi - crate::prove::MAX_STEPS && z.is_some_and(|z| z > r.hi.saturating_add(1)))) {
+            return fail(span, format!("範囲 {a}..{} は {name} に収まりません", z.map_or(String::new(), |z| z.to_string())));
+        }
+        Ok(())
+    }
     /// 再帰の途中に来ることが少ないもの。`eval` が使うスタックを小さくするために分けてある
     #[inline(never)]
     fn eval_rare(&mut self, h: &H) -> R {
         Ok(match h {
+            H::Range(a, z, incl, t, span) => {
+                let a = self.eval(a)?.int();
+                let z = match z {
+                    Some(z) => Some(self.eval(z)?.int().saturating_add(*incl as i128)),
+                    None => None,
+                };
+                self.in_type(a, z, *t, *span)?;
+                Value::Range(a, z, false)
+            }
             H::Wrap(op, a, c, t) => {
                 let (x, y) = (self.eval(a)?.int(), self.eval(c)?.int());
                 let r = self.range(*t);

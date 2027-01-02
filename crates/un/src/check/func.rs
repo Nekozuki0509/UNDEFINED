@@ -81,6 +81,7 @@ impl Checker {
                 let hs = self.args(&ps, args, "この関数", span)?;
                 let name = if let E::Var(n) | E::Member(_, n) = &f.k { n.trim() } else { "この関数" };
                 self.raise((*e.0).clone(), name, span);
+                self.open_call = (!e.0.is_empty()).then_some(span);
                 Ok(val(H::CallV(b(h), hs, span), (*r).clone()))
             }
             Ty::Var(_) => err_help(f.span, "どんな関数かわかりません", "|f: fn(u64) -> u64| のように型を書きます"),

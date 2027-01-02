@@ -167,3 +167,5 @@ fn main() { print(300 as char); }  //! char::from_u32(n) を使うと
 trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U has Ord>(&self, o: U) -> U { o } } fn main() { }  //! f の型の引数が、元と違います
 trait Z { fn f<U>(&self, o: U) -> U; } struct L has Z { @override fn f<U>(&self, o: U) -> U { o } } fn main() { let l = L { }; let z: &dyn Z = &l; z.f(1); }  //! dyn からは呼べません
 fn main() { let v = Vec[1, 2]; print(v.sorted_by(|a, b| 3)); }  //! Ordering が必要ですが
+fn f(y: usize) -> usize { y } fn main() { for -1..=1 |d| { print(f(d)); } }  //! -1 は usize に収まりません
+fn f(y: usize) -> usize { y } fn main() { let d = -1; print(f(d)); }  //! この数の型は、使う所から usize に決まりました

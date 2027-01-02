@@ -1,0 +1,42 @@
+fn set(m: &mut Vec<Vec<usize>>, y: i64, x: i64, n: usize) {
+    if y >= 0 && y < m.len && x >= 0 && x < m[y].len { m[y][x] = n; }
+}
+fn spiral_matrix(size: usize) -> Vec<Vec<usize>> {
+    let mut m: Vec<Vec<usize>> = Vec[Vec[0; size]; size];
+    let (mut y, mut x): (i64, i64) = (0, 0);
+    let (mut dy, mut dx): (i64, i64) = (0, 1);
+    for 1..=size *| size |n| {
+        set(&mut m, y, x, n);
+        // 次が外か、もう埋めた所なら曲がる
+        let next = m.get(y +| dy).and_then(|r| r.get(x +| dx));
+        if next != Some(0) { (dy, dx) = (dx, 0 -| dy); }
+        y = y +| dy;
+        x = x +| dx;
+    }
+    m
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty spiral
+    print(spiral_matrix(0));
+    //> []
+    // trivial spiral
+    print(spiral_matrix(1));
+    //> [[1]]
+    // spiral of size 2
+    print(spiral_matrix(2));
+    //> [[1, 2], [4, 3]]
+    // spiral of size 3
+    print(spiral_matrix(3));
+    //> [[1, 2, 3], [8, 9, 4], [7, 6, 5]]
+    // spiral of size 4
+    print(spiral_matrix(4));
+    //> [[1, 2, 3, 4], [12, 13, 14, 5], [11, 16, 15, 6], [10, 9, 8, 7]]
+    // spiral of size 5
+    print(spiral_matrix(5));
+    //> [[1, 2, 3, 4, 5], [16, 17, 18, 19, 6], [15, 24, 25, 20, 7], [14, 23, 22, 21, 8], [13, 12, 11, 10, 9]]
+}
+fn main() {
+    cases_0();
+}

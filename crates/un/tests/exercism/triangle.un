@@ -1,0 +1,87 @@
+fn valid(s: &[f64]) -> Option<Vec<f64>> {
+    let v = s.sorted();
+    if v.len == 3 && v[0] > 0.0 && v[0] + v[1] >= v[2] { Some(v) } else { None }
+}
+fn kinds(s: &[f64]) -> usize {
+    let v = valid(s) else { return 0 };
+    1 + v.windows(2).filter(|w| w.first() != w.last()).len
+}
+fn equilateral(sides: &[f64]) -> bool { kinds(sides) == 1 }
+fn isosceles(sides: &[f64]) -> bool { kinds(sides) is 1..=2 }
+fn scalene(sides: &[f64]) -> bool { kinds(sides) == 3 }
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // all sides are equal
+    print(equilateral(&[2.0, 2.0, 2.0]));
+    //> true
+    // any side is unequal
+    print(equilateral(&[2.0, 3.0, 2.0]));
+    //> false
+    // no sides are equal
+    print(equilateral(&[5.0, 4.0, 6.0]));
+    //> false
+    // all zero sides is not a triangle
+    print(equilateral(&[0.0, 0.0, 0.0]));
+    //> false
+    // sides may be floats
+    print(equilateral(&[0.5, 0.5, 0.5]));
+    //> true
+    // last two sides are equal
+    print(isosceles(&[3.0, 4.0, 4.0]));
+    //> true
+    // first two sides are equal
+    print(isosceles(&[4.0, 4.0, 3.0]));
+    //> true
+    // first and last sides are equal
+    print(isosceles(&[4.0, 3.0, 4.0]));
+    //> true
+    // equilateral triangles are also isosceles
+    print(isosceles(&[4.0, 4.0, 4.0]));
+    //> true
+    // no sides are equal
+    print(isosceles(&[2.0, 3.0, 4.0]));
+    //> false
+}
+fn cases_1() {
+    // first triangle inequality violation
+    print(isosceles(&[1.0, 1.0, 3.0]));
+    //> false
+    // second triangle inequality violation
+    print(isosceles(&[1.0, 3.0, 1.0]));
+    //> false
+    // third triangle inequality violation
+    print(isosceles(&[3.0, 1.0, 1.0]));
+    //> false
+    // sides may be floats
+    print(isosceles(&[0.5, 0.4, 0.5]));
+    //> true
+    // no sides are equal
+    print(scalene(&[5.0, 4.0, 6.0]));
+    //> true
+    // all sides are equal
+    print(scalene(&[4.0, 4.0, 4.0]));
+    //> false
+    // first and second sides are equal
+    print(scalene(&[4.0, 4.0, 3.0]));
+    //> false
+    // first and third sides are equal
+    print(scalene(&[3.0, 4.0, 3.0]));
+    //> false
+    // second and third sides are equal
+    print(scalene(&[4.0, 3.0, 3.0]));
+    //> false
+    // may not violate triangle inequality
+    print(scalene(&[7.0, 3.0, 2.0]));
+    //> false
+}
+fn cases_2() {
+    // sides may be floats
+    print(scalene(&[0.5, 0.4, 0.6]));
+    //> true
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

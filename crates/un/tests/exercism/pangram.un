@@ -1,0 +1,41 @@
+fn is_pangram(sentence: &str) -> bool {
+    let s = sentence.to_lowercase();
+    "abcdefghijklmnopqrstuvwxyz".chars().all(|c| s.contains("{c}"))
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty sentence
+    print(is_pangram(""));
+    //> false
+    // perfect lower case
+    print(is_pangram("abcdefghijklmnopqrstuvwxyz"));
+    //> true
+    // only lower case
+    print(is_pangram("the quick brown fox jumps over the lazy dog"));
+    //> true
+    // missing the letter 'x'
+    print(is_pangram("a quick movement of the enemy will jeopardize five gunboats"));
+    //> false
+    // missing the letter 'h'
+    print(is_pangram("five boxing wizards jump quickly at it"));
+    //> false
+    // with underscores
+    print(is_pangram("the_quick_brown_fox_jumps_over_the_lazy_dog"));
+    //> true
+    // with numbers
+    print(is_pangram("the 1 quick brown fox jumps over the 2 lazy dogs"));
+    //> true
+    // missing letters replaced by numbers
+    print(is_pangram("7h3 qu1ck brown fox jumps ov3r 7h3 lazy dog"));
+    //> false
+    // mixed case and punctuation
+    print(is_pangram("\"Five quacking Zephyrs jolt my wax bed.\""));
+    //> true
+    // a-m and A-M are 26 different characters but not a pangram
+    print(is_pangram("abcdefghijklm ABCDEFGHIJKLM"));
+    //> false
+}
+fn main() {
+    cases_0();
+}

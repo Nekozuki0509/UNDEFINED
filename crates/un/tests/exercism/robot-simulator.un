@@ -1,0 +1,95 @@
+enum Dir { North, East, South, West }
+struct Robot has Show {
+    x: i64,
+    y: i64,
+    dir: Dir,
+
+    fn step(&mut self, c: char) {
+        c match {
+            'R' => self.dir = self.dir match { Dir::North => Dir::East, Dir::East => Dir::South, Dir::South => Dir::West, Dir::West => Dir::North },
+            'L' => { for 0..3 |_| { self.step('R'); } }
+            'A' => self.dir match {
+                Dir::North => self.y = self.y +| 1,
+                Dir::East => self.x = self.x +| 1,
+                Dir::South => self.y = self.y -| 1,
+                Dir::West => self.x = self.x -| 1,
+            },
+            _ => {}
+        }
+    }
+    @override fn show(&self) -> String { "(({self.x}, {self.y}), {"{self.dir}".to_lowercase()})" }
+}
+fn create(at: (i64, i64), direction: &str) -> Robot {
+    Robot { x: at.0, y: at.1, dir: direction match { "north" => Dir::North, "east" => Dir::East, "south" => Dir::South, _ => Dir::West } }
+}
+fn move_robot(at: (i64, i64), direction: &str, instructions: &str) -> Robot {
+    let mut r = create(at, direction);
+    for instructions.chars() |c| { r.step(c); }
+    r
+}
+// case create: create(position, direction)
+// case move: move_robot(position, direction, instructions)
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // at origin facing north
+    print(create((0, 0), "north"));
+    //> ((0, 0), north)
+    // at negative position facing south
+    print(create((-1, -1), "south"));
+    //> ((-1, -1), south)
+    // changes north to east
+    print(move_robot((0, 0), "north", "R"));
+    //> ((0, 0), east)
+    // changes east to south
+    print(move_robot((0, 0), "east", "R"));
+    //> ((0, 0), south)
+    // changes south to west
+    print(move_robot((0, 0), "south", "R"));
+    //> ((0, 0), west)
+    // changes west to north
+    print(move_robot((0, 0), "west", "R"));
+    //> ((0, 0), north)
+    // changes north to west
+    print(move_robot((0, 0), "north", "L"));
+    //> ((0, 0), west)
+    // changes west to south
+    print(move_robot((0, 0), "west", "L"));
+    //> ((0, 0), south)
+    // changes south to east
+    print(move_robot((0, 0), "south", "L"));
+    //> ((0, 0), east)
+    // changes east to north
+    print(move_robot((0, 0), "east", "L"));
+    //> ((0, 0), north)
+}
+fn cases_1() {
+    // facing north increments Y
+    print(move_robot((0, 0), "north", "A"));
+    //> ((0, 1), north)
+    // facing south decrements Y
+    print(move_robot((0, 0), "south", "A"));
+    //> ((0, -1), south)
+    // facing east increments X
+    print(move_robot((0, 0), "east", "A"));
+    //> ((1, 0), east)
+    // facing west decrements X
+    print(move_robot((0, 0), "west", "A"));
+    //> ((-1, 0), west)
+    // moving east and north from README
+    print(move_robot((7, 3), "north", "RAALAL"));
+    //> ((9, 4), west)
+    // moving west and north
+    print(move_robot((0, 0), "north", "LAAARALA"));
+    //> ((-4, 1), west)
+    // moving west and south
+    print(move_robot((2, -7), "east", "RRAAAAALA"));
+    //> ((-3, -8), south)
+    // moving east and north
+    print(move_robot((8, 4), "south", "LAAARRRALLLL"));
+    //> ((11, 5), north)
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

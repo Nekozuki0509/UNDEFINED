@@ -1,0 +1,60 @@
+fn factors(value: u64) -> Vec<u64> {
+    let mut n = value;
+    let mut out = Vec[];
+    let mut p = 2;
+    while p *| p <= n {
+        while n % p == 0 {
+            out.push(p);
+            n /= p;
+        }
+        p += 1;
+    }
+    if n > 1 { out.push(n); }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // no factors
+    print(factors(1));
+    //> []
+    // prime number
+    print(factors(2));
+    //> [2]
+    // another prime number
+    print(factors(3));
+    //> [3]
+    // square of a prime
+    print(factors(9));
+    //> [3, 3]
+    // product of first prime
+    print(factors(4));
+    //> [2, 2]
+    // cube of a prime
+    print(factors(8));
+    //> [2, 2, 2]
+    // product of second prime
+    print(factors(27));
+    //> [3, 3, 3]
+    // product of third prime
+    print(factors(625));
+    //> [5, 5, 5, 5]
+    // product of first and second prime
+    print(factors(6));
+    //> [2, 3]
+    // product of primes and non-primes
+    print(factors(12));
+    //> [2, 2, 3]
+}
+fn cases_1() {
+    // product of primes
+    print(factors(901255));
+    //> [5, 17, 23, 461]
+    // factors include a large prime
+    print(factors(93819012551));
+    //> [11, 9539, 894119]
+}
+fn main() {
+    cases_0();
+    cases_1();
+}

@@ -1,0 +1,40 @@
+error Bad { }
+
+fn distance(strand1: &str, strand2: &str) -> usize {
+    if strand1.len != strand2.len { fail Bad { }; }
+    strand1.chars().zip(&strand2.chars()).filter(|(a, b)| a != b).len
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // empty strands
+    if distance("", "") |x| { print(x); } else { print("error"); }
+    //> 0
+    // single letter identical strands
+    if distance("A", "A") |x| { print(x); } else { print("error"); }
+    //> 0
+    // single letter different strands
+    if distance("G", "T") |x| { print(x); } else { print("error"); }
+    //> 1
+    // long identical strands
+    if distance("GGACTGAAATCTG", "GGACTGAAATCTG") |x| { print(x); } else { print("error"); }
+    //> 0
+    // long different strands
+    if distance("GGACGGATTCTG", "AGGACGGATTCT") |x| { print(x); } else { print("error"); }
+    //> 9
+    // disallow first strand longer
+    if distance("AATG", "AAA") |x| { print(x); } else { print("error"); }
+    //> error
+    // disallow second strand longer
+    if distance("ATA", "AGTG") |x| { print(x); } else { print("error"); }
+    //> error
+    // disallow empty first strand
+    if distance("", "G") |x| { print(x); } else { print("error"); }
+    //> error
+    // disallow empty second strand
+    if distance("G", "") |x| { print(x); } else { print("error"); }
+    //> error
+}
+fn main() {
+    cases_0();
+}

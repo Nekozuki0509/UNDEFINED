@@ -85,7 +85,8 @@ pub enum H {
     List(Vec<H>),
     Fill(Box<H>, Box<H>, Span),
     FillFn(usize, Box<H>, Box<H>, Span),
-    Range(Box<H>, Option<Box<H>>, bool),
+    /// 初め、終わり、終わりを含むか、整数の型
+    Range(Box<H>, Option<Box<H>>, bool, TyId, Span),
     Fmt(Vec<H>),
     Method(M, Vec<H>, Span),
     /// 最初の場所を書き換えるメソッド
@@ -457,7 +458,7 @@ impl H {
                 p.kids(f);
                 f(h);
             }
-            H::Range(a, z, _) => {
+            H::Range(a, z, ..) => {
                 f(a);
                 z.iter().for_each(|h| f(h));
             }

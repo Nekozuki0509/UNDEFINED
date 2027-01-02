@@ -1,0 +1,43 @@
+fn abbreviate(phrase: &str) -> String {
+    let mut out = "".to_string();
+    let mut start = true;
+    for phrase.chars() |c| {
+        if c.is_alphabetic() && start { out.push(c.to_uppercase()); }
+        start = c.is_whitespace() || c == '-' || (start && !c.is_alphabetic());
+    }
+    out
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // basic
+    print(abbreviate("Portable Network Graphics"));
+    //> PNG
+    // lowercase words
+    print(abbreviate("Ruby on Rails"));
+    //> ROR
+    // punctuation
+    print(abbreviate("First In, First Out"));
+    //> FIFO
+    // all caps word
+    print(abbreviate("GNU Image Manipulation Program"));
+    //> GIMP
+    // punctuation without whitespace
+    print(abbreviate("Complementary metal-oxide semiconductor"));
+    //> CMOS
+    // very long abbreviation
+    print(abbreviate("Rolling On The Floor Laughing So Hard That My Dogs Came Over And Licked Me"));
+    //> ROTFLSHTMDCOALM
+    // consecutive delimiters
+    print(abbreviate("Something - I made up from thin air"));
+    //> SIMUFTA
+    // apostrophes
+    print(abbreviate("Halley's Comet"));
+    //> HC
+    // underscore emphasis
+    print(abbreviate("The Road _Not_ Taken"));
+    //> TRNT
+}
+fn main() {
+    cases_0();
+}

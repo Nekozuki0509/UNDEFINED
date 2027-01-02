@@ -1,0 +1,91 @@
+fn translate(phrase: &str) -> String { phrase.split(" ").map(|w| word(w)).join(" ") }
+fn word(w: &str) -> String {
+    let c = w.chars();
+    if w.starts_with("xr") || w.starts_with("yt") { return "{w}ay"; }
+    let mut n = 0;
+    while n < c.len && !"aeiou".contains("{c[n]}") && !(n > 0 && c[n] == 'y') { n += 1; }
+    if n > 0 && n < c.len && c[n] == 'u' && c[n - 1] == 'q' { n += 1; }
+    (c.skip(n) ++ c.take(n)).join("") ++ "ay"
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // word beginning with a
+    print(translate("apple"));
+    //> appleay
+    // word beginning with e
+    print(translate("ear"));
+    //> earay
+    // word beginning with i
+    print(translate("igloo"));
+    //> iglooay
+    // word beginning with o
+    print(translate("object"));
+    //> objectay
+    // word beginning with u
+    print(translate("under"));
+    //> underay
+    // word beginning with a vowel and followed by a qu
+    print(translate("equal"));
+    //> equalay
+    // word beginning with p
+    print(translate("pig"));
+    //> igpay
+    // word beginning with k
+    print(translate("koala"));
+    //> oalakay
+    // word beginning with x
+    print(translate("xenon"));
+    //> enonxay
+    // word beginning with q without a following u
+    print(translate("qat"));
+    //> atqay
+}
+fn cases_1() {
+    // word beginning with consonant and vowel containing qu
+    print(translate("liquid"));
+    //> iquidlay
+    // word beginning with ch
+    print(translate("chair"));
+    //> airchay
+    // word beginning with qu
+    print(translate("queen"));
+    //> eenquay
+    // word beginning with qu and a preceding consonant
+    print(translate("square"));
+    //> aresquay
+    // word beginning with th
+    print(translate("therapy"));
+    //> erapythay
+    // word beginning with thr
+    print(translate("thrush"));
+    //> ushthray
+    // word beginning with sch
+    print(translate("school"));
+    //> oolschay
+    // word beginning with yt
+    print(translate("yttria"));
+    //> yttriaay
+    // word beginning with xr
+    print(translate("xray"));
+    //> xrayay
+    // y is treated like a consonant at the beginning of a word
+    print(translate("yellow"));
+    //> ellowyay
+}
+fn cases_2() {
+    // y is treated like a vowel at the end of a consonant cluster
+    print(translate("rhythm"));
+    //> ythmrhay
+    // y as second letter in two letter word
+    print(translate("my"));
+    //> ymay
+    // a whole phrase
+    print(translate("why do squids enjoy xrays"));
+    //> ywhay oday idssquay enjoyay xraysay
+}
+fn main() {
+    cases_0();
+    cases_1();
+    cases_2();
+}

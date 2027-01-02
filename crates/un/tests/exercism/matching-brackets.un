@@ -1,0 +1,83 @@
+fn is_paired(value: &str) -> bool {
+    let mut stack = Vec[];
+    for value.chars() |c| {
+        c match {
+            '(' => stack.push(')'),
+            '[' => stack.push(']'),
+            '{' => stack.push('}'),
+            ')' | ']' | '}' => if stack.pop() != Some(c) { return false; },
+            else => {}
+        }
+    }
+    stack.is_empty()
+}
+
+// ---- ここから下は tools/exercism.py が作る ----
+fn cases_0() {
+    // paired square brackets
+    print(is_paired("[]"));
+    //> true
+    // empty string
+    print(is_paired(""));
+    //> true
+    // unpaired brackets
+    print(is_paired("[["));
+    //> false
+    // wrong ordered brackets
+    print(is_paired("}}{{"));
+    //> false
+    // wrong closing bracket
+    print(is_paired("{{]"));
+    //> false
+    // paired with whitespace
+    print(is_paired("{{ }}"));
+    //> true
+    // partially paired brackets
+    print(is_paired("{{[])"));
+    //> false
+    // simple nested brackets
+    print(is_paired("{{[]}}"));
+    //> true
+    // several paired brackets
+    print(is_paired("{{}}[]"));
+    //> true
+    // paired and nested brackets
+    print(is_paired("([{{}}({{}}[])])"));
+    //> true
+}
+fn cases_1() {
+    // unopened closing brackets
+    print(is_paired("{{[)][]}}"));
+    //> false
+    // unpaired and nested brackets
+    print(is_paired("([{{])"));
+    //> false
+    // paired and wrong nested brackets
+    print(is_paired("[({{]}})"));
+    //> false
+    // paired and wrong nested brackets but innermost are correct
+    print(is_paired("[({{}}])"));
+    //> false
+    // paired and incomplete brackets
+    print(is_paired("{{}}["));
+    //> false
+    // too many closing brackets
+    print(is_paired("[]]"));
+    //> false
+    // early unexpected brackets
+    print(is_paired(")()"));
+    //> false
+    // early mismatched brackets
+    print(is_paired("{{)()"));
+    //> false
+    // math expression
+    print(is_paired("(((185 + 223.85) * 15) - 543)/2"));
+    //> true
+    // complex latex expression
+    print(is_paired("\\left(\\begin{{array}}{{cc}} \\frac{{1}}{{3}} & x\\\\ \\mathrm{{e}}^{{x}} &... x^2 \\end{{array}}\\right)"));
+    //> true
+}
+fn main() {
+    cases_0();
+    cases_1();
+}
