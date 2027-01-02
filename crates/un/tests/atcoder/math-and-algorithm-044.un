@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100000>, m: usize, e: [(usize<1..=n>, usize<1..=n>); m] }?;
+    @read { n: usize<1..=100000>, m: usize, e: [(usize<1..=n>, usize<1..=n>); m] }?;
     let mut g = [Vec::new<usize>(); n + 1];
     for e |(a, b)| { g[a].push(b); g[b].push(a); }
     let mut dist = [-1; n + 1];

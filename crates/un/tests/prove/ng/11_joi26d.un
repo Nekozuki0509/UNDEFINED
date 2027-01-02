@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100>, c: [[u8; n]; n] }?;
+    @read { n: usize<1..=100>, c: [[u8; n]; n] }?;
     for c |row| {
         let x = row[0];
         let mut flag = true;

@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=5000>, mut a: [u64; n] }?;
+    @read { n: usize<1..=5000>, mut a: [u64; n] }?;
     for 0..n |i| {
         for 0..n - 1 - i |j| {
             if a[j] > a[j + 1] { a.swap(j, j + 1); }

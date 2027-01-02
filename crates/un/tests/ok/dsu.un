@@ -43,7 +43,7 @@ fn transpose<const r: usize, const c: usize>(m: &Matrix<r, c>) -> Matrix<c, r> {
 //< 5 2
 //< 0 1 3 4
 fn main() {
-    read { n: usize<4..=100>, m: usize<2..=100>, es: [(usize<0..n>, usize<0..n>); m] }?;
+    @read { n: usize<4..=100>, m: usize<2..=100>, es: [(usize<0..n>, usize<0..n>); m] }?;
     let g = Graph<n> { edges: Vec[es[0], es[1]] };
     let mut d = connect(&g);
     print(d.groups(), d.unite(0, 1), d.unite(1, 3), d.groups());  //> 3 false true 2

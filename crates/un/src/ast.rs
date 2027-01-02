@@ -216,8 +216,6 @@ pub struct Stmt {
 pub enum S {
     Let(Pat, Option<TyExpr>, Option<Expr>),
     Assign(Expr, Option<Op>, Expr),
-    /// 名前、`mut` かどうか、位置、型
-    Read(Vec<(String, bool, Span, TyExpr)>, OnFail),
     Assert(Expr),
     Expr(Expr),
 }
@@ -315,18 +313,6 @@ pub struct Variant {
 }
 
 /// `struct` と `enum`。
-/// `read { .. }` で読めなかったとき
-#[derive(Clone, Debug)]
-pub enum OnFail {
-    Nothing,
-    /// `else { .. }`
-    Else(Block),
-    /// `else |e| { .. }`
-    Bind(Pat, Block),
-    /// `?`
-    Pass(Span),
-}
-
 #[derive(Clone, Debug)]
 pub struct TypeDecl {
     pub name: String,

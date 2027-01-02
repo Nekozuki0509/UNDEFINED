@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100000>, x: [(u8<1..=2>, u64<0..=100>); n] }?;
+    @read { n: usize<1..=100000>, x: [(u8<1..=2>, u64<0..=100>); n] }?;
     let mut one = Vec::new<u64>();
     let mut two = Vec::new<u64>();
     let mut to = Vec::new<(usize, usize)>();
@@ -14,7 +14,7 @@ fn main() {
     let mut ntwo = Vec::new<u64>();
     ntwo.push(0);
     for (two, 0..) |v, i| { ntwo.push(ntwo[i] + v); }
-    read { q: usize<1..=100000>, qs: [(usize<1..=n>, usize<1..=n>); q] }?;
+    @read { q: usize<1..=100000>, qs: [(usize<1..=n>, usize<1..=n>); q] }?;
     for qs |(l, r)| {
         let a = none[to[r].0] - none[to[l - 1].0];
         let b = ntwo[to[r].1] - ntwo[to[l - 1].1];

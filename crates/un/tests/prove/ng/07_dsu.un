@@ -7,7 +7,7 @@ fn find(parent: &mut [usize], x: usize) -> usize {
     r
 }
 fn main() {
-    read { n: usize<1..=200000>, m: usize, e: [(usize<0..n>, usize<0..n>); m] }?;
+    @read { n: usize<1..=200000>, m: usize, e: [(usize<0..n>, usize<0..n>); m] }?;
     let mut parent = [0usize; n];
     for 0..n |i| { parent[i] = i + 1; }
     for e |(a, b)| {

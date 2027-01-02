@@ -78,11 +78,11 @@ fn dawn(humans: &mut Vec<Human>) -> Vec<usize> {
 //< 9 4 1 1 9 9
 //< 9 9 5 5 9 9
 fn main() {
-    read { n: usize, roles: [char; n], nights: usize }?;
+    @read { n: usize, roles: [char; n], nights: usize }?;
     let mut humans = Vec::new<Human>();
     for (&roles, 0..) |r, i| { humans.push(create(r, i)); }
     for 1..=nights |night| {
-        read { targets: [usize; n] }?;
+        @read { targets: [usize; n] }?;
         for (&targets, 0..) |t, i| {
             // 自分は選べない。i と t が違うので、2人を同時に借りてもぶつからない
             if !humans[i].alive || t >= n || t == i { continue; }

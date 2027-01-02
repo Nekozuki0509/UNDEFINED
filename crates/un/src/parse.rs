@@ -5,8 +5,62 @@
 
 use crate::ast::*;
 use crate::diag::{Res, Span, err, err_help};
+use crate::expand::{self, unmark};
 use crate::lex::{Piece, T, Tok, lex, lex_range};
 
+/// 字句の並びのどこまでが、式や型なのかを調べる
+pub struct Fragments<'a> {
+    p: Parser<'a>,
+    all: Vec<Tok>,
+}
+impl<'a> Fragments<'a> {
+    pub fn new(src: &'a str) -> Res<Fragments<'a>> {
+        let all = lex(src)?;
+        Ok(Fragments { p: Parser { src, t: all.clone(), i: 0, no_pipe: false, sups: vec![] }, all })
+    }
+    /// `i` から始まる部品の、次の位置。合わなければ、わかるときは理由
+    pub fn end(&mut self, i: usize, k: expand::Kind) -> Result<usize, Option<String>> {
+        use expand::Kind;
+        let p = &mut self.p;
+        p.i = i;
+        p.no_pipe = false;
+        if k != Kind::Mut && p.t[i].t == T::Eof {
+            return Err(None);
+        }
+        let r = match k {
+            Kind::Name => p.var_name().map(drop),
+            Kind::Type => p.ty().map(drop),
+            Kind::Input => p.read_ty().map(drop),
+            Kind::Expr => p.expr().map(drop),
+            Kind::Pat => p.pat().map(drop),
+            Kind::Block => p.block().map(drop),
+            Kind::Mut => {
+                p.eat("mut");
+                Ok(())
+            }
+            Kind::Token => {
+                let mut d = 0;
+                loop {
+                    match p.bump() {
+                        T::P("(" | "[" | "{") => d += 1,
+                        T::P(")" | "]" | "}") => d -= 1,
+                        T::Eof => return Err(None),
+                        _ => {}
+                    }
+                    if d == 0 {
+                        break Ok(());
+                    }
+                }
+            }
+        };
+        let end = p.i;
+        // `>>` を分けたときだけ、元に戻す
+        if p.t[i..=end].iter().zip(&self.all[i..=end]).any(|(a, b)| a.span != b.span) {
+            p.t.clone_from(&self.all);
+        }
+        r.map(|()| end).map_err(|e| Some(e.msg))
+    }
+}
 pub fn parse(src: &str) -> Res<File> {
     Parser { src, t: lex(src)?, i: 0, no_pipe: false, sups: vec![] }.file()
 }
@@ -20,8 +74,8 @@ struct Parser<'a> {
     sups: Vec<Suppress>,
 }
 
-const KEYWORDS: &[&str] = &[
-    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "read", "assert", "unreachable", "true", "false",
+pub const KEYWORDS: &[&str] = &[
+    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "assert", "unreachable", "true", "false",
     "as", "is", "const", "static", "struct", "enum", "trait", "use", "pub", "impl",
 ];
 
@@ -88,6 +142,10 @@ impl Parser<'_> {
         }
     }
     fn name(&mut self) -> Res<String> {
+        self.var_name().map(|x| unmark(&x).to_string())
+    }
+    /// 変数の名前。展開の中の名前なら、印も残す
+    fn var_name(&mut self) -> Res<String> {
         match self.peek() {
             T::Id(x) if !KEYWORDS.contains(&x.as_str()) => {
                 let x = x.clone();
@@ -493,7 +551,7 @@ impl Parser<'_> {
             if first && p.eat("self") {
                 return Ok(("self".into(), m, me(p, TyK::Name("Self".into(), vec![]))));
             }
-            let n = p.name()?;
+            let n = p.var_name()?;
             *at.last_mut().unwrap() = s.to(p.prev());
             p.want(":")?;
             if p.eat("...") {
@@ -721,28 +779,6 @@ impl Parser<'_> {
             self.want(";")?;
             return Ok(S::Let(p, t, e));
         }
-        if self.is("read") && *self.peek2() == T::P("{") {
-            self.bump();
-            self.bump();
-            let v = self.list("}", |p| {
-                let m = p.eat("mut");
-                let n = p.name()?;
-                let s = p.prev();
-                p.want(":")?;
-                Ok((n, m, s, p.read_ty()?))
-            })?;
-            let b = if self.eat("?") {
-                OnFail::Pass(self.prev())
-            } else if !self.eat("else") {
-                OnFail::Nothing
-            } else if self.is("|") {
-                OnFail::Bind(self.capture()?, self.block()?)
-            } else {
-                OnFail::Else(self.block()?)
-            };
-            self.want(";")?;
-            return Ok(S::Read(v, b));
-        }
         if self.eat("assert") {
             let e = self.expr()?;
             self.want(";")?;
@@ -792,7 +828,12 @@ impl Parser<'_> {
         let k = match self.peek().clone() {
             T::P("(") => {
                 self.bump();
-                P::Tup(self.list(")", Self::pat)?)
+                let mut v = self.list(")", Self::pat)?;
+                // `(x)` は、ただの括弧
+                match v.len() {
+                    1 => return Ok(v.pop().unwrap()),
+                    _ => P::Tup(v),
+                }
             }
             T::Id(x) if x == "_" => {
                 self.bump();
@@ -811,14 +852,14 @@ impl Parser<'_> {
             }
             T::Id(x) if x == "mut" => {
                 self.bump();
-                P::Bind(self.name()?, true)
+                P::Bind(self.var_name()?, true)
             }
             T::Id(x) if is_type_name(&x) => self.con_pat()?,
             T::P(".") => {
                 self.bump();
                 P::Con(None, self.name()?, self.pat_args()?)
             }
-            T::Id(x) if x != "true" && x != "false" => P::Bind(self.name()?, false),
+            T::Id(x) if x != "true" && x != "false" => P::Bind(self.var_name()?, false),
             _ => {
                 let a = self.unary()?;
                 let incl = self.is("..=");
@@ -877,10 +918,10 @@ impl Parser<'_> {
                 break;
             }
             let m = self.eat("mut");
-            let n = self.name()?;
+            let n = self.var_name()?;
             let s = self.prev();
             let p = if !m && self.eat(":") { self.or_pat()? } else { Pat { k: P::Bind(n.clone(), m), span: s } };
-            v.push((n, s, p));
+            v.push((unmark(&n).to_string(), s, p));
             if !self.is("}") {
                 self.want(",")?;
             }
@@ -1270,6 +1311,17 @@ impl Parser<'_> {
                     let (c, p) = self.cond()?;
                     let b = self.block()?;
                     let e = if self.eat("else") {
+                        if self.is("|") {
+                            // 失敗したら終わる。`loop { f() match { Ok(x) => .., Err(e) => { ..; break } } }` と同じ
+                            let Some(p) = p else { return err_help(self.span(), "else |e| を使うときは、while f() |x| のように、うまくいったときの値も受けます", "失敗だけを受けるなら、loop の中で f() else |e| { .. } と書きます") };
+                            let (q, mut z) = (self.capture()?, self.block()?);
+                            let (at, none) = (b.span, Span::default());
+                            z.stmts.extend(z.last.take().map(|e| Stmt { span: e.span, k: S::Expr(*e) }));
+                            z.stmts.push(Stmt { k: S::Expr(Expr { k: E::Break(None, None), span: none }), span: none });
+                            let m = Expr { k: on_err(c, p, Expr { k: E::Block(b), span: at }, q, z), span: lo.to(self.prev()) };
+                            let all = Block { span: m.span, stmts: vec![Stmt { span: m.span, k: S::Expr(m) }], last: None };
+                            return Ok(Expr { k: E::Loop(all, label), span: lo.to(self.prev()) });
+                        }
                         let b = self.block()?;
                         let span = b.span;
                         Some(Box::new(Expr { k: E::Block(b), span }))
@@ -1306,7 +1358,7 @@ impl Parser<'_> {
                     };
                     E::Break(l, self.value()?)
                 }
-                "continue" => E::Continue(if self.is(";") || self.is("}") || self.is(",") { None } else { Some(self.name()?) }),
+                "continue" => E::Continue(if self.is(";") || self.is("}") || self.is(",") { None } else { Some(self.var_name()?) }),
                 "match" => return err_help(lo, "match の対象がありません", "対象を前に書きます: x match { .. }。条件だけなら if { 条件 => 値, .. }"),
                 k if KEYWORDS.contains(&k) => return err(lo, format!("ここに {k} は書けません")),
                 _ => {
@@ -1339,7 +1391,15 @@ impl Parser<'_> {
                                 return Ok(Expr { k, span: lo.to(self.prev()) });
                             }
                         }
-                        let ts = self.ty_args();
+                        // `read<usize - 1>()` のように、読む型だけの書き方がある
+                        let ts = if unmark(&x) == "read" && self.is("<") {
+                            self.bump();
+                            let t = self.read_ty()?;
+                            self.want_gt()?;
+                            vec![t]
+                        } else {
+                            self.ty_args()
+                        };
                         if (x == "Ok" || x == "Err") && self.eat("(") {
                             E::Dot(x, self.list(")", Self::expr)?)
                         } else if self.eat("(") { E::Call(String::new(), x, ts, self.args()?) } else { E::Var(x) }
@@ -1347,6 +1407,9 @@ impl Parser<'_> {
                 }
             },
             _ => {
+                if self.prev() == lo && self.src[lo.lo as usize..].starts_with('@') {
+                    return err_help(lo, "ここでは @ の付いた書き方は使えません", "文字列の { } の中なら、先に let で受けてから使います");
+                }
                 let s = &self.src[lo.lo as usize..lo.hi as usize];
                 return err(lo, format!("式が来るはずですが、{} があります", if s.is_empty() { "ファイルの終わり" } else { s }));
             }
@@ -1388,10 +1451,10 @@ impl Parser<'_> {
                 }
                 base = Some(Box::new(self.expr()?));
             } else {
-                let n = self.name()?;
+                let n = self.var_name()?;
                 let s = self.prev();
                 let e = if self.eat(":") { self.expr()? } else { Expr { k: E::Var(n.clone()), span: s } };
-                v.push((n, s, e));
+                v.push((unmark(&n).to_string(), s, e));
             }
             if !self.is("}") {
                 self.want(",")?;
@@ -1506,7 +1569,7 @@ struct Members {
 }
 
 /// 型の名前に見えるか。自作の型は大文字で始める
-fn is_type_name(s: &str) -> bool {
+pub fn is_type_name(s: &str) -> bool {
     s.starts_with(char::is_uppercase) || is_int_name(s) || ["f64", "bool", "char"].contains(&s)
 }
 pub fn is_int_name(s: &str) -> bool {

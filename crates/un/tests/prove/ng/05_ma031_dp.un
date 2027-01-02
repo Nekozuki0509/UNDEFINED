@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<3..=500000>, a: [u64<1..=1000000000>; n] }?;
+    @read { n: usize<3..=500000>, a: [u64<1..=1000000000>; n] }?;
     let mut dp = Vec::new<u64>();
     dp.push(0);
     dp.push(a[0]);

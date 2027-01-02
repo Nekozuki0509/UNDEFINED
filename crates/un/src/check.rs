@@ -7,6 +7,7 @@
 
 use crate::ast::*;
 use crate::diag::{Res, Span, err, err_help};
+use crate::expand::unmark;
 use crate::hir::*;
 use crate::run::Value;
 use crate::types::*;
@@ -326,6 +327,18 @@ fn sealed(h: H) -> H {
         _ => false,
     };
     if easy { h } else { H::Arg(b(h)) }
+}
+/// 型を書いていない `read()` に、型を入れる。`read()?` や `read() else { .. }` でもよい
+fn read_as(e: &Expr, t: &TyExpr) -> Option<Expr> {
+    let into = |a: &Expr| read_as(a, t).map(Box::new);
+    let k = match &e.k {
+        E::Call(q, f, ts, args) if q.is_empty() && unmark(f) == "read" && ts.is_empty() => E::Call(q.clone(), f.clone(), vec![t.clone()], args.clone()),
+        E::Try(a) => E::Try(into(a)?),
+        E::Else(a, b) => E::Else(into(a)?, b.clone()),
+        E::ElseMatch(a, v) => E::ElseMatch(into(a)?, v.clone()),
+        _ => return None,
+    };
+    Some(Expr { k, span: e.span })
 }
 /// `[..]` `Vec[..]` `Deque[..]` の型
 fn row(name: &str, t: Ty) -> Ty {
@@ -964,6 +977,8 @@ impl Checker {
             },
             E::Var(x) => {
                 let Some(i) = self.lookup(x) else {
+                    // 展開の中の名前で、変数でなければ、外の関数や定数
+                    let x = &unmark(x).to_string();
                     if x == "None" {
                         let t = self.inf.var();
                         return Ok(val(H::Const(Value::None), Ty::Opt(rc(t))));
@@ -1920,7 +1935,22 @@ impl Checker {
         if self.lookup(f).is_some() {
             return self.call_value(&Expr { k: E::Var(f.into()), span }, args, span);
         }
+        let f = unmark(f);
         match f {
+            "read" => {
+                let [t] = ts else { return err_help(span, "何として読むかを書きます", "read<u64>() か、let n: u64 = read()?; と書きます") };
+                if !args.is_empty() {
+                    return err(span, "read に渡すものはありません");
+                }
+                let ty = self.read_base(t)?;
+                // 自分で書いた読み方なら、ほかのエラーで失敗することもある
+                let (rt, mut all) = self.inner(|c| c.read_ty(t))?;
+                let h = self.or_err(H::Input(rt, span), fail::INPUT, span);
+                let h = if all.is_empty() { h } else { H::Inner(b(h), span) };
+                all.insert(fail::INPUT);
+                self.raise(all, "read", span);
+                return Ok(val(h, ty));
+            }
             "Some" => {
                 let [a] = args else { return err(span, "Some の中身は1つです") };
                 let w = match want {
@@ -2210,7 +2240,10 @@ impl Checker {
     fn unreachable(&mut self, v: &[Stmt], last: Option<&Expr>) -> Res<()> {
         let spans = || v.iter().map(|s| s.span).chain(last.map(|e| e.span));
         let (lo, hi) = (spans().map(|s| s.lo).min().unwrap(), spans().map(|s| s.hi).max().unwrap());
-        self.dead.push(Span { lo, hi });
+        // 処理の都合で足した break には、位置が無い
+        if hi > 0 {
+            self.dead.push(Span { lo, hi });
+        }
         let keep = (self.loops.clone(), self.now.clone(), self.uninit.clone());
         for s in v {
             self.stmt(s)?;
@@ -2299,6 +2332,17 @@ impl Checker {
                 (H::If(b(ok), b(unit_h()), b(eh)), unit())
             }
             S::Let(p, t, Some(e)) => {
+                // `let n: usize<1..=9> = read()?;` は、書いた型で読む
+                if let Some(ty) = t
+                    && let Some(e) = read_as(e, ty)
+                {
+                    if let P::Bind(_, true) = &p.k {
+                        self.no_mut_range(ty)?;
+                    }
+                    let ty = self.read_base(ty)?;
+                    let h = self.to(&e, &ty)?;
+                    return Ok((H::Bind(self.pat(p, &ty, false)?, b(h)), unit()));
+                }
                 if let (P::Bind(_, true), Some(t)) = (&p.k, t) {
                     self.no_mut_range(t)?;
                 }
@@ -2346,40 +2390,6 @@ impl Checker {
                 let h = self.to(e, &Ty::Bool);
                 self.lint = lint;
                 (H::Assert(b(h?), e.span), unit())
-            }
-            S::Read(vs, els) => {
-                let mut out = vec![];
-                for (n, mutable, span, t) in vs {
-                    if let (true, TyK::Ranged(..)) = (*mutable, &t.k) {
-                        self.no_mut_range(t)?;
-                    }
-                    let ty = self.read_base(t)?;
-                    let rt = self.read_ty(t)?;
-                    let i = self.declare(n, ty, *mutable, *span);
-                    out.push(H::ReadVar(i, rt, *span));
-                }
-                out.push(unit_h());
-                let h = H::Block(out);
-                if let OnFail::Pass(_) | OnFail::Bind(..) = els {
-                    let h = self.or_err(h, fail::INPUT, s.span);
-                    return self.read_or(h, els, s.span);
-                }
-                match els {
-                    OnFail::Else(e) => {
-                        self.raise(BTreeSet::from([fail::INPUT]), "read", s.span);
-                        let pend = self.pending.pop().into_iter().collect();
-                        let mark = self.pending.len();
-                        self.part(pend, &BTreeSet::new());
-                        self.settle(mark)?;
-                        let (eh, t) = self.block(e, Some(&unit()))?;
-                        if self.inf.get(&t) != Ty::Never {
-                            return err_help(e.span, "読めなかったときは、この先へ進めません", "return などで抜けます");
-                        }
-                        (H::Else(b(h), b(eh), e.span), unit())
-                    }
-                    _ if self.allow_at.is_some() => (h, unit()),
-                    _ => return err_help(s.span, "入力が合わないかもしれません", "呼び出し元へ伝えるなら read { .. }?; と書き、ここで受けるなら else { .. } を付けます"),
-                }
             }
         })
     }
@@ -2434,7 +2444,20 @@ impl Checker {
                 Ty::F64 => ReadTy::F64,
                 Ty::Char => ReadTy::Char,
                 Ty::String => ReadTy::Str,
-                ty => return err(t.span, format!("{} は read で読めません", self.show(&ty))),
+                ty => {
+                    let id = self.ts.names.get("Read").and_then(|n| if let Named::Trait(k) = n { Some(*k) } else { None });
+                    if let (Ty::Adt(i, a), TyK::Name(n, _)) = (&ty, &t.k)
+                        && a.is_empty()
+                        && id.is_some_and(|id| self.ts.adts[*i].traits.contains(&id))
+                    {
+                        let e = Expr { k: E::Call(n.clone(), "read".into(), vec![], vec![]), span: t.span };
+                        let e = Expr { k: E::Try(Box::new(e)), span: t.span };
+                        self.tries.push((Span { lo: t.span.hi - 1, hi: t.span.hi }, true));
+                        return Ok(ReadTy::Own(b(self.to(&e, &ty)?), ty.clone()));
+                    }
+                    let name = self.show(&ty);
+                    return err_help(t.span, format!("{name} は read で読めません"), format!("自分の struct なら impl Read for {name} {{ fn read() -> Self {{ .. }} }} を書くと読めます"));
+                }
             },
         })
     }

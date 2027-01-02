@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=200000>, k: usize, a: [usize<1..=n> - 1; n] }?;
+    @read { n: usize<1..=200000>, k: usize, a: [usize<1..=n> - 1; n] }?;
     let mut visited = [false; n];
     let mut path = Vec[0usize];
     let mut now = 0;

@@ -3,9 +3,9 @@
 //< 10 a 20 b 30 c
 //< #.. 7
 fn main() {
-    read { n: usize, k: usize - 1, v: [(u64, char); n], s: [char], r: usize<1..=n + 4> } else { return };
+    @read { n: usize, k: usize - 1, v: [(u64, char); n], s: [char], r: usize<1..=n + 4> } else { return };
     print(n, k, v[k], s, r);  //> 3 1 (20, b) [#, ., .] 7
-    read { x: u64 } else { print("もう無い"); return; };
+    @read { x: u64 } else { print("もう無い"); return; };
     print(x);
     //> もう無い
 }

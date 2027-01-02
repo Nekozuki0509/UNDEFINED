@@ -6,7 +6,7 @@ fn count(p: &[(i64, i64)], lx: i64, rx: i64, ly: i64, ry: i64) -> usize {
     cnt
 }
 fn main() {
-    read { n: usize<1..=100>, t: usize, p: [(i64<-1000000000..=1000000000>, i64<-1000000000..=1000000000>); n] }?;
+    @read { n: usize<1..=100>, t: usize, p: [(i64<-1000000000..=1000000000>, i64<-1000000000..=1000000000>); n] }?;
     let mut an = 4611686018427387904i64;
     for p |a| { for p |b| { for p |c| { for p |d| {
         if count(&p, a.0, b.0, c.1, d.1) >= t {

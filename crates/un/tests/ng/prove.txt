@@ -1,23 +1,24 @@
 // 型は合っているが、失敗しないと示せないもの。`//! ` の後が、出るはずの文
-read { n: usize, v: [u64; n] }?; print(v[0]);  //! 足りないこと: 1 <= n
-read { n: usize, v: [u64; n], i: usize }?; print(v[i]);  //! 足りないこと: i < n
-read { a: u64, b: u64 }?; print(a / b);  //! 割る数が 0 でないと示せません
-read { a: u8, b: u8 }?; let c: u8 = a + b; print(c);  //! 結果が型に収まると示せません
-read { a: i64 }?; let c = a as u8; print(c);  //! 結果が型に収まると示せません
+@read { n: usize, v: [u64; n] }?; print(v[0]);  //! 足りないこと: 1 <= n
+@read { n: usize, v: [u64; n], i: usize }?; print(v[i]);  //! 足りないこと: i < n
+@read { a: u64, b: u64 }?; print(a / b);  //! 割る数が 0 でないと示せません
+@read { a: u8, b: u8 }?; let c: u8 = a + b; print(c);  //! 結果が型に収まると示せません
+@read { a: i64 }?; let c = a as u8; print(c);  //! 結果が型に収まると示せません
 let m = Map["a": 1]; print(m["b"]);  //! このキーがあると示せません
-read { n: usize }?; let a: usize<0..5> = n; print(a);  //! 範囲に入ると示せません
+@read { n: usize }?; let a: usize<0..5> = n; print(a);  //! 範囲に入ると示せません
 print((0..).map(|x| x));  //! 終わりの無い範囲なので、止まりません
 let x = (2.0).sqrt() as i64; print(x);  //! この小数を、整数に変えられると示せません
 let x = 300.5 as u8; print(x);  //! 結果が型に収まると示せません
-fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { read { k: usize }?; print(pick(&Vec[1u64], k)); }  //! pick の中で要ります:
+fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn main() { @read { k: usize }?; print(pick(&Vec[1u64], k)); }  //! pick の中で要ります:
 fn pick(v: &Vec<u64>, i: usize) -> u64 { v[i] } fn ap(f: fn(&Vec<u64>, usize) -> u64, k: usize) { print(f(&Vec[1u64], k)); } fn main() { ap(pick, 5); }  //! pick の中で要ります:
 let n = 3; assert(n > 5);  //! この assert は、必ず失敗します
-fn f(x: u8) -> u8 { x } fn main() { read { i: usize }?; let v = [1u8, 2]; print(f(v[i]) else { 0 }); }  //! 添字が範囲の中だと示せません
-read { i: usize }?; let v = [1u8, 2]; print(min(v[i], 1) else { 0 });  //! 添字が範囲の中だと示せません
+fn f(x: u8) -> u8 { x } fn main() { @read { i: usize }?; let v = [1u8, 2]; print(f(v[i]) else { 0 }); }  //! 添字が範囲の中だと示せません
+@read { i: usize }?; let v = [1u8, 2]; print(min(v[i], 1) else { 0 });  //! 添字が範囲の中だと示せません
 fn g(v: &[u64], i: usize) -> u64 { v[i] } fn h(v: &[u64]) -> u64 { g(v, 5) } fn main() { print(h(&[1, 2])); }  //! --> h (test.un:1:
 struct S { k: usize<0..3> } fn main() { let s = S { k: 3 }; print(s.k); }  //! 範囲に入ると示せません
 struct S { k: usize<0..3>, fn up(&mut self) { self.k += 1; } } fn main() { let mut s = S { k: 1 }; for 0..5 |_| { s.up(); } print(s.k); }  //! 範囲に入ると示せません
-struct S { v: Vec<(usize<0..3>, u8)> } fn main() { read { i: usize }?; let mut s = S { v: Vec[] }; s.v.push((i, 1)); print(s.v.len); }  //! 範囲に入ると示せません
-struct S { g: [[usize<0..3>; 2]; 2] } fn main() { read { i: usize }?; let mut s = S { g: [[0; 2]; 2] }; s.g[1][0] = i; print(s.g[0][0]); }  //! 範囲に入ると示せません
+struct S { v: Vec<(usize<0..3>, u8)> } fn main() { @read { i: usize }?; let mut s = S { v: Vec[] }; s.v.push((i, 1)); print(s.v.len); }  //! 範囲に入ると示せません
+struct S { g: [[usize<0..3>; 2]; 2] } fn main() { @read { i: usize }?; let mut s = S { g: [[0; 2]; 2] }; s.g[1][0] = i; print(s.g[0][0]); }  //! 範囲に入ると示せません
 struct S { v: Vec<u64>, k: usize } fn main() { let mut s = S { v: Vec[1], k: 0 }; s.v.clear(); print(s.v[s.k]); }  //! 添字が範囲の中だと示せません
 struct S { v: Vec<u64>, k: usize } fn f(s: &S) -> u64 { s.v[s.k] } fn main() { let mut s = S { v: Vec[1], k: 0 }; s.k = 1; print(f(&s)); }  //! f の中で要ります:
+comptime fn at(t: Tokens) -> Code match { $v:expr, $i:expr => code { $v[$i] } } fn main() { let v = [1, 2]; let i = read<usize>()?; print(@at { v, i }); }  //! 添字が範囲の中だと示せません

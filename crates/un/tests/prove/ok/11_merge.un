@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100000>, m: usize<1..=100000>, a: [u64; n], b: [u64; m] }?;
+    @read { n: usize<1..=100000>, m: usize<1..=100000>, a: [u64; n], b: [u64; m] }?;
     let mut i = 0usize;
     let mut j = 0usize;
     let mut out = Vec::new<u64>();

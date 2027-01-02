@@ -136,7 +136,7 @@ pub fn mods(p: &Program, eff: &Effects, f: &FuncH, h: &H, out: &mut Mods) {
             };
             touch(p, how, out);
         }
-        H::ReadVar(i, ..) | H::FillFn(i, ..) => drop(out.insert((*i, vec![], How::All))),
+        H::FillFn(i, ..) => drop(out.insert((*i, vec![], How::All))),
         H::Call(_, v, _) | H::Virt(_, v, _) | H::CallV(_, v, _) => {
             let (pre, v) = unpack(v, &func.names);
             for b in pre {

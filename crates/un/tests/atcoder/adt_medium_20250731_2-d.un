@@ -1,5 +1,5 @@
 fn main() {
-    read { s: [char] }?;
+    @read { s: [char] }?;
     let mut set = Set::new<char>();
     for &s |c| { set.insert(c); }
     let upper = s.any(|c| c is 'A'..='Z');

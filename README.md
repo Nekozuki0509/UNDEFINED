@@ -14,7 +14,9 @@ cargo test --release
 
 ## 今できること
 
-- 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`read` / `print`
+- 整数・小数・文字列・組・配列・`Option`、`if` / `match` / `for` / `while`、関数、`print`
+- 入力: 1つ読む `read<u64>()?` と、まとめて読む `@read { n: usize, a: [u64; n] }?;`。自分の型は `impl Read for P` を書くと読める
+- `comptime fn swap(t: Tokens) -> Code match { $a:expr, $b:expr => code { .. }, }` で、独自の書き方を作る。`@swap { x, y }` と呼ぶ。`@read` もこれで作ってある。展開した後のコードは `un expand` で見られる
 - `struct`、`enum`、`union`、継承、`@sealed`、`dyn`、`trait`、`impl`、`const`
 - `struct` のフィールドにいつも成り立つこと (`parent` のどの要素も `n` 未満、`head < buf.len` など) を、書かなくても調べて証明に使う。自分で書くなら `parent: [usize<0..n>; n]`。書けるのは整数と、その配列 (`Vec` `Deque` も) と組。書いたフィールドは `&mut` で借りられない
 - 親が同じ `struct` を並べた `[Dog { .. }, Cat { .. }]` は、`dyn 親` の配列になる
@@ -47,7 +49,7 @@ cargo test --release
 | 再帰が深すぎる | 残る |
 | 配列が大きすぎて、メモリに入らない | 残る |
 
-`@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。`read` に `?` も `else` も付けないことも、このファイルの中だけでできます。
+`@file allow(panic);` を書いたファイルでは、上の10種類も実行時に調べます。
 
 `main` から `?` や `fail` で抜けると、エラーを表示して終わります。自分で書いた所だけなので、上には数えていません。
 
@@ -82,6 +84,7 @@ const DEBUG: bool = false;
 | ファイル (`crates/un/src`) | 役割 |
 |---|---|
 | `lex.rs` | 文字の並びを、単語に分ける |
+| `expand.rs` | `@read` などの `comptime fn` を展開する。後の段階は、展開した後のソースを見る |
 | `ast.rs` / `parse.rs` | 単語の並びを、構文木にする |
 | `types.rs` | 型と、型の推論 |
 | `hir.rs` / `check.rs` | 型を調べ、暗黙の変換を全部書き出した木にする |

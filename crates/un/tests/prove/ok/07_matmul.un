@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100>, m: usize<1..=100>, l: usize<1..=100>, a: [[u64<0..=1000>; m]; n], b: [[u64<0..=1000>; l]; m] }?;
+    @read { n: usize<1..=100>, m: usize<1..=100>, l: usize<1..=100>, a: [[u64<0..=1000>; m]; n], b: [[u64<0..=1000>; l]; m] }?;
     let mut c = [[0u64; l]; n];
     for 0..n |i| { for 0..l |j| {
         let mut s = 0u64;

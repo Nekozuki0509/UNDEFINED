@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, names: [String; n] }?;
+    @read { n: usize, names: [String; n] }?;
     let mut count = Map::new<String, u64>();
     for names |s| {
         if count.get(&s) |k| { print("{s}({k})"); } else { print(s); }

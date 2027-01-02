@@ -1,0 +1,81 @@
+// comptime fn: 字句の並びを受け取って、コードに置き換える
+comptime fn map(t: Tokens) -> Code match {
+    $($k:expr => $v:expr),* => code {
+        let mut m = Map[];
+        $(m.insert($k, $v);)*
+        m
+    },
+}
+// 文として使うと、そのまま並べる。中の t は、外の t とは別物
+comptime fn swap(t: Tokens) -> Code match {
+    $a:expr, $b:expr => code { let t = $a; $a = $b; $b = t; },
+}
+// 自分を呼んでもよい
+comptime fn max(t: Tokens) -> Code match {
+    $a:expr => code { $a },
+    $a:expr, $($r:expr),+ => code { { let x = $a; let y = @max { $($r),+ }; if x > y { x } else { y } } },
+}
+// struct や関数も作れる
+comptime fn getter(t: Tokens) -> Code match {
+    struct $n:name { $($f:name : $t:type),* } => code {
+        struct $n {
+            $($f: $t),*,
+            fn new($($f: $t),*) -> Self { Self { $($f),* } }
+            $(fn $f(&self) -> $t { self.$f })*
+        }
+    },
+}
+comptime fn show(t: Tokens) -> Code match {
+    $n:name => code { { let s = "{$n}です"; print(s, "({s.len})"); } },
+}
+comptime fn twice(t: Tokens) -> Code match {
+    $b:block => code { for 0..2 |_| $b },
+}
+comptime fn when(t: Tokens) -> Code match {
+    $p:pat = $e:expr $(, else $z:expr)? => code { $e match { $p => print("合う"), _ => print("合わない" $(, $z)?) } },
+}
+comptime fn pass(t: Tokens) -> Code match { $($t:token)* => code { @max { $($t)* } }, }
+
+@getter { struct P { x: i64, y: i64 } }
+
+// 自分の型を read で読む
+struct Edge { to: usize, cost: u64 }
+impl Read for Edge {
+    fn read() -> Self {
+        @read { to: usize - 1, cost: u64 }?;
+        Self { to, cost }
+    }
+}
+
+//< 3 5 6
+//< 2 2 10 3 20
+//< 7 8 x
+fn main() {
+    // read も、同じ書き方で作ってある
+    @read { n: usize<1..=9>, mut a: u8, b: u8 }?;
+    a +|= 1;
+    print([0; n], a, b);  //> [0, 0, 0] 6 6
+    let m: usize<0..=5> = read()?;
+    let es: [Edge; m] = read()?;
+    print(es);  //> [Edge { to: 1, cost: 10 }, Edge { to: 2, cost: 20 }]
+    while read<u8>() |x| { print(x); } else |_| { print("終わり"); }
+    //> 7
+    //> 8
+    //> 終わり
+    print(@map { "a" => 1, "b" => 1 + 1 });  //> {a: 1, b: 2}
+    let (mut t, mut u) = (1, 2);
+    @swap { t, u };
+    print(t, u);  //> 2 1
+    print(@max { 3, t + 1, 7, 2 } * 2, @pass { 1, 4 });  //> 14 4
+    let p = P::new(3, 4);
+    print(p.x() + p.y());  //> 7
+    let s = "猫";
+    @show { s }  //> 猫です (9)
+    @twice { { print(s); } }
+    //> 猫
+    //> 猫
+    @when { Some(1) = Some(t), else t };  //> 合わない 2
+    // (|| { .. })() の中の ? は、ここまでしか抜けない
+    let y = (|| { let a = "1".parse<u8>()?; let b = "b".parse<u8>()?; a +| b })() else { 9 };
+    print(y);  //> 9
+}

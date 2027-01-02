@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=3000>, m: usize<1..=3000>, s: [u8; n], t: [u8; m] }?;
+    @read { n: usize<1..=3000>, m: usize<1..=3000>, s: [u8; n], t: [u8; m] }?;
     let mut dp = [[0u64; m + 1]; n + 1];
     for 0..n |i| {
         for 0..m |j| {

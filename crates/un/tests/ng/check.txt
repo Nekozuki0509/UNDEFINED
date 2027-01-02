@@ -20,8 +20,8 @@ match 3 { 1 => 2, else => 3 };  //! match の対象がありません
 let s = "あい"; print(s[0]);  //! [ ] は使えません
 let x = if true { 1 } else { "a" };  //! 必要ですが、&str です
 break;  //! ループの外では使えません
-read { n: usize } else { print(1); };  //! この先へ進めません
-read { n: usize }?; n += 1;  //! n は書き換えられません
+@read { n: usize } else { print(1); };  //! usize が必要ですが、() です
+@read { n: usize }?; n += 1;  //! n は書き換えられません
 let g = Vec[Vec[1]]; for g[0] |x| { }  //! g の要素は移動できません
 let v = Vec[1]; for &mut v |x| { }  //! v は書き換えられません
 let g = Vec[Some(Vec[1])]; g[0] match { Some(v) => print(v), None => {} }  //! g の要素は移動できません
@@ -32,9 +32,9 @@ let mut n: usize<1..=3> = 1;  //! 範囲を付けた変数は、まだ mut に�
 @suppress(foo) fn main() { }  //! foo という警告はありません
 @suppress() fn main() { }  //! 消す警告の名前がありません
 @sealed let x = 1;  //! 文に付けられるのは @suppress だけです
-read { n: u8 }?; n match { 1 => 1, 1..=5 => 2, 3 => 3, _ => 4 };  //! この腕には来ません
-read { n: u8 }?; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ません
-read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
+@read { n: u8 }?; n match { 1 => 1, 1..=5 => 2, 3 => 3, _ => 4 };  //! この腕には来ません
+@read { n: u8 }?; n match { 1 => 1, _ => 2, 3 => 3 };  //! この腕には来ません
+@read { n: u8 }?; (n > 1) match { true => 1, false => 2, else => 3 };  //! この腕には来ません
 enum E { A, B(u8) } fn main() { let e = E::A; print(e match { .B(_) => 1, .B(3) => 2, .A => 3 }); }  //! この腕には来ません
 assert(false);  //! この assert は、必ず失敗します
 error A { } fn f() -> u8 { fail A { } } fn main() { f(); }  //! f は失敗するかもしれません (A)
@@ -45,7 +45,7 @@ struct S { } fn main() { fail S { }; }  //! S は error ではありません
 struct S { } error A : S { } fn main() { }  //! S は error ではないので
 pub trait T { fn f(&self) -> u8; } error A { } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (A)
 fn main() { let x = Some(3)?; }  //! Option に ? を使えるのは
-read { n: u8 };  //! 入力が合わないかもしれません
+@read { n: u8 };  //! この処理 は失敗するかもしれません (InputError)
 let x = 3 else |e| { 4 };  //! 失敗することが無いので
 error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(f(1)) else { 0 }); }  //! f は失敗するかもしれません (A)
 error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn main() { print(f(1) + f(2) else { 0 }); }  //! f は失敗するかもしれません (A)
@@ -86,7 +86,7 @@ error A { } fn f(x: u8) -> u8 { if x > 3 { fail A { }; } x } fn g() -> u8 { f(5)
 @critical error A { } fn f() -> u8 { fail A { } } fn g() -> u8 { f() else match { A e => { let x = e; fail x } } } fn main() { print(g() else { 0 }); }  //! g は失敗するかもしれません (@critical A)
 @file critical(A); error A { } fn f() -> u8 { fail A { } } fn main() { print(f() else { 0 }); }  //! f は失敗するかもしれません (@critical A)
 @file critical(ParseError); fn main() { print("3".parse<u8>() else { 0 }); }  //! parse は失敗するかもしれません (@critical ParseError)
-@file critical(InputError); fn main() { read { n: u8 } else { return; }; print(n); }  //! read は失敗するかもしれません (@critical InputError)
+@file critical(InputError); fn main() { @read { n: u8 } else { return; }; print(n); }  //! この処理 は失敗するかもしれません (@critical InputError)
 @file critical(Foo); fn main() { }  //! Foo という error はありません
 @critical struct S { } fn main() { }  //! @critical を付けられるのは error だけです
 @critical error A { } pub trait T { fn f(&self) -> u8 fails _; } struct S has T { @override fn f(&self) -> u8 { fail A { } } } fn main() { }  //! 元の関数に無いエラーで失敗するかもしれません (@critical A)
@@ -115,3 +115,23 @@ struct S { t: (u8<0..3>, u8) } fn main() { let mut v = Vec[S { t: (1, 2) }]; for
 struct A { } struct B { } fn main() { let v = [A { }, B { }]; }  //! A が必要ですが、B です
 fn main() { let s = Set[1; 3]; }  //! Set は、[値; 個数] の形では作れません
 return; print(1 + "a");  //! 数が必要ですが
+@read { n u8 }?;  //! @read の書き方が合いません: : が来るはずです
+@read { n: u8, n2: 5 }?;  //! 名前が来るはずですが、5 があります
+@red { n: u8 }?;  //! comptime fn red がありません
+let a = read()?;  //! 何として読むかを書きます
+struct P { x: u8 } fn main() { let p = read<P>()?; }  //! impl Read for P
+while read<u8>() |x| { print(x); }  //! read は失敗するかもしれません (InputError)
+comptime fn a(t: Tokens) -> Code match { $x:expr => code { @a { $x } } } fn main() { @a { 1 }; }  //! @a の展開が終わりません
+comptime fn a(t: Tokens) -> Code match { $x:expr => code { $y } } fn main() { @a { 1 }; }  //! $y は、受け取る形の中にありません
+comptime fn a(t: Tokens) -> Code match { $($x:expr),* => code { $x } } fn main() { @a { 1 }; }  //! $( .. )* の中で使います
+comptime fn a(t: Tokens) -> Code match { $($x:expr),* ; $($y:expr),* => code { $(print($x, $y);)* } } fn main() { @a { 1, 2; 3 }; }  //! $x は 2 個、$y は 1 個で、数が合いません
+comptime fn a(t: Tokens) -> Code match { $x:foo => code { $x } } fn main() { }  //! $x が何を受け取るかがわかりません
+comptime fn a(t: Struct) -> Code { } fn main() { }  //! 今作れる comptime fn は、字句の並びを受け取る形だけです
+comptime fn a(t: Tokens) -> Code match { $x:expr => code { let y = $x; print(y + "a"); } } fn main() { @a { 1 } }  //! comptime fn の中の、この部分です:
+comptime fn a(t: Tokens) -> Code match { => code { print(n); } } fn main() { let n = 1; print(n); @a { } }  //! n が見つかりません
+comptime fn a(t: Tokens) -> Code match { => code { let n = 1; } } fn main() { @a { } print(n); }  //! n が見つかりません
+comptime fn final(t: Tokens) -> Code match { => code { 1 } } fn main() { }  //! 言語の印なので
+comptime fn read(t: Tokens) -> Code match { => code { 1 } } fn main() { }  //! @read は、初めからあります
+comptime fn a(t: Tokens) -> Code match { => code { 1 } } fn main() { @a; }  //! 中身を付けて書きます
+comptime fn a(t: Tokens) -> Code match { => code { 1 } } fn main() { print("{@a {}}"); }  //! ここでは @ の付いた書き方は使えません
+let a·1 = 3;  //! 使えない文字です: ·

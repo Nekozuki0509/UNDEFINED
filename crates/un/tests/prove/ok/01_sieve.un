@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<2..=10000000> }?;
+    @read { n: usize<2..=10000000> }?;
     let mut p = [true; n + 1];
     p[0] = false; p[1] = false;
     let mut i = 2usize;

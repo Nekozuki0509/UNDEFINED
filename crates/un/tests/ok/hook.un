@@ -26,7 +26,7 @@ fn charge(id: u64, tag: &str) -> u64 { let tag2 = tag; load(id)? }
 @try(|e| { print("again"); })
 fn quiet(id: u64) -> Vec<u64> { [id].map(|x| load(x)?)? }
 @try(|e| print("read", e))
-fn input() -> u8 { read { n: u8 }?; n }
+fn input() -> u8 { @read { n: u8 }?; n }
 fn main() {
 
     print(save(1) else match { DataLoss _ => 0, else => 9 });
