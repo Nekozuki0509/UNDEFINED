@@ -15,6 +15,8 @@ fn sites(src: &str) -> Vec<Site> {
 }
 /// 実行して、失敗したら、そこが示せなかった所かを返す。
 fn check(src: &str) -> String {
+    // 位置を比べるので、展開した後のソースで調べる
+    let src = &un::expand::expand(src).unwrap_or_else(|e| panic!("{}", e.render("test.un", src))).text;
     let s = sites(src);
     match un::exec(src, "", &mut std::io::sink(), 64 << 20) {
         Ok(()) => "ok".into(),

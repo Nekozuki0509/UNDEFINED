@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, a: [u64; n] }?;
+    @read { n: usize, a: [u64; n] }?;
     let mut l = Vec::new<u64>();
     for a |x| {
         let i = lower(&l, x);

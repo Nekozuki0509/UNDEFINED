@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=400>, m: usize<0..=100000>, e: [(usize<0..n>, usize<0..n>, u64<1..=1000000000>); m] }?;
+    @read { n: usize<1..=400>, m: usize<0..=100000>, e: [(usize<0..n>, usize<0..n>, u64<1..=1000000000>); m] }?;
     let mut d = [[1000000000000u64; n]; n];
     for 0..n |i| { d[i][i] = 0; }
     for e |(a, b, c)| { d[a][b] = c; d[b][a] = c; }

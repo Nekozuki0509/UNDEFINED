@@ -17,6 +17,9 @@ fn ok() {
         // このファイルの説明に出てくる印は、行の先頭の `// ` で始まる
         let want = src.lines().filter(|l| !l.starts_with("// ")).filter_map(|l| l.split_once("//> ").map(|x| x.1)).collect::<Vec<_>>().join("\n");
         assert_eq!(got.trim_end(), want, "{}", f.display());
+        // 展開した後のソースを渡しても、同じように動く
+        let x = un::expand::expand(&src).unwrap().text;
+        assert!(un::compile(&x).is_ok() && common::run(&x, &pick("//< ")).0 == got, "{}", f.display());
     }
 }
 

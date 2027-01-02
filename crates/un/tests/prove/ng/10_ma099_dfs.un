@@ -9,7 +9,7 @@ fn dfs(pos: usize, visited: &mut [bool], g: &[Vec<usize>], dp: &mut [u64]) {
     }
 }
 fn main() {
-    read { n: usize<2..=100000>, e: [(usize<0..n>, usize<0..n>); n - 1] }?;
+    @read { n: usize<2..=100000>, e: [(usize<0..n>, usize<0..n>); n - 1] }?;
     let mut g = [Vec::new<usize>(); n];
     for e |(a, b)| { g[a].push(b); g[b].push(a); }
     let mut visited = [false; n - 1];

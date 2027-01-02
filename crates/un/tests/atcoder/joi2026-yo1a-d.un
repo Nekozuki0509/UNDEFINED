@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize, c: [[char; n]; n] }?;
+    @read { n: usize, c: [[char; n]; n] }?;
     for &c |row| {
         if same(row) { print("Yes"); return; }
     }

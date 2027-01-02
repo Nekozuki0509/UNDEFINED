@@ -66,6 +66,14 @@ impl Checker {
     }
     /// 変数やフィールドに入っている関数を呼ぶ。
     pub fn call_value(&mut self, f: &Expr, args: &[Expr], span: Span) -> Res<R> {
+        // `(|| { .. })()` は、その場に書いたのと同じ。中の ? は、ここまでしか抜けない
+        if let (E::Closure(ps, body, _), true) = (&f.k, args.is_empty())
+            && ps.is_empty()
+        {
+            let ((h, t), s) = self.inner(|c| c.val(body, None))?;
+            self.raise(s, "この処理", span);
+            return Ok(val(H::Inner(b(h), span), t));
+        }
         let r = self.expr(f, None)?;
         let (h, t) = self.value(r, f.span)?;
         match self.unref(&t) {

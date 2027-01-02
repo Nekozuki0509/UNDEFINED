@@ -4,7 +4,8 @@ use std::process::ExitCode;
 const USAGE: &str = "使い方:
   un run <ファイル>     実行する
   un check <ファイル>   実行せずに、型などを検査する
-  un prove <ファイル>   範囲外や桁あふれが起きないことを、どこまで示せるか調べる";
+  un prove <ファイル>   範囲外や桁あふれが起きないことを、どこまで示せるか調べる
+  un expand <ファイル>  @read などを展開した後のソースを見る";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -12,7 +13,7 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    if !["run", "check", "prove"].contains(&cmd.as_str()) {
+    if !["run", "check", "prove", "expand"].contains(&cmd.as_str()) {
         eprintln!("{cmd} というコマンドはありません\n{USAGE}");
         return ExitCode::from(2);
     }
@@ -23,13 +24,21 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if cmd == "prove" {
-        return match un::load(&src) {
+    if cmd == "prove" || cmd == "expand" {
+        let x = match un::expand::expand(&src) {
+            Ok(x) => x,
+            Err(e) => return fail(file, &src, &[*e]),
+        };
+        if cmd == "expand" {
+            print!("{}", x.text);
+            return ExitCode::SUCCESS;
+        }
+        return match un::load(&x.text) {
             Ok(p) => {
-                report(file, &src, p.steps, &un::prove::prove(&p).sites);
+                report(file, &src, &x, p.steps, &un::prove::prove(&p).sites);
                 ExitCode::SUCCESS
             }
-            Err(e) => fail(file, &src, &[*e]),
+            Err(e) => fail(file, &src, &[x.fix(*e)]),
         };
     }
     match un::compile(&src) {
@@ -68,9 +77,9 @@ fn fail(file: &str, src: &str, e: &[un::diag::Error]) -> ExitCode {
 }
 
 /// 示せなかった所と、種類ごとの数を表示する。
-fn report(file: &str, src: &str, steps: usize, sites: &[un::prove::Site]) {
+fn report(file: &str, src: &str, x: &un::expand::Expanded, steps: usize, sites: &[un::prove::Site]) {
     for s in sites.iter().filter(|s| !s.ok) {
-        println!("{}\n", s.error(steps).render(file, src).replacen("エラー: ", "", 1));
+        println!("{}\n", x.fix(s.error(steps)).render(file, src).replacen("エラー: ", "", 1));
     }
     let mut kinds: Vec<_> = sites.iter().map(|s| s.kind).collect();
     kinds.sort();

@@ -727,7 +727,9 @@ impl Vm<'_> {
             },
             H::Pass(a, at) => match self.eval(a) {
                 Err(Ctl::Throw(mut e)) => {
-                    if e.via.len() < VIA {
+                    // 起きた所にそのまま付いている `?` は、並べても同じ行が続くだけ
+                    let here = e.via.is_empty() && at.lo <= e.at.hi && e.at.lo <= at.hi;
+                    if !here && e.via.len() < VIA {
                         e.via.push((*at, None));
                     }
                     return Err(Ctl::Out(e));
@@ -1205,12 +1207,8 @@ impl Vm<'_> {
                 }
                 Value::unit()
             }
-            H::ReadVar(i, t, span) => {
-                let v = self.read(t, *span)?;
-                let at = self.base + i;
-                self.stack[at] = v;
-                Value::unit()
-            }
+            H::Input(t, span) => self.read(t, *span)?,
+            H::Inner(a, _) => self.inner(a)?,
             _ => unreachable!("eval で扱う"),
         })
     }
@@ -1488,6 +1486,7 @@ impl Vm<'_> {
                 }
                 Value::Int(n)
             }
+            ReadTy::Own(h, _) => self.eval(h)?,
             ReadTy::F64 => {
                 let w = self.word(span)?;
                 match w.parse() {

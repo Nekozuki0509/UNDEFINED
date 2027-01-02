@@ -107,7 +107,7 @@ impl<'a> Cx<'a> {
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
             }
-            H::Pass(a, _) | H::Hot(a, _) | H::Cool(a) => self.eval(st, a),
+            H::Pass(a, _) | H::Hot(a, _) | H::Cool(a) | H::Inner(a, _) => self.eval(st, a),
             H::Fail(a, ..) => {
                 self.eval(st, a);
                 st.dead = true;
@@ -549,13 +549,9 @@ impl<'a> Cx<'a> {
                 }
                 unit_v()
             }
-            H::ReadVar(i, t, _) => {
+            H::Input(t, _) => {
                 let sh = self.input(st, t);
-                let v = self.one(st, &sh);
-                let v = self.typed(v, &self.f.tys[*i].clone());
-                st.env.insert(*i, v);
-                st.forget(*i);
-                unit_v()
+                self.one(st, &sh)
             }
         }
     }
@@ -1403,6 +1399,10 @@ impl<'a> Cx<'a> {
                 }
                 Sh::Int { ty, bot: false, facts }
             }
+            ReadTy::Own(h, t) => {
+                self.eval(st, h);
+                Sh::Any(t.clone())
+            }
             ReadTy::F64 => Sh::Any(Ty::F64),
             ReadTy::Char => Sh::Any(Ty::Char),
             ReadTy::Str => Sh::Any(Ty::String),
@@ -1681,6 +1681,7 @@ fn blur_sh(s: &Sh, t: &Ty) -> Sh {
 fn throws(p: &Program, h: &H) -> bool {
     let mut hit = match h {
         H::Pass(..) => return false,
+        H::Inner(_, s) => return p.throwing.contains(s),
         H::OrErr(..) | H::Method(M::Parse, ..) => true,
         H::Call(.., s) | H::Virt(.., s) | H::CallV(.., s) | H::Hof(.., s) | H::Fold(.., s) | H::FillFn(.., s) => p.throwing.contains(s),
         _ => false,
@@ -1690,7 +1691,7 @@ fn throws(p: &Program, h: &H) -> bool {
 }
 /// 入力を読むか。入力は、いつでも合わないことがある
 fn reads(h: &H) -> bool {
-    let mut hit = matches!(h, H::ReadVar(..));
+    let mut hit = matches!(h, H::Input(..));
     h.kids(&mut |h| hit = hit || reads(h));
     hit
 }

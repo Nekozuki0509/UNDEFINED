@@ -26,7 +26,7 @@ struct Dsu<const n: usize> {
     }
 }
 fn dsu() {
-    read { n: usize<1..=1000>, m: usize<0..=1000>, es: [(usize<0..n>, usize<0..n>); m] }?;
+    @read { n: usize<1..=1000>, m: usize<0..=1000>, es: [(usize<0..n>, usize<0..n>); m] }?;
     let mut d = Dsu::new<n>();
     for &es |(a, b)| { d.unite(a, b); }
     print(d.parent[d.last], d.size);

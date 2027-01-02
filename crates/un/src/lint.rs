@@ -370,7 +370,6 @@ impl<'a> Flow<'a> {
                 v.into_iter().for_each(|i| self.set(i, None, &mut out));
                 return self.go(x, out);
             }
-            H::ReadVar(i, ..) => out.retain(|x| x != i),
             H::If(c, t, e) => {
                 let (t, e) = (self.go(t, out.clone()), self.go(e, out));
                 return self.go(c, &t | &e);

@@ -120,7 +120,9 @@ pub enum H {
     Return(Box<H>),
     Assert(Box<H>, Span),
     /// 変数の番号、型、読み方
-    ReadVar(usize, ReadTy, Span),
+    Input(ReadTy, Span),
+    /// `(|| { .. })()`。中の `?` と `fail` は、ここまでしか抜けない
+    Inner(Box<H>, Span),
 }
 
 /// `[(usize<0..n>, u64); m]` のような型の、範囲を書いた所
@@ -255,6 +257,8 @@ pub enum ReadTy {
     Chars,
     Tup(Vec<ReadTy>),
     Arr(Box<ReadTy>, Box<H>),
+    /// 自分で `impl Read` を書いた型。読む関数の呼び出しと、型
+    Own(Box<H>, Ty),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -472,7 +476,8 @@ impl H {
                 v.iter().for_each(&mut *f);
                 f(h);
             }
-            H::ReadVar(_, t, _) => t.kids(f),
+            H::Input(t, _) => t.kids(f),
+            H::Inner(a, _) => f(a),
         }
     }
     /// 自分で束縛するパターン
@@ -517,6 +522,7 @@ impl ReadTy {
                 f(n);
                 t.kids(f);
             }
+            ReadTy::Own(h, _) => f(h),
             _ => {}
         }
     }

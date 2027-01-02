@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<2..=100000>, k: usize<1..=1000000000000000000>, a: [usize<0..=n>; n] }?;
+    @read { n: usize<2..=100000>, k: usize<1..=1000000000000000000>, a: [usize<0..=n>; n] }?;
     let mut visited = [false; n];
     let mut vec = Vec::new<usize>();
     vec.push(0);

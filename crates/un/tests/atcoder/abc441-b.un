@@ -1,5 +1,5 @@
 fn main() {
-    read { _n: usize, _m: usize, s: [char], t: [char], q: usize, ws: [[char]; q] }?;
+    @read { _n: usize, _m: usize, s: [char], t: [char], q: usize, ws: [[char]; q] }?;
     for ws |w| {
         print((all_in(w, &s), all_in(w, &t)) match {
             (true, false) => "Takahashi",

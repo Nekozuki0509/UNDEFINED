@@ -1,5 +1,6 @@
 //! 呼ぶ関数を選ぶことと、引数を並べること。`From` による変換もここ。
 
+use crate::expand::unmark;
 use super::decl::*;
 use super::*;
 
@@ -148,7 +149,7 @@ impl Checker {
                 // 大きい型から小さい型へは、実行時に入るかを調べる変換なので、選ぶときには使わない
                 let ps: Vec<Ty> = (args.iter().enumerate())
                     .map(|(n, a)| match &a.k {
-                        E::Named(x, _) => info.decl.params.iter().position(|p| p.0 == *x).unwrap(),
+                        E::Named(x, _) => info.decl.params.iter().position(|p| unmark(&p.0) == x).unwrap(),
                         _ => n + skip,
                     })
                     .map(|n| ps[n].clone())

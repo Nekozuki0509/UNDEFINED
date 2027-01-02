@@ -7,7 +7,7 @@ fn set(t: &mut [u64], n: usize, i: usize, x: u64) {
     }
 }
 fn main() {
-    read { n: usize<1..=200000>, q: usize<1..=200000>, qs: [(usize<0..n>, u64); q] }?;
+    @read { n: usize<1..=200000>, q: usize<1..=200000>, qs: [(usize<0..n>, u64); q] }?;
     let mut t = [0u64; 2 * n];
     for qs |(i, x)| { set(&mut t, n, i, x); }
 }

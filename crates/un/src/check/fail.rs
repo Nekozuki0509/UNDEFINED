@@ -787,36 +787,4 @@ impl Checker {
         let (ok, err) = (con(0), con(1));
         val(H::Catch(b(h), Catch { ok, err, errs }), Ty::Adt(RESULT, Rc::new(args)))
     }
-    /// `read { .. }?` と `read { .. } else |e| { .. }`
-    pub fn read_or(&mut self, h: H, on: &OnFail, span: Span) -> Res<(H, Ty)> {
-        match on {
-            OnFail::Pass(s) => {
-                self.leaves(*s, "?")?;
-                self.seen.insert(INPUT);
-                let (h, all) = self.hooked(h, BTreeSet::from([self.level(INPUT, None)]), span.to(*s))?;
-                self.now.extend(all);
-                Ok((H::Pass(b(h), span.to(*s)), unit()))
-            }
-            OnFail::Bind(p, body) => {
-                self.raise(BTreeSet::from([INPUT]), "read", span);
-                let (pend, mark) = (self.pending.pop().into_iter().collect(), self.pending.len());
-                let named = self.named_exact(p)?;
-                self.part(pend, &named);
-                self.settle(mark)?;
-                let R::Val { h, .. } = self.caught(h, unit(), BTreeSet::from([INPUT]), span) else { unreachable!() };
-                let (q, eh) = self.scoped(|c| {
-                    let q = c.pat(p, &Ty::Adt(INPUT, Rc::default()), false)?;
-                    let (eh, t) = c.block(body, Some(&unit()))?;
-                    if c.inf.get(&t) != Ty::Never {
-                        return err_help(body.span, "読めなかったときは、この先へ進めません", "return などで抜けます");
-                    }
-                    Ok((q, eh))
-                })?;
-                let con = |k: usize, v| PatH::Obj(vec![self.ts.adts[RESULT].variants[k].con], v);
-                let arms = vec![(Some(con(0, vec![])), None, unit_h()), (Some(con(1, vec![(0, q)])), None, eh)];
-                Ok((H::Match(b(h), arms, span), unit()))
-            }
-            _ => unreachable!(),
-        }
-    }
 }

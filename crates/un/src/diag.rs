@@ -45,7 +45,11 @@ impl Error {
     /// `main.un:3:5` と、該当の行に印を付けたものを返す。
     pub fn render(&self, file: &str, src: &str) -> String {
         // `Row.save (main.un:3:5)` のように、どの関数の中かも見せる。構文エラーのときはわからない
-        let funcs = crate::parse::parse(src).map_or(vec![], |f| funcs(&f));
+        let funcs = crate::expand::expand(src).ok().and_then(|x| {
+            let v = funcs(&crate::parse::parse(&x.text).ok()?);
+            Some(v.into_iter().filter(|f| x.user(f.0)).map(|(s, n)| (x.map(s).0, n)).collect::<Vec<_>>())
+        });
+        let funcs = funcs.unwrap_or_default();
         let quote = |s: Span, mark: char, note: &str| {
             let inside = funcs.iter().filter(|f| f.0.lo <= s.lo && s.hi <= f.0.hi);
             let name = inside.max_by_key(|f| f.0.lo).map_or("", |f| &f.1);

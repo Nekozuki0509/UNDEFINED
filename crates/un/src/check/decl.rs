@@ -18,6 +18,7 @@ trait Neg { fn neg(&self) -> Self; }
 trait Ord { }
 trait Hash { }
 trait From<T> { fn from(x: T) -> Self; }
+trait Read { fn read() -> Self; }
 enum Result<T, E> { Ok(T), Err(E) }
 error InputError { message: String }
 error ParseError { message: String }
@@ -148,7 +149,7 @@ impl Checker {
         let mine: Vec<&str> = f.traits.iter().map(|t| t.name.as_str()).collect();
         let mut traits: Vec<TraitDecl> = prelude.traits.into_iter().filter(|t| !mine.contains(&t.name.as_str())).collect();
         // 演算子などが呼ぶ関数は、失敗できない
-        traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = true);
+        traits.iter_mut().flat_map(|t| &mut t.funcs).for_each(|g| g.attrs.open = g.name != "read");
         self.ts.prelude = traits.len();
         traits.extend(f.traits.iter().cloned());
 

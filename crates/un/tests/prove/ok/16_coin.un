@@ -1,5 +1,5 @@
 fn main() {
-    read { n: usize<1..=100>, s: usize<1..=100000>, a: [usize<1..=100000>; n] }?;
+    @read { n: usize<1..=100>, s: usize<1..=100000>, a: [usize<1..=100000>; n] }?;
     let mut dp = [!0u64; s + 1];
     dp[0] = 0;
     for a |c| { for c..=s |j| { dp[j] = min(dp[j], dp[j - c] +| 1); } }
