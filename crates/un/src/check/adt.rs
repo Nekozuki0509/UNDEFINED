@@ -120,7 +120,7 @@ impl Checker {
         Ok(if named.len() == 1 { named.pop().unwrap().1 } else { Ty::Union(Rc::new(named.into_iter().map(|x| x.1).collect())) })
     }
     /// `c` は `p` か、その子孫か
-    fn is_child(&self, c: usize, p: usize) -> bool {
+    pub fn is_child(&self, c: usize, p: usize) -> bool {
         let mut c = Some(c);
         while let Some(i) = c {
             if i == p {
@@ -202,9 +202,11 @@ impl Checker {
         let env = self.set_env(env.0, env.1);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let loops = std::mem::take(&mut self.loops);
-        let can_return = std::mem::replace(&mut self.can_return, false);
+        let old = (self.can_return, self.can_fail);
+        (self.can_return, self.can_fail) = (false, false);
         let r = f(self);
-        (self.scopes, self.loops, self.can_return) = (scopes, loops, can_return);
+        (self.scopes, self.loops) = (scopes, loops);
+        (self.can_return, self.can_fail) = old;
         self.restore_env(env);
         self.ts.depth -= 1;
         r
@@ -536,7 +538,12 @@ impl Checker {
         let (pre, me) = self.receiver(r, f, name, span)?;
         let hs = self.args_for(f, &targs, &ps, Some(me), args, span)?;
         let h = match target {
-            Target::Virt(s, f) if self.ts.fns[f].own == 0 => H::Virt(s, hs, span),
+            Target::Virt(s, f) if self.ts.fns[f].own == 0 => {
+                let e = self.fails_virt(s, f, t);
+                self.cause = self.culprit(f, t, s);
+                self.raise(e, name, span);
+                H::Virt(s, hs, span)
+            }
             _ => self.call_h(f, targs, hs, span),
         };
         Ok(val(if let Some(p) = pre { H::Block(vec![p, h]) } else { h }, ret))
@@ -606,6 +613,7 @@ impl Checker {
             self.remember(span, id);
             let (ps, r) = self.sig_as(id, &t)?;
             self.args_for(id, &[], &ps, None, args, span)?;
+            self.may_fail(id, span);
             return Ok(Some(val(unit_h(), r)));
         }
         let Ty::Adt(i, a) = t else { return err(span, format!("{}::{f} が見つかりません", self.show(&t))) };

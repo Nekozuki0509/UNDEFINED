@@ -1,0 +1,71 @@
+// 失敗する関数を、値として渡す。|x| の中の ? は、その |x| から抜けるだけ
+error DbError { id: u64 }
+error NotFound : DbError { }
+error Timeout : DbError { sec: u64 }
+error Busy { }
+
+fn load(id: u64) -> u64 {
+    if id == 0 { fail NotFound { id }; }
+    if id > 90 { fail Timeout { id, sec: 3 }; }
+    id +| 1
+}
+fn safe(id: u64) -> u64 { id +| 100 }
+
+// 渡した関数のエラーが、そのまま自分のエラーになる
+fn apply(f: fn(u64) -> u64 fails _, x: u64) -> u64 { f(x)? }
+fn twice(f: fn(u64) -> u64 fails _, x: u64) -> u64 { apply(f, apply(f, x)?)? }
+// この種類で失敗するものだけを受け取る
+fn only(f: fn(u64) -> u64 fails NotFound, x: u64) -> u64 { f(x) else match { NotFound e => e.id +| 7 } }
+fn strict(f: fn(u64) -> u64, x: u64) -> u64 { f(x) }
+fn make(n: u64) -> fn(u64) -> u64 fails Busy { |x| if x == n { fail Busy { } } else { x } }
+
+// 本体の無い関数は、どのエラーで失敗してよいかを書く
+trait Source { fn get(&self, id: u64) -> u64 fails DbError; }
+struct Mem has Source { base: u64, @override fn get(&self, id: u64) -> u64 { self.base +| id } }
+struct Disk has Source { @override fn get(&self, id: u64) -> u64 { load(id)? } }
+fn total<T has Source>(s: &T, ids: &[u64]) -> u64 {
+    let mut t = 0u64;
+    for &ids |id| { t = t +| (s.get(id)?); }
+    t
+}
+trait Plugin {
+    fn run(&self, n: u64) -> u64 fails _;
+    fn or_zero(&self, n: u64) -> u64 { self.run(n) else { 0 } }
+}
+struct P1 has Plugin { @override fn run(&self, n: u64) -> u64 { if n > 5 { fail NotFound { id: n }; } n } }
+struct P2 has Plugin { @override fn run(&self, n: u64) -> u64 { n +| 1 } }
+fn all(ps: &[dyn Plugin], n: u64) -> Vec<u64> {
+    ps.map(|p| p.run(n) else match { NotFound e => e.id +| 50, else => 1000 })
+}
+struct Button { on: fn(u64) -> u64 fails _ }
+
+struct Animal { n: u64, fn cry(&self) -> u64 fails Busy { self.n } }
+struct Dog : Animal { @override fn cry(&self) -> u64 { if self.n == 3 { fail Busy { }; } 7 } }
+fn hear(a: &dyn Animal) -> u64 { a.cry()? }
+
+fn main() {
+    let xs = [1u64, 2, 3];
+    print(xs.map(|x| load(x)?)?);  //> [2, 3, 4]
+    print(xs.map(load)?);  //> [2, 3, 4]
+    print([1u64, 0].map(load) else |e| { print("だめ", e); Vec[] });  //> だめ NotFound { id: 0 }
+    //> []
+    print([5u64, 99].map(load) else match { NotFound _ => Vec[], Timeout e => Vec[e.sec] });  //> [3]
+    print(xs.filter(|x| load(x)? > 2)?, xs.any(|x| load(x)? > 9)?, xs.position(|x| load(x)? == 3)?);  //> [2, 3] false Some(1)
+    print(xs.fold(0u64, |a, x| a +| (load(x)?))?);  //> 9
+    print([|i| load(i as u64 +| 1)?; 3]?, [|i| load(i as u64)?; 3] else { [7; 3] });  //> [2, 3, 4] [7, 7, 7]
+    let mut v = Vec[3u64, 1, 2];
+    v.sort_by_key(|x| load(x)?)?;
+    print(v);  //> [1, 2, 3]
+    print(apply(safe, 3), apply(load, 3)?, twice(load, 90) else match { Timeout e => e.sec }?);  //> 103 4 3
+    print(only(|x| { if x == 0 { fail NotFound { id: x }; } x }, 0), only(safe, 1), strict(safe, 2));  //> 7 101 102
+    let g = |x: u64| load(x)?;
+    print(g(4)?, g(0) else { 9 });  //> 5 9
+    let f = make(3);
+    print(f(3) else { 1 }, f(4)?);  //> 1 4
+    print(Mem { base: 5 }.get(3), total(&Mem { base: 5 }, &xs)?, total(&Disk { }, &xs)?);  //> 8 21 9
+    let ps: Vec<dyn Plugin> = Vec[P1 { }, P2 { }];
+    print(all(&ps, 4), all(&ps, 8), P1 { }.or_zero(8), P2 { }.run(3));  //> [4, 5] [58, 9] 0 4
+    let b = Button { on: |x| if x > 3 { fail Busy { } } else { x } };
+    print((b.on)(2)?, (b.on)(9) else { 77 });  //> 2 77
+    print(hear(&Dog { n: 3 }) else match { Busy _ => 1 }, hear(&Animal { n: 4 })?, hear(&Dog { n: 1 })?);  //> 1 4 7
+}

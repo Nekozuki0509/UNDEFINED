@@ -107,7 +107,7 @@ impl<'a> Cx<'a> {
                 let w = self.eval(&mut bad, e);
                 self.merge(st, vec![(ok, v), (bad, w)])
             }
-            H::Pass(a) => self.eval(st, a),
+            H::Pass(a, _) => self.eval(st, a),
             H::Fail(a, _) => {
                 self.eval(st, a);
                 st.dead = true;
@@ -1583,9 +1583,9 @@ fn blur_sh(s: &Sh, t: &Ty) -> Sh {
 /// `else` が受けるエラーが、中で起きることがあるか
 fn throws(p: &Program, h: &H) -> bool {
     let mut hit = match h {
-        H::Pass(_) => return false,
+        H::Pass(..) => return false,
         H::OrErr(..) | H::Method(M::Parse, ..) => true,
-        H::Call(k, ..) => p.funcs[p.calls[*k].0].fails,
+        H::Call(.., s) | H::Virt(.., s) | H::CallV(.., s) | H::Hof(.., s) | H::Fold(.., s) | H::FillFn(.., s) => p.throwing.contains(s),
         _ => false,
     };
     h.kids(&mut |h| hit = hit || throws(p, h));

@@ -167,7 +167,9 @@ impl Parser<'_> {
                 let tps = self.tparams()?;
                 let m = self.members(Kind::Trait)?;
                 f.items.push((name.clone(), span, lo.to(self.prev())));
-                f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs: m.funcs });
+                let mut funcs = m.funcs;
+                funcs.iter_mut().for_each(|g| g.attrs.open |= attrs.open);
+                f.traits.push(TraitDecl { name, span, tps, consts: m.consts, funcs });
             } else if self.eat("impl") {
                 let tps = self.tparams()?;
                 let tr = self.trait_ref()?;
@@ -241,7 +243,7 @@ impl Parser<'_> {
                 _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@suppress です"),
             }
         }
-        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さにだけ使う
+        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さと、fails を推論するかに使う
         let sees = |p: &Self| matches!(p.peek2(), T::Id(_));
         if self.eat("pub") || (self.is("sub") && sees(self) && self.eat("sub")) {
             a.open = true;
@@ -347,7 +349,7 @@ impl Parser<'_> {
         loop {
             let s = self.span();
             let Some(t) = tps.iter_mut().find(|t| matches!(self.peek(), T::Id(x) if *x == t.name)) else {
-                return err_help(s, "where に書けるのは、まだ型の引数の条件だけです", "xs.len >= 1 のような条件は、証明ができる段階3からです");
+                return err_help(s, "where に書けるのは、まだ型の引数の条件だけです", "xs.len >= 1 のような条件は、関数の最初の assert(..) で書きます");
             };
             self.bump();
             if self.eat(":") {
@@ -475,6 +477,7 @@ impl Parser<'_> {
             Ok((n, m, t))
         })?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
+        let fails = self.fails(false)?;
         self.where_(&mut tps)?;
         // `fn f(n: u64) -> u64 match { .. }` は、引数で分岐する本体
         let body = if self.is("match") {
@@ -492,7 +495,7 @@ impl Parser<'_> {
         } else {
             Some(self.block()?)
         };
-        Ok(Func { name, span, tps, params, at, defs, many, alt, ret, body, attrs })
+        Ok(Func { name, span, tps, params, at, defs, many, alt, ret, fails, body, attrs })
     }
     /// 呼び出しの引数。`tls: true` と `...list` も書ける
     fn args(&mut self) -> Res<Vec<Expr>> {
@@ -525,6 +528,28 @@ impl Parser<'_> {
         }
         Ok(TyExpr { k: TyK::Union(v), span: lo.to(self.prev()) })
     }
+    /// `fails E`、`fails _`。関数の型では、`|` が別の意味になることがあるので、2つ以上なら `fails (A | B)` と書く
+    fn fails(&mut self, one: bool) -> Res<Option<Fails>> {
+        if !self.eat("fails") {
+            return Ok(None);
+        }
+        if self.eat("_") {
+            return Ok(Some(Fails::Any));
+        }
+        if self.eat("!") {
+            return Ok(Some(Fails::Never));
+        }
+        let t = if self.eat("(") {
+            let t = self.ty()?;
+            self.want(")")?;
+            t
+        } else if one {
+            self.ty1()?
+        } else {
+            self.ty()?
+        };
+        Ok(Some(Fails::Of(Box::new(t))))
+    }
     /// `|` を含まない型。パターンと `as` では、`|` が別の意味になるため
     fn ty1(&mut self) -> Res<TyExpr> {
         let lo = self.span();
@@ -546,7 +571,7 @@ impl Parser<'_> {
             let ps = self.list(")", Self::ty)?;
             let s = self.prev();
             let r = if self.eat("->") { self.ty1()? } else { TyExpr { k: TyK::Tup(vec![]), span: s } };
-            TyK::Fn(ps, Box::new(r))
+            TyK::Fn(ps, Box::new(r), self.fails(true)?)
         } else {
             let n = self.name()?;
             if !self.eat("<") {
@@ -1313,23 +1338,21 @@ impl Parser<'_> {
 
     fn array(&mut self, name: String) -> Res<E> {
         let np = std::mem::replace(&mut self.no_pipe, false);
-        let r = if self.is("|") {
-            self.bump();
-            let x = self.name()?;
-            self.want("|")?;
-            let e = self.expr()?;
-            self.want(";")?;
-            let n = self.expr()?;
-            self.want("]")?;
-            E::FillFn(x, Box::new(e), Box::new(n))
-        } else if self.eat("]") {
+        let r = if self.eat("]") {
             E::List(name, vec![])
         } else {
             let e = self.expr()?;
             if self.eat(";") {
                 let n = self.expr()?;
                 self.want("]")?;
-                E::Fill(Box::new(e), Box::new(n))
+                // `[|i| i * 2; 5]` は、添字から要素を作る。`,` で並べたものは、関数の並び
+                match e.k {
+                    E::Closure(ps, body, false) if ps.len() == 1 && ps[0].1.is_none() && matches!(ps[0].0.k, P::Bind(_, false) | P::Wild) => {
+                        let x = if let P::Bind(x, _) = &ps[0].0.k { x.clone() } else { "_".into() };
+                        E::FillFn(x, body, Box::new(n))
+                    }
+                    _ => E::Fill(Box::new(e), Box::new(n)),
+                }
             } else {
                 let mut v = vec![e];
                 if !self.is("]") {

@@ -7,7 +7,7 @@ impl Checker {
     /// `|x| x + n`。外の変数は、作った時点の値を読むだけ
     pub fn closure(&mut self, ps: &[(Pat, Option<TyExpr>)], body: &Expr, span: Span, want: Option<&Ty>) -> Res<R> {
         let (wp, wr) = match want.map(|t| self.inf.get(t)) {
-            Some(Ty::Fn(p, r)) => {
+            Some(Ty::Fn(p, r, _)) => {
                 if p.len() != ps.len() {
                     return err(span, format!("引数が {} 個の関数が必要ですが、{} 個です", p.len(), ps.len()));
                 }
@@ -20,10 +20,11 @@ impl Checker {
         let caps = std::mem::take(&mut self.caps);
         let loops = std::mem::take(&mut self.loops);
         let can_return = std::mem::replace(&mut self.can_return, true);
-        let closed = std::mem::replace(&mut self.closed, true);
+        let can_fail = std::mem::replace(&mut self.can_fail, true);
+        let now = std::mem::take(&mut self.now);
         let ret = std::mem::replace(&mut self.ret, wr.clone());
         let uninit = self.uninit.clone();
-        let (params, h) = self.scoped(|c| {
+        let r = self.scoped(|c| {
             let mut params = vec![];
             for ((p, t), w) in ps.iter().zip(&wp) {
                 if let Some(t) = t {
@@ -35,15 +36,18 @@ impl Checker {
                 params.push(c.pat(p, w, false)?);
             }
             Ok((params, c.to(body, &wr)?))
-        })?;
+        });
+        let now = std::mem::replace(&mut self.now, now);
+        let fx = self.made_here(now, span);
+        let (params, h) = r?;
         let used = std::mem::replace(&mut self.caps, caps);
         (self.loops, self.can_return, self.ret, self.uninit) = (loops, can_return, ret, uninit);
         self.outer = outer;
-        self.closed = closed;
+        self.can_fail = can_fail;
         // 入れ子のクロージャが使った、さらに外の変数
         self.caps.extend(used.iter().filter(|i| **i < outer));
         self.ins.lambdas.push(Lambda { caps: used.into_iter().collect(), nums: self.rts.iter().copied().filter(|i| *i < start).collect(), params, slots: self.vars.len(), body: h });
-        let t = Ty::Fn(Rc::new(wp), rc(wr));
+        let t = Ty::Fn(Rc::new(wp), rc(wr), fx);
         self.id(&t, span);
         Ok(val(H::Lambda(self.ins.lambdas.len() - 1), t))
     }
@@ -51,20 +55,22 @@ impl Checker {
     pub fn fn_value(&mut self, id: usize, span: Span) -> Res<R> {
         let targs = self.fn_args(id, vec![], &[], span)?;
         let (ps, r) = self.sig_of(id, &targs);
-        let fails = self.fails_of(id);
-        if !fails.is_empty() {
-            let n = self.ts.fns[id].decl.name.clone();
-            return err_help(span, format!("{n} は失敗するかもしれないので、まだ値にできません"), format!("|x| {n}(x) else {{ .. }} のように、中で受けます"));
-        }
-        Ok(val(H::FnVal(self.call_id(id, targs, span)), Ty::Fn(Rc::new(ps), rc(r))))
+        // 関数を受け取る関数を値にすると、どれが渡されるかは、もうわからない
+        let any = |s: &BTreeSet<usize>| s.iter().map(|i| if is_open(*i) { ANY } else { *i }).collect::<BTreeSet<_>>();
+        let ps = ps.into_iter().map(|t| if let Ty::Fn(p, r, e) = t { Ty::Fn(p, r, Fx::new(any(&e.0))) } else { t }).collect();
+        let fx = any(&self.fails_of(id));
+        let fx = self.made_here(fx, span);
+        Ok(val(H::FnVal(self.call_id(id, targs, span)), Ty::Fn(Rc::new(ps), rc(r), fx)))
     }
     /// 変数やフィールドに入っている関数を呼ぶ。
     pub fn call_value(&mut self, f: &Expr, args: &[Expr], span: Span) -> Res<R> {
         let r = self.expr(f, None)?;
         let (h, t) = self.value(r, f.span)?;
         match self.unref(&t) {
-            Ty::Fn(ps, r) => {
+            Ty::Fn(ps, r, e) => {
                 let hs = self.args(&ps, args, "この関数", span)?;
+                let name = if let E::Var(n) | E::Member(_, n) = &f.k { n.trim() } else { "この関数" };
+                self.raise((*e.0).clone(), name, span);
                 Ok(val(H::CallV(b(h), hs, span), (*r).clone()))
             }
             Ty::Var(_) => err_help(f.span, "どんな関数かわかりません", "|f: fn(u64) -> u64| のように型を書きます"),
@@ -107,6 +113,7 @@ impl Checker {
         };
         // 関数の名前や変数を渡されたら、|x| f(x) と書いたことにする
         let made;
+        let named = !matches!(fun.k, E::Closure(..));
         let (ps, body) = match &fun.k {
             E::Closure(ps, body, _) => (ps, body),
             _ => {
@@ -133,15 +140,12 @@ impl Checker {
                 return err(span, format!("{} は並べ替えられません", self.show(t)));
             }
         }
-        let loops = std::mem::take(&mut self.loops);
-        let can_return = std::mem::replace(&mut self.can_return, false);
-        let before = self.uninit.clone();
         let want = match f {
             Some(F::Map) => None,
             Some(_) => Some(Ty::Bool),
             None => acc.clone(),
         };
-        let (mut hs, bh, bt) = self.scoped(|c| {
+        let ((mut hs, bh, bt), fx) = self.inner(|c| {
             let mut hs = vec![];
             for ((p, te), t) in ps.iter().zip(acc.iter().chain([&el])) {
                 if let Some(te) = te {
@@ -152,10 +156,23 @@ impl Checker {
                 }
                 hs.push(c.pat(p, t, false)?);
             }
-            let (bh, bt) = c.val(body, want.as_ref())?;
-            Ok((hs, bh, bt))
+            if !named {
+                let (bh, bt) = c.val(body, want.as_ref())?;
+                return Ok((hs, bh, bt));
+            }
+            // 渡された関数のエラーは、そのまま外へ伝える
+            let (r, all) = c.catching(body)?;
+            let (bh, bt) = match &want {
+                Some(w) => (c.coerce(r, w, body.span)?, w.clone()),
+                None => c.value(r, body.span)?,
+            };
+            if all.is_empty() {
+                return Ok((hs, bh, bt));
+            }
+            c.now.extend(all.into_iter().flat_map(|p| p.2));
+            Ok((hs, H::Pass(b(bh), body.span), bt))
         })?;
-        (self.loops, self.can_return, self.uninit) = (loops, can_return, before);
+        self.raise(fx, m, span);
         let px = hs.pop().unwrap();
         Ok(Some(match f {
             Some(f) => {

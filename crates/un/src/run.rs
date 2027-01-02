@@ -265,16 +265,27 @@ enum Ctl {
     Return(Value),
     /// 失敗。`else { .. }` があればそこで受け、無ければ panic になる
     Fail(Box<Error>),
-    /// エラーの値と、起きた場所。`else` か `match` が受ける
-    Throw(Box<(Value, Span)>),
+    /// エラー。`else` か `match` が受ける
+    Throw(Box<Thrown>),
     /// エラーを持って、今の関数を抜ける途中
-    Out(Box<(Value, Span)>),
+    Out(Box<Thrown>),
     Panic(Box<Error>),
 }
 type R = Result<Value, Ctl>;
 
+/// 起きたエラーの値と、起きた所と、通ってきた `?`
+struct Thrown {
+    v: Value,
+    at: Span,
+    via: Vec<Span>,
+}
+/// 通ってきた所を覚えておく数の上限
+const VIA: usize = 1000;
+/// 投げ直されたときのために、受けたエラーを覚えておく数
+const CAUGHT: usize = 4;
+
 fn fail<X>(span: Span, msg: String) -> Result<X, Ctl> {
-    Err(Ctl::Fail(Box::new(Error { span, msg, help: None })))
+    Err(Ctl::Fail(Box::new(Error { span, msg, help: None, via: vec![], why: None })))
 }
 
 pub struct Vm<'a> {
@@ -286,6 +297,8 @@ pub struct Vm<'a> {
     limit: usize,
     input: Box<dyn Iterator<Item = String> + 'a>,
     out: &'a mut dyn Write,
+    /// 最近受けたエラー。`fail e` で投げ直したときに、元の場所を続ける
+    caught: VecDeque<Thrown>,
 }
 
 /// `a[i].0[j]` のような道の、長さの上限。検査のときに調べてある
@@ -294,17 +307,17 @@ pub const MAX_PROJ: usize = 8;
 /// `stack` は、使ってよいスタックの大きさ。越えたら、突然落ちる代わりにエラーにする。
 pub fn run<'a>(p: &'a Program, input: &'a str, out: &'a mut dyn Write, stack: usize) -> Result<(), Box<Error>> {
     let input = Box::new(input.split_ascii_whitespace().map(String::from));
-    let mut vm = Vm { p, stack: vec![], base: 0, top: here(), limit: stack, input, out };
+    let mut vm = Vm { p, stack: vec![], base: 0, top: here(), limit: stack, input, out, caught: VecDeque::new() };
     match vm.call(p.main, vec![], Span::default()) {
         Ok(_) => Ok(()),
         Err(Ctl::Panic(e) | Ctl::Fail(e)) => Err(e),
         Err(Ctl::Throw(e)) => {
             // 最初からあるエラーは、説明の文だけを見せる
-            let text = match &e.0 {
+            let text = match &e.v {
                 Value::Obj(c, v) if ["InputError", "ParseError"].contains(&c.name.trim()) => v[0].to_string(),
                 v => v.to_string(),
             };
-            Err(Box::new(Error { span: e.1, msg: format!("main が失敗しました: {text}"), help: None }))
+            Err(Box::new(Error { span: e.at, msg: format!("main が失敗しました: {text}"), help: None, via: e.via, why: None }))
         }
         Err(_) => unreachable!("ループの外の break"),
     }
@@ -322,6 +335,20 @@ impl Vm<'_> {
     fn sealed(&mut self, h: &H) -> R {
         match self.eval(h) {
             Err(Ctl::Fail(e)) => Err(Ctl::Panic(e)),
+            r => r,
+        }
+    }
+    /// 受けたエラーを覚える
+    fn keep(&mut self, e: &Thrown) {
+        if self.caught.len() == CAUGHT {
+            self.caught.pop_front();
+        }
+        self.caught.push_back(Thrown { v: e.v.clone(), at: e.at, via: e.via.clone() });
+    }
+    /// その場で動く `|x| ..` の中。`?` と `fail` は、ここまでで止まり、呼び出しのエラーになる
+    fn inner(&mut self, h: &H) -> R {
+        match self.eval(h) {
+            Err(Ctl::Out(e)) => Err(Ctl::Throw(e)),
             r => r,
         }
     }
@@ -351,7 +378,7 @@ impl Vm<'_> {
     fn call(&mut self, f: usize, args: Vec<Value>, span: Span) -> R {
         let fun = &self.p.funcs[f];
         if self.top.abs_diff(here()) > self.limit {
-            return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None })));
+            return Err(Ctl::Panic(Box::new(Error { span, msg: format!("{} の呼び出しが深すぎます", fun.name), help: None, via: vec![], why: None })));
         }
         let old = std::mem::replace(&mut self.base, self.stack.len());
         debug_assert_eq!(args.len(), fun.params);
@@ -379,7 +406,7 @@ impl Vm<'_> {
             Fun::Lambda(k, caps) => (*k, caps),
         };
         if self.top.abs_diff(here()) > self.limit {
-            return Err(Ctl::Panic(Box::new(Error { span, msg: "関数の呼び出しが深すぎます".into(), help: None })));
+            return Err(Ctl::Panic(Box::new(Error { span, msg: "関数の呼び出しが深すぎます".into(), help: None, via: vec![], why: None })));
         }
         let l = &self.p.lambdas[k];
         let old = std::mem::replace(&mut self.base, self.stack.len());
@@ -633,8 +660,13 @@ impl Vm<'_> {
                 }
                 r => r?,
             },
-            H::Pass(a) => match self.eval(a) {
-                Err(Ctl::Throw(e)) => return Err(Ctl::Out(e)),
+            H::Pass(a, at) => match self.eval(a) {
+                Err(Ctl::Throw(mut e)) => {
+                    if e.via.len() < VIA {
+                        e.via.push(*at);
+                    }
+                    return Err(Ctl::Out(e));
+                }
                 r => r?,
             },
             H::Fail(a, span) => {
@@ -642,12 +674,22 @@ impl Vm<'_> {
                     Value::Obj(c, f) if matches!(c.shape, Shape::Case) => f[0].clone(),
                     v => v,
                 };
-                return Err(Ctl::Out(Box::new((v, *span))));
+                // 受けたエラーを投げ直したなら、起きた所は元のまま
+                if !matches!(**a, H::Obj(..))
+                    && let Some(i) = self.caught.iter().rposition(|t| t.v == v)
+                {
+                    let mut t = self.caught.remove(i).unwrap();
+                    t.via.push(*span);
+                    return Err(Ctl::Out(Box::new(t)));
+                }
+                return Err(Ctl::Out(Box::new(Thrown { v, at: *span, via: vec![] })));
             }
             H::Arg(a) => self.sealed(a)?,
             H::Sift(a, arms, errs, _) => match self.eval(a) {
                 Err(Ctl::Throw(e)) => {
-                    let v = self.as_err(errs, &e.0);
+                    let v = self.as_err(errs, &e.v);
+                    // 腕の中で投げ直すかもしれないので、先に覚える
+                    self.keep(&e);
                     return self.arms(arms, v).unwrap_or(Err(Ctl::Throw(e)));
                 }
                 r => r?,
@@ -655,13 +697,16 @@ impl Vm<'_> {
             H::OrErr(a, k, _) => match self.eval(a) {
                 Err(Ctl::Fail(e)) => {
                     let con = self.p.objs[*k].as_ref().expect("作り方").0.clone();
-                    return Err(Ctl::Throw(Box::new((Value::Obj(con, Rc::new(vec![Value::str(&e.msg)])), e.span))));
+                    return Err(Ctl::Throw(Box::new(Thrown { v: Value::Obj(con, Rc::new(vec![Value::str(&e.msg)])), at: e.span, via: vec![] })));
                 }
                 r => r?,
             },
             H::Catch(a, c) => {
                 match self.eval(a) {
-                    Err(Ctl::Throw(e)) => self.make(c.err, self.as_err(&c.errs, &e.0)),
+                    Err(Ctl::Throw(e)) => {
+                        self.keep(&e);
+                        self.make(c.err, self.as_err(&c.errs, &e.v))
+                    }
                     r => {
                         let v = r?;
                         self.make(c.ok, v)
@@ -928,7 +973,7 @@ impl Vm<'_> {
                 while n.is_none_or(|n| k < n) {
                     let x = nth(&xs, k);
                     self.bind(p, &x);
-                    let r = self.eval(body)?;
+                    let r = self.inner(body)?;
                     match f {
                         F::Map => out.push_back(r),
                         F::Filter if r.bool() => out.push_back(x),
@@ -953,7 +998,7 @@ impl Vm<'_> {
                 for k in 0..n {
                     self.bind(pa, &acc);
                     self.bind(px, &nth(&xs, k));
-                    acc = self.eval(body)?;
+                    acc = self.inner(body)?;
                 }
                 acc
             }
@@ -962,7 +1007,7 @@ impl Vm<'_> {
                 let mut v = vec![];
                 for x in xs.a() {
                     self.bind(px, x);
-                    v.push((self.eval(body)?, x.clone()));
+                    v.push((self.inner(body)?, x.clone()));
                 }
                 v.sort_by(|a, b| a.0.cmp(&b.0));
                 self.with_mut(p, |x| *x = Value::arr(v.into_iter().map(|x| x.1)))?;
@@ -1008,7 +1053,7 @@ impl Vm<'_> {
                 for k in 0..n {
                     let at = self.base + i;
                     self.stack[at] = Value::Int(k as i128);
-                    out.push_back(self.eval(v)?);
+                    out.push_back(self.inner(v)?);
                 }
                 Value::Arr(Rc::new(out))
             }
@@ -1063,7 +1108,7 @@ impl Vm<'_> {
                     return wrong(*span);
                 } else {
                     let msg = if matches!(**c, H::Const(_)) { "来ないはずの unreachable() に来ました" } else { "assert が成り立ちません" };
-                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None })));
+                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None, via: vec![], why: None })));
                 }
                 Value::unit()
             }
@@ -1255,7 +1300,7 @@ impl Vm<'_> {
                     Some(v) => v,
                     None => {
                         let text = format!("{:?} を {name} として読めません", x.s());
-                        return Err(Ctl::Throw(Box::new((self.make(a[1].int() as usize, Value::str(&text)), span))));
+                        return Err(Ctl::Throw(Box::new(Thrown { v: self.make(a[1].int() as usize, Value::str(&text)), at: span, via: vec![] })));
                     }
                 }
             }
@@ -1389,7 +1434,7 @@ fn flat(v: Value) -> Value {
     }
 }
 fn no_key<X>(k: &Value, span: Span) -> Result<X, Ctl> {
-    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()) })))
+    Err(Ctl::Fail(Box::new(Error { span, msg: format!("キー {k} がありません"), help: Some("足すときは insert(キー, 値) を使います".into()), via: vec![], why: None })))
 }
 /// 参照の先の、さらに中の1つへの参照
 fn kid(r: &(usize, Vec<usize>), i: usize) -> Value {
@@ -1406,13 +1451,15 @@ fn lost<X>(i: usize, len: Option<usize>, span: Span) -> Result<X, Ctl> {
 }
 /// 警告に書いたことと、実際の動きが違う
 fn wrong<X>(span: Span) -> Result<X, Ctl> {
-    Err(Ctl::Panic(Box::new(Error { span, msg: "警告が間違っています".into(), help: None })))
+    Err(Ctl::Panic(Box::new(Error { span, msg: "警告が間違っています".into(), help: None, via: vec![], why: None })))
 }
 fn moved<X>(span: Span) -> Result<X, Ctl> {
     Err(Ctl::Panic(Box::new(Error {
         span,
         msg: "この変数は、もう別の所へ移動しています".into(),
         help: Some("移動させたくないときは、& で借りるか .clone() で複製します".into()),
+        via: vec![],
+        why: None,
     })))
 }
 fn out_of_range<X>(i: usize, n: usize, span: Span) -> Result<X, Ctl> {
