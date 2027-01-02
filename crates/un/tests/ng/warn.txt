@@ -10,8 +10,6 @@ let mut n = 0; for 0..3 |_| { n += 1; }  //! [unused]: n は使われていま�
 for 0..3 |i| { print(1); }  //! [unused]: i は使われていません
 let v = [1, 2]; print(v.map(|x| 3));  //! [unused]: x は使われていません
 fn f(a: u8, b: u8) -> u8 { a } fn main() { print(f(1, 2)); }  //! [unused]: b は使われていません
-fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //!
-trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //!
 struct A { x: u8 } fn main() { print(1); }  //! [unused]: A は使われていません
 const N: u8 = 3; fn main() { print("{N}"); }  //!
 const N: u8 = 3; fn main() { print("N"); }  //! [unused]: N は使われていません
@@ -45,7 +43,6 @@ while true { }  //! ずっと回すなら、loop を使います
 loop { }  //!
 const D: bool = false; fn main() { if D { print(1); } }  //! [always]: この条件は、いつも偽です
 @suppress(always) const D: bool = false; fn main() { if D { print(1); } if D && "a".len == 1 { print(2); } }  //!
-fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //!
 fn f<T>(v: &Vec<T>) -> bool { if v.len == 0 { true } else { false } } fn main() { print(f(&Vec[1]), f(&Vec::new<u8>())); }  //!
 // 終わらない再帰
 fn f(x: u8) -> u8 { f(x) } fn main() { print(f(1)); }  //! [endless]: f は、必ず自分を呼び続けるので、終わりません
@@ -67,3 +64,24 @@ struct A { @suppress(unused) fn f(&self) { } } fn main() { let a = A { }; print(
 @suppress(unused_mut) let x = 1;  //! [unused]: x は使われていません
 @file suppress(needless); fn main() { @suppress(unused) let x = 1; print(x); }  //!
 @suppress(always) fn f() { let n = 3; if n > 2 { print(1); } } fn main() { f(); }  //!
+// 要らない assert
+let n = 3; assert(n > 2); print(n);  //! [needless]: 必ず成り立つと示せているので、この assert は要りません
+read { n: u8 }; assert(n > 2); assert(n > 1); print(n);  //! [needless]
+read { n: u8 }; assert(n > 2); print(n);  //!
+read { n: u8 }; print(n % 2 match { 0 => 1, 1 => 2, _ => unreachable() });  //!
+read { n: u8 }; if n > 3 { unreachable(); } print([1, 2, 3, 4][n]);  //!
+// 今の呼び出し方だから言えること。pub なら弱い警告
+fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //! 警告 [always]: この条件は、今の呼び出し方では、いつも偽です
+pub fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //! 弱い警告 [always]: この条件は、今の呼び出し方では、いつも偽です
+pub fn f(x: u64) -> bool { x >= 0 } fn main() { if f(3) { print(1); } }  //!
+pub fn f(x: u64) { if x >= 0 { print(1); } } fn main() { f(3); }  //! 警告 [always]: この条件は、いつも真です
+fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3), f(-1)); }  //!
+pub fn f(v: &[u8], i: usize) -> u8 { v[i] else { 0 } } fn main() { print(f(&[1, 2], 1)); }  //! 弱い警告 [needless]: 今の呼び出し方では、中で失敗
+pub fn f(x: i64) -> i64 { assert(x > 0); x } fn main() { print(f(3)); }  //! 弱い警告 [needless]: 今の呼び出し方では、必ず成り立つ
+@suppress(always) pub fn f(x: i64) -> i64 { if x < 0 { 0 } else { x } } fn main() { print(f(3)); }  //!
+// 形を合わせるための引数
+trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //! 警告 [unused]: n は使われていません
+trait T { fn f(&self, n: u8) -> u8; } struct A has T { @override pub fn f(&self, n: u8) -> u8 { 1 } } fn main() { let a = A { }; print(a.f(2)); }  //! 弱い警告 [unused]: n は使われていません
+fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //! 警告 [unused]: a は使われていません
+pub fn f { (a: u8) { print(1); } (b: &str) { print(2); } } fn main() { f(1u8); f("a"); }  //! 弱い警告 [unused]: b は使われていません
+@file allow(panic); fn f(v: &Vec<u8>, i: usize) -> u8 { if i < 5 { v[i] } else { 1 } } fn main() { let v = Vec[1u8, 2]; print(f(&v, 9), f(&v, 3)); }  //!

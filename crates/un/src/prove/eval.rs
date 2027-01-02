@@ -507,13 +507,17 @@ impl<'a> Cx<'a> {
                 self.method(st, *m, a, *span)
             }
             H::Assert(c, span) => {
-                // `assert(false)` は、来ないはずの所に置く印
-                let mark = !matches!(**c, H::Const(_));
-                let c = self.cond(st, c);
-                if mark {
-                    self.mark(st, Mark::Fail(*span), &c.not());
+                // `unreachable()`
+                if let H::Const(Value::Bool(false)) = **c {
+                    st.assume(F::False);
+                    return unit_v();
                 }
-                st.assume(c);
+                let c = self.cond(st, c);
+                self.mark(st, Mark::Fail(*span), &c.not());
+                self.mark(st, Mark::Hold(*span), &c);
+                if !self.skip.contains(span) {
+                    st.assume(c);
+                }
                 unit_v()
             }
             H::ReadVar(i, t, _) => {

@@ -987,11 +987,14 @@ impl Vm<'_> {
             }
             H::Assert(c, span) => {
                 if self.eval(c)?.bool() {
-                    if self.p.claims.contains_key(span) {
+                    if self.p.claims.get(span) == Some(&None) {
                         return wrong(*span);
                     }
+                } else if self.p.claims.get(span) == Some(&Some(true)) {
+                    return wrong(*span);
                 } else {
-                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: "assert が成り立ちません".into(), help: None })));
+                    let msg = if matches!(**c, H::Const(_)) { "来ないはずの unreachable() に来ました" } else { "assert が成り立ちません" };
+                    return Err(Ctl::Panic(Box::new(Error { span: *span, msg: msg.into(), help: None })));
                 }
                 Value::unit()
             }

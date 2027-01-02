@@ -8,6 +8,7 @@ pub fn lint(src: &str, input: &str) -> Option<String> {
     let r = un::prove::prove(&p);
     let w = un::lint::warnings(src, &p, &r);
     let mut claims: un::hir::Claims = r.always.iter().map(|(s, yes)| (*s, Some(*yes))).collect();
+    claims.extend(r.holds.iter().map(|s| (*s, Some(true))));
     claims.extend(r.needless.iter().chain(&r.fails).map(|s| (*s, None)));
     claims.extend(w.iter().filter(|w| w.name == "unused_assign").map(|w| (w.error.span, None)));
     // 要らないはずの mut を消しても、型の検査に通る
@@ -16,6 +17,19 @@ pub fn lint(src: &str, input: &str) -> Option<String> {
         let cut = format!("{}{}{}", &src[..a], src[a..z].replacen("mut ", "", 1), &src[z..]);
         if let Err(e) = un::load(&cut) {
             return Some(format!("BUG mut を消せない: {}", e.render("", &cut)));
+        }
+    }
+    // 要らないはずの assert を本当に消しても、示せない所は増えない
+    if !r.holds.is_empty() {
+        let mut cut = src.to_string();
+        for s in r.holds.iter().rev() {
+            let (a, z) = (src[..s.lo as usize].rfind("assert").unwrap(), s.hi as usize + src[s.hi as usize..].find(';').unwrap());
+            cut.replace_range(a..=z, "");
+        }
+        let bad = |r: &un::prove::Report| r.sites.iter().filter(|s| !s.ok).count();
+        let now = un::load(&cut).map(|p| bad(&un::prove::prove(&p)));
+        if !now.as_ref().is_ok_and(|n| *n <= bad(&r)) {
+            return Some(format!("BUG assert を消せない: {}\n{cut}", now.map_or_else(|e| e.render("", &cut), |n| n.to_string())));
         }
     }
     let run = |c| {

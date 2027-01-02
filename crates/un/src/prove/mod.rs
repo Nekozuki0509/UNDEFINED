@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use value::*;
 
 /// 何を示すか。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Index,
     Zero,
@@ -124,6 +124,10 @@ pub struct Report {
     pub needless: Vec<Span>,
     /// 必ず失敗する `assert`
     pub fails: Vec<Span>,
+    /// 必ず成り立ち、消しても何も示せなくならない `assert`
+    pub holds: Vec<Span>,
+    /// 上のうち、今の呼び出し方だから成り立つもの。呼び方が変われば、要るかもしれない
+    pub by_calls: HashSet<Span>,
 }
 /// 警告のために調べること。どの回でも成り立ったものだけが残る
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,18 +136,42 @@ enum Mark {
     False(Span),
     Else(Span),
     Fail(Span),
+    Hold(Span),
 }
 /// 示せなかった所を、エラーにする。
 pub fn errors(src: &str, p: &Program, r: &Report) -> Vec<Error> {
     if p.allow_panic {
         return vec![];
     }
-    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、assert(false); と書きます".into()) });
+    let fails = r.fails.iter().map(|s| Error { span: *s, msg: "この assert は、必ず失敗します".into(), help: Some("ここには来ないはずなら、unreachable() と書きます".into()) });
     r.sites.iter().filter(|s| !s.ok).map(|s| s.error(src, p.steps)).chain(fails).collect()
 }
 
 /// プログラム全体を調べる。
 pub fn prove(p: &Program) -> Report {
+    let mut r = prove_without(p, &HashSet::new());
+    // 証明の手がかりになっている assert もある。消したつもりで調べ直して、示せていた所が全部残るものだけにする
+    let good: Vec<_> = r.sites.iter().filter(|s| s.ok).map(|s| (s.span, s.kind)).collect();
+    let fine = |skip: &HashSet<Span>| {
+        let now: HashSet<_> = prove_without(p, skip).sites.iter().filter(|s| s.ok).map(|s| (s.span, s.kind)).collect();
+        good.iter().all(|s| now.contains(s))
+    };
+    let all: HashSet<Span> = r.holds.iter().copied().collect();
+    if !all.is_empty() && !fine(&all) {
+        let mut skip = HashSet::new();
+        // 多すぎるときは、残りは要るものとしておく
+        for s in r.holds.iter().take(20) {
+            skip.insert(*s);
+            if !fine(&skip) {
+                skip.remove(s);
+            }
+        }
+        r.holds.retain(|s| skip.contains(s));
+    }
+    r
+}
+/// `skip` の `assert` は、書いていないものとして調べる
+fn prove_without(p: &Program, skip: &HashSet<Span>) -> Report {
     let eff = effect::effects(p);
     let mut all = vec![0, 1];
     p.funcs.iter().for_each(|f| literals(&f.body, &mut all));
@@ -152,7 +180,7 @@ pub fn prove(p: &Program) -> Report {
     let specs: Specs = p.funcs.iter().map(|_| RefCell::default()).collect();
     specs[p.main].borrow_mut().pre = Some(vec![]);
     let values = spec::escaped(p);
-    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &all, &values);
+    let cx = |f: usize| Cx::new(p, f, &eff, &specs, &all, &values, skip);
     let reached = |f: &usize| specs[*f].borrow().pre.is_some();
 
     // 引数と戻り値の条件を、崩れなくなるまで絞る
@@ -237,27 +265,41 @@ pub fn prove(p: &Program) -> Report {
             *old = s;
         }
     }
-    // 警告を調べる。今の呼び出し方や、関数の中から求めた条件は使わない。呼び方が変われば、要るかもしれないため
-    let mut marks: HashMap<Mark, bool> = HashMap::new();
-    for f in (0..p.funcs.len()).filter(reached) {
-        let mut c = cx(f);
-        (c.report, c.alone, c.marks) = (true, true, Some(HashMap::new()));
-        c.seen = std::mem::take(&mut seen[f]);
-        c.function(&[]);
-        for (k, v) in c.marks.unwrap() {
-            *marks.entry(k).or_insert(true) &= v;
+    // 警告を調べる。関数だけを見て言えることと、今の呼び出し方も使えば言えることを分ける
+    let mut look = |alone: bool| -> HashSet<Mark> {
+        let mut marks: HashMap<Mark, bool> = HashMap::new();
+        for f in (0..p.funcs.len()).filter(reached) {
+            let mut c = cx(f);
+            (c.report, c.alone, c.marks) = (true, alone, Some(HashMap::new()));
+            c.seen = std::mem::take(&mut seen[f]);
+            c.function(&[]);
+            seen[f] = c.seen;
+            for (k, v) in c.marks.unwrap() {
+                *marks.entry(k).or_insert(true) &= v;
+            }
         }
-    }
-    let mut out = Report { sites: all.into_values().collect(), idle: idle(p, &|f| reached(&f)), reached: (0..p.funcs.len()).map(|f| reached(&f)).collect(), always: vec![], needless: vec![], fails: vec![] };
-    for (m, _) in marks.into_iter().filter(|m| m.1) {
+        marks.into_iter().filter(|m| m.1).map(|m| m.0).collect()
+    };
+    // 調べ直しのときは、警告は要らない。
+    // 示せない所が残っていれば、関数の中から求めた条件を、呼ぶ側が守っているとは限らない
+    let own = if skip.is_empty() { look(true) } else { HashSet::new() };
+    let all_marks = if skip.is_empty() && all.values().all(|s| s.ok) { look(false) } else { HashSet::new() };
+    let mut out = Report { sites: all.into_values().collect(), idle: idle(p, &|f| reached(&f)), reached: (0..p.funcs.len()).map(|f| reached(&f)).collect(), always: vec![], needless: vec![], fails: vec![], holds: vec![], by_calls: HashSet::new() };
+    for m in own.union(&all_marks).copied() {
+        if let (false, Mark::True(s) | Mark::False(s) | Mark::Else(s) | Mark::Hold(s)) = (own.contains(&m), m) {
+            out.by_calls.insert(s);
+        }
         match m {
             Mark::True(s) => out.always.push((s, true)),
             Mark::False(s) => out.always.push((s, false)),
             Mark::Else(s) if s != Span::default() => out.needless.push(s),
             Mark::Else(_) => {}
-            Mark::Fail(s) => out.fails.push(s),
+            Mark::Fail(s) if own.contains(&m) => out.fails.push(s),
+            Mark::Fail(_) => {}
+            Mark::Hold(s) => out.holds.push(s),
         }
     }
+    out.holds.sort();
     out
 }
 /// 一度も呼ばれない関数。
@@ -319,6 +361,8 @@ struct Cx<'a> {
     live: bool,
     /// 引数について、どの呼び出しでも成り立つことを使わないか
     alone: bool,
+    /// 書いていないことにする `assert`
+    skip: &'a HashSet<Span>,
     /// 警告のために調べているなら、その結果
     marks: Option<HashMap<Mark, bool>>,
     /// クロージャの中なら1以上
@@ -352,7 +396,7 @@ struct Frame {
 }
 
 impl<'a> Cx<'a> {
-    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, all_consts: &'a [i128], values: &'a [usize]) -> Self {
+    fn new(p: &'a Program, id: usize, eff: &'a effect::Effects, specs: &'a Specs, all_consts: &'a [i128], values: &'a [usize], skip: &'a HashSet<Span>) -> Self {
         let f = &p.funcs[id];
         let mut consts = vec![0, 1];
         literals(&f.body, &mut consts);
@@ -368,6 +412,7 @@ impl<'a> Cx<'a> {
             report: false,
             live: true,
             alone: false,
+            skip,
             marks: None,
             inside: 0,
             sites: Sites::new(),

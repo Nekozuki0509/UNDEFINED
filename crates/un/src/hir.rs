@@ -315,7 +315,7 @@ pub struct Program {
     pub items: Vec<Item>,
     /// `@file allow(panic)` の位置
     pub allow_at: Option<Span>,
-    /// 警告の照合用。条件なら決まっているはずの結果。`else` と代入なら、使われないはずの所
+    /// 警告の照合用。条件と `assert` なら決まっているはずの結果。`else` と代入なら、使われないはずの所
     pub claims: Claims,
 }
 
@@ -326,6 +326,8 @@ pub struct Written {
     pub name: String,
     pub span: Span,
     pub body: Span,
+    /// `pub` か `sub` が付いていて、パッケージの外からも呼べるか
+    pub open: bool,
     /// 引数の並びを、自分だけでは変えられないか。trait の関数や、引数の型で呼び分ける関数など
     pub fixed: bool,
 }

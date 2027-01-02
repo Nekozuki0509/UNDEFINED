@@ -135,6 +135,8 @@ pub enum E {
     Break(Option<String>, Option<Box<Expr>>),
     Continue(Option<String>),
     Return(Option<Box<Expr>>),
+    /// `unreachable()`
+    Unreachable,
 }
 
 #[derive(Clone, Debug)]
@@ -243,6 +245,8 @@ pub struct Attrs {
     pub final_: bool,
     pub override_: bool,
     pub pri: bool,
+    /// `pub` か `sub`。パッケージの外からも呼べる
+    pub open: bool,
     pub implicit: bool,
     /// `@from(Account)` と `@into(Theirs)`。フィールドに付けたときは、相手のフィールドの名前
     pub from: Vec<(String, Span)>,

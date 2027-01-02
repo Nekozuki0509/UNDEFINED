@@ -18,20 +18,23 @@ pub const NAMES: &[&str] = &["unused", "unused_result", "unused_assign", "unused
 #[derive(Clone, Debug)]
 pub struct Warning {
     pub name: &'static str,
+    /// 今は要らないが、パッケージの外から呼ばれるなら要るかもしれないもの
+    pub weak: bool,
     pub error: Error,
 }
 impl Warning {
     pub fn render(&self, file: &str, src: &str) -> String {
-        self.error.render(file, src).replacen("エラー", &format!("警告 [{}]", self.name), 1)
+        self.error.render(file, src).replacen("エラー", &format!("{} [{}]", if self.weak { "弱い警告" } else { "警告" }, self.name), 1)
     }
 }
 
 pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     let mut out: Vec<Warning> = vec![];
-    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, error: Error { span, msg, help: Some(help.into()) } });
+    let mut add = |name, span, msg: String, help: &str| out.push(Warning { name, weak: false, error: Error { span, msg, help: Some(help.into()) } });
     let whole = Span { lo: 0, hi: src.len() as u32 };
     let text = |s: Span| &src[s.lo as usize..s.hi as usize];
 
+    let now = |s: &Span| if r.by_calls.contains(s) { "今の呼び出し方では、" } else { "" };
     for f in r.idle.iter().filter(|f| !f.name.starts_with('_')) {
         add("unused", f.span, format!("{} は一度も呼ばれません", f.name), "中で失敗しないかは、調べていません。わざとなら、名前を _ で始めます");
     }
@@ -45,10 +48,13 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     for (s, yes) in &r.always {
         let word = if *yes { "真" } else { "偽" };
         let help = if text(*s) == "true" && src[..s.lo as usize].trim_end().ends_with("while") { "ずっと回すなら、loop を使います" } else { "条件の書き間違いでなければ、消せます" };
-        add("always", *s, format!("この条件は、いつも{word}です"), help);
+        add("always", *s, format!("この条件は、{}いつも{word}です", now(s)), help);
     }
     for s in &r.needless {
-        add("needless", *s, "中で失敗することが無いので、この else は要りません".into(), "消せます。Option の中身なら .unwrap() で取り出せます");
+        add("needless", *s, format!("{}中で失敗することが無いので、この else は要りません", now(s)), "消せます。Option の中身なら .unwrap() で取り出せます");
+    }
+    for s in &r.holds {
+        add("needless", *s, format!("{}必ず成り立つと示せているので、この assert は要りません", now(s)), "消せます");
     }
     if let Some(s) = p.allow_at.filter(|_| r.sites.iter().all(|s| s.ok)) {
         add("needless", s, "全部示せているので、allow(panic) は要りません".into(), "消せば、後で失敗する所ができたときに、エラーで気づけます");
@@ -60,8 +66,10 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
     for f in endless(p, &r.reached) {
         add("endless", p.funcs[f].span, format!("{} は、必ず自分を呼び続けるので、終わりません", p.funcs[f].name), "自分を呼ばずに返る場合を書きます");
     }
+    let mut fixed = HashSet::new();
     for (span, v) in variables(p, &r.reached) {
         let n = v.name;
+        fixed.extend(v.fixed.then_some(span));
         if v.silent {
             continue;
         }
@@ -76,6 +84,13 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
             let help = if *at == span { "let x: 型; と宣言だけしておいて、後から値を入れられます" } else { "この代入を消すか、使う前に書き換えていないかを確かめます" };
             add("unused_assign", *at, format!("{n} に入れたこの値は、一度も使われません"), help);
         }
+    }
+
+    // 外から呼べる関数なら、今の呼び方だけでは決められない。引数の並びも、外の都合で決まっているかもしれない
+    for w in &mut out {
+        let s = w.error.span;
+        let open = || p.written.iter().filter(|f| f.span == s || inside(s, Span { lo: f.span.lo, hi: f.body.hi })).max_by_key(|f| f.span.lo).is_some_and(|f| f.open);
+        w.weak = (r.by_calls.contains(&s) || (w.name == "unused" && fixed.contains(&s))) && open();
     }
 
     // 印を付けて消したもの
@@ -104,7 +119,7 @@ pub fn warnings(src: &str, p: &Program, r: &Report) -> Vec<Warning> {
             let by = (0..p.sups.len()).find(|j| *j != k && p.sups[*j].name == "needless" && inside(s.span, p.sups[*j].range));
             match by {
                 Some(j) => hit[j] = true,
-                None => out.push(Warning { name: "needless", error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()) } }),
+                None => out.push(Warning { name: "needless", weak: false, error: Error { span: s.span, msg: format!("{} の警告は出ていないので、この @suppress は要りません", s.name), help: Some("消せます".into()) } }),
             }
         }
     }
@@ -224,6 +239,8 @@ struct Variable<'a> {
     mutable: bool,
     /// 使わなくても知らせない
     silent: bool,
+    /// trait や、値として渡す先などに合わせた引数
+    fixed: bool,
     read: bool,
     changed: bool,
     /// 値を入れた所と、その値を後で読むか
@@ -244,8 +261,9 @@ fn variables<'a>(p: &'a Program, reached: &[bool]) -> BTreeMap<Span, Variable<'a
         for (i, (at, name)) in f.at.iter().zip(&f.names).enumerate() {
             let Some((span, mutable)) = at else { continue };
             let param = i < f.params;
-            let v = out.entry(*span).or_insert(Variable { name, mutable: *mutable, silent: false, read: false, changed: false, stores: BTreeMap::new() });
-            v.silent |= name.is_empty() || name.starts_with([' ', '_']) || name == "self" || (param && fixed);
+            let v = out.entry(*span).or_insert(Variable { name, mutable: *mutable, silent: false, fixed: false, read: false, changed: false, stores: BTreeMap::new() });
+            v.silent |= name.is_empty() || name.starts_with([' ', '_']) || name == "self";
+            v.fixed |= param && fixed;
             v.read |= c.read.contains(&i);
             v.changed |= c.changed.contains(&i);
             for ((_, at), live) in c.stores.iter().filter(|s| s.0.0 == i) {

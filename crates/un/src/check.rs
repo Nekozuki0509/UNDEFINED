@@ -1085,6 +1085,7 @@ impl Checker {
                 };
                 val(H::Return(b(h)), Ty::Never)
             }
+            E::Unreachable => val(H::Assert(b(H::Const(Value::Bool(false))), span), Ty::Never),
         })
     }
     fn unref(&self, t: &Ty) -> Ty {
@@ -1972,6 +1973,9 @@ impl Checker {
             }
             S::Assign(l, op, r) => (self.assign(l, *op, r, s.span)?, unit()),
             S::Assert(e) => {
+                if matches!(e.k, E::Bool(false)) {
+                    return err_help(e.span, "この assert は、必ず失敗します", "ここには来ないはずなら、unreachable() と書きます");
+                }
                 let lint = std::mem::replace(&mut self.lint, false);
                 let h = self.to(e, &Ty::Bool);
                 self.lint = lint;

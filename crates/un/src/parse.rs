@@ -21,7 +21,7 @@ struct Parser<'a> {
 }
 
 const KEYWORDS: &[&str] = &[
-    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "read", "assert", "true", "false",
+    "fn", "let", "mut", "if", "else", "match", "while", "for", "loop", "break", "continue", "return", "read", "assert", "unreachable", "true", "false",
     "as", "is", "const", "static", "struct", "enum", "trait", "use", "pub", "impl",
 ];
 
@@ -241,9 +241,10 @@ impl Parser<'_> {
                 _ => return err_help(self.prev(), format!("@{n} はまだ使えません"), "今使えるのは @sealed、@final、@override、@from、@into、@implicit、@suppress です"),
             }
         }
-        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない
+        // 1つのファイルだけを動かす間は、pub と sub は「見える」ことに変わりがない。警告の強さにだけ使う
         let sees = |p: &Self| matches!(p.peek2(), T::Id(_));
         if self.eat("pub") || (self.is("sub") && sees(self) && self.eat("sub")) {
+            a.open = true;
         } else if self.is("pri") && sees(self) {
             self.bump();
             a.pri = true;
@@ -1147,6 +1148,11 @@ impl Parser<'_> {
                 }
                 "loop" => E::Loop(self.block()?, label),
                 "return" => E::Return(self.value()?),
+                "unreachable" => {
+                    self.want("(")?;
+                    self.want(")")?;
+                    E::Unreachable
+                }
                 "break" => {
                     let l = match (self.peek().clone(), self.peek2()) {
                         (T::Id(x), T::P(";" | "}")) if x != "true" && x != "false" && self.src[..lo.lo as usize].contains(&format!("{x}:")) => {
