@@ -1,6 +1,6 @@
-# UNDEFINED
+# Liquet
 
-作りかけのプログラミング言語。決めたことは [Issue](https://github.com/Nekozuki0509/undefined/issues) にあります。
+作りかけのプログラミング言語。決めたことは [Issue](https://github.com/Nekozuki0509/Liquet/issues) にあります。
 
 今どこまでできていて、次に何をするかは [進み具合](#進み具合) にあります。
 
@@ -123,23 +123,23 @@ const DEBUG: bool = false;
 
 ### 段階4: エラー処理と、自分で書き方を作る機能 🔨
 
-- [x] **4-1 エラーを書く** ([#26](https://github.com/Nekozuki0509/UNDEFINED/pull/26))
+- [x] **4-1 エラーを書く** ([#26](https://github.com/Nekozuki0509/Liquet/pull/26))
   - [x] `error` `fail` `?` `else` `match { Ok(..) => .., Err(..) => .. }`
   - [x] 関数がどのエラーで失敗するかを、書かなくても調べる
-- [x] **4-2 失敗する関数を、値として渡す** ([#27](https://github.com/Nekozuki0509/UNDEFINED/pull/27))
+- [x] **4-2 失敗する関数を、値として渡す** ([#27](https://github.com/Nekozuki0509/Liquet/pull/27))
   - [x] `xs.map(|x| load(x)?)?`
   - [x] 通ってきた関数と行を表示する
-- [x] **4-3 エラーを見落とさない仕組み** ([#28](https://github.com/Nekozuki0509/UNDEFINED/pull/28)、[#29](https://github.com/Nekozuki0509/UNDEFINED/pull/29))
+- [x] **4-3 エラーを見落とさない仕組み** ([#28](https://github.com/Nekozuki0509/Liquet/pull/28)、[#29](https://github.com/Nekozuki0509/Liquet/pull/29))
   - [x] `@critical`: 名前を書かないと受けられないエラー
   - [x] `@try` と `@with`: 全部の `?` に同じ処理と説明を足す
-- [x] **4-4 フィールドにいつも成り立つことを調べる** ([#30](https://github.com/Nekozuki0509/UNDEFINED/pull/30))
+- [x] **4-4 フィールドにいつも成り立つことを調べる** ([#30](https://github.com/Nekozuki0509/Liquet/pull/30))
   - [x] `parent` の要素が全部 `n` 未満、などを書かなくても見つけて、証明に使う
-- [x] **4-5 独自の書き方を作る** ([#31](https://github.com/Nekozuki0509/UNDEFINED/pull/31))
+- [x] **4-5 独自の書き方を作る** ([#31](https://github.com/Nekozuki0509/Liquet/pull/31))
   - [x] `comptime fn swap(t: Tokens)` と宣言して、`@swap { x, y }` と呼ぶ
   - [x] `read { .. }` を言語から外して、この機能で作った `@read { .. }` にする
 - [ ] **4-6 自作の型を、組み込みの型と同じように使えるようにする** ← 今ここ
-  - [x] `b[i]`、`for b |x|`、`<`、`print(b)`、`B[1, 2]`、`++` などの演算子 ([#32](https://github.com/Nekozuki0509/UNDEFINED/pull/32))
-  - [x] 範囲を書いた変数を `mut` にできる ([#32](https://github.com/Nekozuki0509/UNDEFINED/pull/32))
+  - [x] `b[i]`、`for b |x|`、`<`、`print(b)`、`B[1, 2]`、`++` などの演算子 ([#32](https://github.com/Nekozuki0509/Liquet/pull/32))
+  - [x] 範囲を書いた変数を `mut` にできる ([#32](https://github.com/Nekozuki0509/Liquet/pull/32))
   - [ ] 組み込みの型に trait を足す: `impl Hello for u8 { .. }`
   - [ ] `if x |v|`、`?`、`else` を、自作の型でも使う
   - [ ] `print` `min` `max` を、特別扱いをやめてふつうの関数にする
@@ -152,8 +152,8 @@ const DEBUG: bool = false;
 - [ ] **4-8 名前と見た目を整える**
   - [ ] 何も書かなければ、そのモジュールの中だけで見える。パッケージの中に見せるのは `pkg`
   - [ ] コンソールに出る文を、全部英語にする
-  - [ ] 仮の名前 Liquet に変える (コマンドは `liq`、拡張子は `.lqt`)
-- [ ] **4-9 警告を増やす** (一覧は [#25](https://github.com/Nekozuki0509/UNDEFINED/issues/25))
+  - [ ] コマンドを `liq`、拡張子を `.lqt` に変える (今は `un` と `.un`)
+- [ ] **4-9 警告を増やす** (一覧は [#25](https://github.com/Nekozuki0509/Liquet/issues/25))
   - [ ] 同じものを2回書いた: `x = x`、`if` と `else` の中身が同じ
   - [ ] 使っていないフィールド、`enum` の値、型の引数
   - [ ] 条件が変わらないループ、必ず1周で終わるループ、空の範囲
@@ -216,23 +216,23 @@ const DEBUG: bool = false;
 - [ ] 足りない引数を自動で渡す `@implicit` (#5)
 - [ ] 途中で値を返していく `yield`
 - [ ] `++` でつなげたビットを、逆に分ける
-- [ ] 表示の桁数、配列のパターンなど、ほかの言語にある機能 ([#25](https://github.com/Nekozuki0509/UNDEFINED/issues/25))
+- [ ] 表示の桁数、配列のパターンなど、ほかの言語にある機能 ([#25](https://github.com/Nekozuki0509/Liquet/issues/25))
 
 <details>
 <summary>終わった段階1〜3の中身</summary>
 
-**段階1** ([#16](https://github.com/Nekozuki0509/UNDEFINED/pull/16))
+**段階1** ([#16](https://github.com/Nekozuki0509/Liquet/pull/16))
 
 - [x] 整数 (`u1`〜`u128`)、小数、文字列、組、配列
 - [x] `if` `match` `for` `while`、関数、入出力
 
-**段階2** ([#18](https://github.com/Nekozuki0509/UNDEFINED/pull/18)、[#19](https://github.com/Nekozuki0509/UNDEFINED/pull/19)、[#20](https://github.com/Nekozuki0509/UNDEFINED/pull/20))
+**段階2** ([#18](https://github.com/Nekozuki0509/Liquet/pull/18)、[#19](https://github.com/Nekozuki0509/Liquet/pull/19)、[#20](https://github.com/Nekozuki0509/Liquet/pull/20))
 
 - [x] `struct` `enum` `union`、継承、`trait`
 - [x] 型の引数、`|x| ..`、`Map` と `Set`
 - [x] 引数の型で関数を呼び分ける、既定値、`From` と `.into()`
 
-**段階3** ([#21](https://github.com/Nekozuki0509/UNDEFINED/pull/21)〜[#24](https://github.com/Nekozuki0509/UNDEFINED/pull/24))
+**段階3** ([#21](https://github.com/Nekozuki0509/Liquet/pull/21)〜[#24](https://github.com/Nekozuki0509/Liquet/pull/24))
 
 - [x] 添字の範囲外、桁あふれ、ゼロ除算などが起きないことを、実行前に示す
 - [x] 引数と戻り値の条件を、関数をまたいで調べる
